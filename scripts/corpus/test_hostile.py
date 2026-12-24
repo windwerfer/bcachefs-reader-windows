@@ -684,6 +684,9 @@ class Main(unittest.TestCase):
             (["bundle", "W", "O", "N", "D", "F"], "cmd_bundle", ("W", "O", "N", "D", "F"), {}),
             (["bundle", "W", "O", "N", "D", "F", ""], "cmd_bundle", ("W", "O", "N", "D", "F", ""), {}),
             (["check-bundle", "D", "E", "R"], "cmd_check_bundle", ("D", "E", "R"), {}),
+            (["bundle", "--hostile", "W", "O", "N", "D", "F", "WR"], "cmd_bundle", ("W", "O", "N", "D", "F", "WR"), {"hostile": True}),
+            (["check-hostile", "D", "E", "R"], "cmd_check_hostile", ("D", "E", "R"), {}),
+            (["check-hostile", "D", "E", "R", "S"], "cmd_check_hostile", ("D", "E", "R", "S"), {}),
             (["hostile", "W", "E", "R"], "cmd_hostile", ("W", "E", "R"), {"rerun": []}),
             (["hostile", "W", "--rerun", "names", "E", "R", "S", "--rerun", "unclean"], "cmd_hostile",
              ("W", "E", "R", "S"), {"rerun": ["names", "unclean"]}),
@@ -699,7 +702,8 @@ class Main(unittest.TestCase):
 
     def test_anything_else_is_the_usage(self):
         for argv in ([], ["check", "W"], ["hostile", "W", "E", "R", "--rerun", "no-such-row"], ["bundle"],
-                     ["bundle", "W", "O", "N", "D"], ["gen", "names", "D"],
+                     ["bundle", "W", "O", "N", "D"], ["bundle", "--hostile", "W", "O", "N", "D", "F"],
+                     ["bundle", "--hostile", "W", "O", "N", "D", "F", ""], ["check-hostile", "D", "E"], ["gen", "names", "D"],
                      ["hostile", "--subset", "W", "E"]):
             code, out = self.main(argv)
             self.assertEqual(code, 2, argv)

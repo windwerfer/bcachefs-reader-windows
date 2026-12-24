@@ -1,7 +1,7 @@
 # Plan: one kit for one run on the real Windows PC
 
 Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned on 2026-12-22 by reading only, corrected on 2026-12-24
-while B1 was built; the rest is not built yet. Delete this file when the kit has run and its results are recorded. The owner has
+while B1 and B2 were built; B3 to B5 are not built yet. Delete this file when the kit has run and its results are recorded. The owner has
 answered its questions (at the end).
 
 ## The kit
@@ -15,21 +15,21 @@ the script asks for 4 GB.
   `v1.9-empty`, `v1.24-empty`, `v1.33-empty`, and `compress-lz4`, `compress-gzip` if `bundle` gets the corpus writer.
   Expected: `old_version_rows = 6`, `compressed_rows_verified = 3`. The old versions are empty filesystems; the W1 note
   says so.
-- **W7: all 640 variants** (20 rows of 32), sent as base images plus the change list of `bti mutate --list`, made on Linux
-  from the same images. On the PC the bits are flipped in one working copy and flipped back; after each row its sha256
-  equals the base's. Truncations use a fresh copy.
-- **The judge is `corpus.py`** (new `check-hostile`): `list -R`, `export`, `subvolumes`, 120 s each. Clean means an allowed
-  exit code *and* the same exit code, output and exported hashes as recorded on Linux. Crash, hang, different from Linux
-  and could not start are counted apart.
-- **W7 is `yes` only with** 640 variants, 640 clean, 0 of each bad kind, all base images unchanged. An exit 0 with an
+- **W7: all 640 variants** (20 rows of 32; B2, done), sent as base images plus the change list of `bti mutate --list`, made on Linux
+  from the same images.
+- **The judge is `corpus.py check-hostile`** ([what it does and counts](../contracts/test-images.md#the-bundle)): `list -R`, `export`,
+  `export --rescue --all`, `subvolumes`, 120 s each, by the code of `hostile`. So on `unclean` the state before a torn journal write
+  is right too, with `bcw`'s note.
+- **W7 is `yes` only with** 640 variants, 640 clean, 0 of each bad kind, all base images unchanged: `check-hostile` exits 0. An exit 0 with an
   answer that differs from the undamaged image's is a bad kind of its own (owner, 2026-12-22), also if Linux agrees.
 
 ## Found on the way
 
 - `bundle` recorded the Linux answers with a debug `bcw`; `bcw.exe` is a release build. Fixed in B1.
-- On a hang `hostile_one` calls `wineserver -k`, which Windows does not have.
-- `docs/hardening.md` wants a non-zero exit for every hostile variant; the contract and the code allow 0. The contract
-  names two commands, the code runs three. The W7 note says 576 variants, the last run had 640.
+- On a hang the hostile run called `wineserver -k`, which Windows does not have. Fixed in B2.
+- `docs/hardening.md`, the contract and the code agree now: exit 0 is allowed with the undamaged image's answer, and four commands
+  are run. The W7 note in `scorecard/stage-gates.toml` still says 576 variants; the last run had 640.
+- The panic in G7 (a debug build, `v1.24-empty`, `flip-05-block16128`) is fixed since 2026-12-22 by patch 0006.
 - `/var/tmp/bcw/bundle` is too old for today's `check-bundle` (no `index.json`): build a new one.
 
 ## Briefs, in order
@@ -37,7 +37,7 @@ the script asks for 4 GB.
 | # | One result | Done when | Separate review |
 |---|---|---|---|
 | B1 (done) | the bundle has the W1 and W5 rows, answers from a release build; CI's call without a writer still works | `check-bundle` under Wine passes with the counts above | light |
-| B2 | the bundle carries the hostile part; `check-hostile`, resumable by row, hang handling for Windows; the panic in G7 | unit tests with a fake crash, hang and wrong output; under Wine 640 of 640 clean and equal to Linux | yes |
+| B2 (done) | the bundle carries the hostile part; `check-hostile`, resumable by row, hang handling for Windows | unit tests with a fake crash, hang and wrong output; under Wine 640 of 640 clean and equal to Linux | yes |
 | B3 | `run-all.ps1`, one zip, the owner's guide in English and German | the harness runs it end to end, with a stop and a resume; `cargo xtask verify`; then `scripts/verify.sh 1` once | yes |
 | B4 | the kit from the merged commit passes in the VM; times and sizes recorded | `RESULT: PASS`; a crashing and a hanging test program are reported without blocking | light |
 | B5 | the owner ran it, a worker recorded it | `cargo xtask verify` | no |
@@ -45,8 +45,9 @@ the script asks for 4 GB.
 ## Risks the kit must handle
 
 - **Antivirus** blocks `bcw.exe`: stop with "could not start"; never ask for an exclusion.
-- **Crash dialog:** set Windows' error mode in the runner; the 120 s limit is the backstop. B4 proves it.
-- **Long paths:** a short scratch folder and `\\?\` paths; `snapshots-deep` never ran on Windows.
+- **Crash dialog:** `check-hostile` sets Windows' error mode; the 120 s limit is the backstop. B4 proves it.
+- **Long paths:** `corpus.py` reads what was exported through `\\?\` paths; `run-all.ps1` still has to give it a short scratch
+  folder (`TEMP`). `snapshots-deep` never ran on Windows; it is in the hostile part only.
 - **Sleep** looks like a hang: ask Windows to stay awake; the guide says to plug in.
 - **A real hang** counts as one; an extra run is reported beside it, never instead.
 - **Account names** in paths are replaced in the result file, and the raw file is never committed.

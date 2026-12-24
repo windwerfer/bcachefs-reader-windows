@@ -23,14 +23,20 @@ manifest.py (schema v1) is imported, to read manifests.
         WRITER (lib.sh build_writer) writes the rows the pure oracle cannot write; without it they are
         BLOCKED, never passes. FIXTURE (bc-fixture, lib.sh build_fixture) adds the subvolumes and
         snapshots of the fixture rows; without it they are BLOCKED. An empty WRITER is none.
-  corpus.py bundle WORK ORACLE NATIVE DIR FIXTURE [WRITER]
+  corpus.py bundle [--hostile] WORK ORACLE NATIVE DIR FIXTURE [WRITER]
         `bti build --reuse` of profile windi-bundle and the older on-disk versions into WORK, with WRITER the
         lz4 and gzip rows too, the checks with NATIVE in EXE's place, then `bti pack` into DIR (new) and
-        bundle.json beside it: the image hashes and every answer of ORACLE and NATIVE
+        bundle.json beside it: the image hashes and every answer of ORACLE and NATIVE. --hostile (needs
+        WRITER) adds the rows the hostile run has besides, the list of its changes, and what NATIVE made of each
   corpus.py check-bundle DIR EXE RESULTS
         check on those images, with the recorded answers: EXE is the only program that runs, so this works
         on Windows (bti/ and manifests/ of the pinned checkout, and expect/, copied beside this file).
         Passphrases are not typed at a terminal.
+  corpus.py check-hostile DIR EXE RESULTS [STATE]
+        the hostile run (below) on the images of such a bundle, also on Windows: the bits are flipped in one
+        copy of each image and flipped back. Judged as there; and each answer must be the one NATIVE gave,
+        else it is "different". Resumable as there (default STATE: RESULTS.jsonl). If EXE cannot be
+        started, the run stops there.
   corpus.py hostile [--subset] WORK EXE RESULTS [STATE] [--rerun ROW]...
         `bti mutate`'s truncated and bit-flipped copies of every image row check built, read by list -R,
         export and subvolumes: each must end in a clean exit code (0 or bcw's error codes), never a
@@ -48,6 +54,7 @@ they are reproducible without stored images (the unclean row excepted: where the
 row is judged against the Linux build, not the generator).
 """
 
+import contextlib
 import dataclasses
 import enum
 import functools
@@ -87,6 +94,7 @@ BTI = [sys.executable, "-I", os.path.join(CHECKOUT, "bti")]
 MANIFESTS = os.path.join(HERE if COPIED else CHECKOUT, "manifests")
 EXPECT = os.path.join(HERE, "expect")  # bcw's goldens: ROW.subvolumes
 INDEX = "index.json"  # what `bti build` made (its docs/format.md)
+CHANGES, LINUX = "hostile.tsv", "hostile.json"  # a bundle's hostile part: the variants, and what bcw on Linux made of each
 FULL, SUBSET, BUNDLE = "windi-full", "windi-subset", "windi-bundle"  # bti's profiles of our rows
 # What the bundle has besides bti's profile: the older on-disk versions (W1), and the codecs only the writer makes (W5)
 BUNDLE_OLD = ("v1.0-empty", "v1.1-empty", "v1.9-empty", "v1.24-empty", "v1.33-empty")
@@ -331,10 +339,44 @@ def run(cmd, timeout=600, secret=b""):
     """@secret on stdin, where bcw and upstream's tools read a locked filesystem's passphrase. Without
     one stdin is an empty pipe, so they refuse at once: on /dev/null upstream asks
     systemd-ask-password instead, and may wait for it."""
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, input=secret)
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, input=secret)
+    except OSError as e:
+        raise NotStarted("%s: %s" % (cmd[0], e)) from e
+    if r.returncode in NO_START:
+        raise NotStarted("%s: %s" % (cmd[0], NO_START[r.returncode]))
+    return r
 
 
 ON_WINDOWS = os.name == "nt"
+# The exit codes with which Windows ends a program before its first instruction
+NO_START = {0xC0000135: "a DLL is missing", 0xC0000139: "a function is missing in a DLL", 0xC0000142: "a DLL failed to start"}
+
+
+class NotStarted(OSError):
+    """A program that could not be started (missing, blocked by an antivirus program), so it answered nothing."""
+
+
+def readable(exe):
+    """NotStarted if the file @exe is not there or may not be read: an antivirus program can take it away at any time."""
+    try:
+        with open(exe, "rb") as f:
+            f.read(1)
+    except OSError as e:
+        raise NotStarted("%s: %s" % (exe, e)) from e
+
+
+def no_crash_dialog():
+    """On Windows, the programs started from now on end when they crash, without a dialog that waits for somebody."""
+    if ON_WINDOWS:
+        import ctypes
+        # SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX: child processes inherit them
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
+
+
+def long_path(path):
+    """@path in the form in which Windows takes more than 260 characters, as a deep directory's exported files have."""
+    return "\\\\?\\" + os.path.abspath(path) if ON_WINDOWS else path
 
 
 @dataclasses.dataclass
@@ -363,7 +405,7 @@ class Program:
 
     def __call__(self, args, imgs, key=b"", timeout=600, **places):
         """The answer to @args, the passphrase line @key on stdin; OUT is removed first."""
-        out = places.get("out")
+        out = long_path(places["out"]) if places.get("out") else None
         if out:
             shutil.rmtree(out, ignore_errors=True)
         r = run(self.command(args, imgs, **places), timeout, key)
@@ -435,6 +477,9 @@ class Wine(Program):
 
 
 def windows(exe):
+    """bcw.exe at the path @exe; or @exe itself, if it is a reader, to be asked in its place."""
+    if callable(exe):
+        return exe
     return Program([exe], ";") if ON_WINDOWS else Wine(exe)
 
 
@@ -1537,6 +1582,20 @@ class Bundle(Images):
         self.path, self.work = path, work
         self.images, self.answers = content["images"], content["answers"]
 
+    def hostile(self):
+        """row -> its variants as variants() gives them, and row -> what bcw on Linux made of each; both empty for a
+        bundle without a hostile part."""
+        changes = {}
+        try:
+            with open(os.path.join(self.path, CHANGES), encoding="ascii") as f:
+                for line in f.read().splitlines()[1:]:
+                    row, change = line.split("\t", 1)
+                    changes.setdefault(row, []).append(variant(change))
+            with open(os.path.join(self.path, LINUX), encoding="ascii") as f:
+                return changes, json.load(f)
+        except FileNotFoundError:
+            return {}, {}
+
     def unpack(self, img):
         name = os.path.basename(img)
         try:
@@ -1563,15 +1622,21 @@ class Bundle(Images):
         return self.unpack(os.path.join(d, img))
 
 
-def write_bundle(path, work, built, answers, order):
+def write_bundle(path, work, built, answers, order, changes=(), linux=None):
     """DIR of `corpus.py bundle` (docs/contracts/test-images.md, "The bundle"): `bti pack` of every row of
-    @built, and bundle.json: the image hashes, the answers, the rows' order."""
+    @built, and bundle.json: the image hashes, the answers, the rows' order. With @changes, the lines of its list, and
+    @linux, what bcw on Linux made of each, the hostile part."""
     names = [n for n, e in built.index["rows"].items() if e["status"] in DONE]
     bti_out("pack", "--from", work, "--out", path, *[a for n in names for a in ("--row", n)])
     packed = read_index(path)
     images = {i["name"]: i["sha256"] for e in packed["rows"].values() for i in e["images"]}
     with open(os.path.join(path, "bundle.json"), "w") as f:
         json.dump({"images": images, "answers": answers, "order": order}, f, indent=1)
+    if changes:
+        with open(os.path.join(path, CHANGES), "w", encoding="ascii", newline="\n") as f:
+            f.write("# row\tvariant\thow\tsize in bytes, or the numbers of the bits to flip\n" + "".join(changes))
+        with open(os.path.join(path, LINUX), "w", encoding="ascii", newline="\n") as f:
+            json.dump(linux, f, indent=1)
 
 
 # what stops one row or refusal, and fails it, but not the run
@@ -1689,17 +1754,39 @@ def bundle_rows(writer):
     return [r for r, _ in profile_rows(FULL) if r in rows]
 
 
-def cmd_bundle(work, oracle, native, path, fixture, writer=None):
+def cmd_bundle(work, oracle, native, path, fixture, writer=None, hostile=False):
     order = bundle_rows(writer)
-    build_images(work, BUNDLE, oracle, writer, fixture, reuse=True, rows=order)
+    rows = [r for r, kind in profile_rows(FULL) if kind == "image"] if hostile else []
+    build_images(work, BUNDLE, oracle, writer, fixture, reuse=True, rows=order + [r for r in rows if r not in order])
     t, answers = Tally(), {}
     linux = Program([native], ":")
     p = Programs(Recorder("oracle", Program([oracle]), answers), Recorder("native", linux, answers), linux, False)
     built = Built(work, order).only(order)
     code = report(t, check_images(t, built, p, work, blocked_ok=False))
+    changes, answered_there = [], {}
+    if code == 0 and hostile:
+        code = hostile_on_linux(work, built, rows, linux, changes, answered_there)
     if code == 0:
-        write_bundle(path, work, built, answers, order)
+        write_bundle(path, work, built, answers, order, changes, answered_there)
     return code
+
+
+def hostile_on_linux(work, built, rows, native, changes, recorded):
+    """The hostile part of a bundle, from the images of @rows: the lines of its list added to @changes, what @native made of
+    each to @recorded, as Heard has it. The exit code: 1 if one did not end clean there, as nothing is to be compared with it."""
+    bad = []
+    for row in rows:
+        imgs, heard, there = built.row(row)[0], Heard(native), recorded.setdefault(row, {})
+        lines = variant_lines(imgs[0], row)
+        changes += ["%s\t%s\n" % (row, line) for line in lines]
+        with tempfile.TemporaryDirectory(dir=work) as scratch:
+            s = hostile_shard(row, imgs, heard, scratch, 120, [variant(line) for line in lines],
+                              lambda name, there=there, heard=heard: there.__setitem__(name, heard.take()))
+        bad += s["bad"]
+    for b in bad:
+        print("BAD:", b)
+    print("hostile: %d variants of %d rows read on Linux, %d findings" % (len(changes), len(rows), len(bad)))
+    return 1 if bad else 0
 
 
 def cmd_check_bundle(path, exe, results):
@@ -1718,21 +1805,44 @@ def check_bundle(t, path, exe, results):
         bundle = Bundle(path, work)
         p = Programs(Recorded("oracle", bundle.answers), Recorded("native", bundle.answers), windows(exe), False)
         counts = check_images(t, bundle, p, work, blocked_ok=False)
-    where = "on " + platform.platform() if ON_WINDOWS else "under Wine"
     write_results(results, counts, "check-bundle: bcw.exe %s vs the generator and the recorded answers of bcw on "
-                                   "Linux and the oracle" % where)
+                                   "Linux and the oracle" % where())
     return report(t, counts)
+
+
+def where():
+    """Where bcw.exe runs."""
+    return "on " + platform.platform() if ON_WINDOWS else "under Wine"
 
 
 def ok(b):
     return "ok" if b else "FAIL"
 
 
+def variant_lines(img, row):
+    """The lines of `bti mutate --list` for @img, row @row's."""
+    return bti_out("mutate", img, "--list", "--seed", HOSTILE_SEED % row).decode().splitlines()
+
+
+def variant(line):
+    """The variant a line of `bti mutate --list` describes: (name, ("truncate", size) or ("flip", bits))."""
+    name, how, arg = line.split("\t")
+    return name, (how, int(arg) if how == "truncate" else [int(b) for b in arg.split(",")])
+
+
 def variants(img, row):
-    """`bti mutate`'s hostile variants of @img, row @row's: (name, ("truncate", size) or ("flip", bits))."""
-    for line in bti_out("mutate", img, "--list", "--seed", HOSTILE_SEED % row).decode().splitlines():
-        name, how, arg = line.split("\t")
-        yield name, (how, int(arg) if how == "truncate" else [int(b) for b in arg.split(",")])
+    """`bti mutate`'s hostile variants of @img, row @row's, as variant() has them."""
+    return [variant(line) for line in variant_lines(img, row)]
+
+
+def flip(path, bits):
+    """Each of @bits of the file @path flipped; done again, the file is as before."""
+    with open(path, "r+b") as f:
+        for bit in bits:
+            f.seek(bit // 8)
+            b = f.read(1)
+            f.seek(bit // 8)
+            f.write(bytes([b[0] ^ (1 << (bit % 8))]))
 
 
 def mutate(src, dst, how):
@@ -1740,17 +1850,34 @@ def mutate(src, dst, how):
     shutil.copyfile(src, dst)
     if how[0] == "truncate":
         os.truncate(dst, how[1])
-        return
-    with open(dst, "r+b") as f:
-        for bit in how[1]:
-            f.seek(bit // 8)
-            b = f.read(1)
-            f.seek(bit // 8)
-            f.write(bytes([b[0] ^ (1 << (bit % 8))]))
+    else:
+        flip(dst, how[1])
+
+
+class WorkingCopy:
+    """A copy of the image @img in @scratch, changed for one variant at a time: a whole image is copied once, not for
+    every flipped bit."""
+    def __init__(self, img, scratch):
+        self.img, self.path, self.cut = img, os.path.join(scratch, "v.img"), os.path.join(scratch, "cut.img")
+        shutil.copyfile(img, self.path)
+
+    @contextlib.contextmanager
+    def changed(self, how):
+        """The path of the image as the variant @how has it."""
+        if how[0] == "truncate":
+            mutate(self.img, self.cut, how)
+            yield self.cut
+            return
+        flip(self.path, how[1])
+        try:
+            yield self.path
+        finally:
+            flip(self.path, how[1])
 
 
 HOSTILE = (LIST, EXPORT, RESCUE, SUBVOLUMES)
 KINDS = ("clean", "wrong", "crash", "hang")  # how a hostile variant ends, the worst last
+DIFFERENT = "different"  # what else it can be beside bcw on Linux's answers: clean, but not the same as there
 TORN = "clean (torn write)"  # a clean one that ends as torn_base() says; counted as clean, and by itself
 
 
@@ -1759,7 +1886,8 @@ def hostile_ask(exe, cmd, imgs, scratch, timeout, key):
     try:
         a = windows(exe)(cmd, imgs, key, timeout, out=os.path.join(scratch, "out"))
     except subprocess.TimeoutExpired as e:
-        subprocess.run(["wineserver", "-k"], capture_output=True)
+        if not ON_WINDOWS:  # there bcw.exe is ended already; under Wine it is a process of its own
+            subprocess.run(["wineserver", "-k"], capture_output=True)
         return None, ("hang", "%s: no exit within %ds; last output: %s" % (asked(cmd), timeout, tail(e.stderr)))
     if a.returncode not in CLEAN_CODES:
         return None, ("crash", "%s: exit %d: %s" % (asked(cmd), a.returncode, a.stderr.decode(errors="replace")[-300:]))
@@ -1850,6 +1978,44 @@ def hostile_one(exe, imgs, scratch, timeout, key, base, torn=None):
     return ("wrong", "wrong answer: " + " | ".join(wrong)) if wrong else (clean, None)
 
 
+class Heard:
+    """The reader @program, and what it answered since the last take(), as hostile.json has it: for each command the exit code, the
+    sha256 of its output, how many files it wrote, and the sha256 of their names and hashes. Not its messages: they are not
+    promised to be alike."""
+    def __init__(self, program):
+        self.program, self.heard = program, []
+
+    def __call__(self, args, imgs, key=b"", timeout=600, **places):
+        a = self.program(args, imgs, key, timeout, **places)
+        text, files = answered(a)
+        listed = "".join("%s %s\n" % (esc(f), h) for f, h in sorted(files.items()))
+        self.heard.append([a.returncode, sha(text), len(files), sha(listed.encode())])
+        return a
+
+    def take(self):
+        heard, self.heard = self.heard, []
+        return heard
+
+
+def unlike(heard, linux):
+    """How the answers @heard differ from those of bcw on Linux, @linux, both as Heard has them; None if they don't."""
+    if linux is None:
+        return "no answers of bcw on Linux"
+    said = []
+    for cmd, got, want in itertools.zip_longest(HOSTILE, heard, linux):
+        if got == want:
+            continue
+        if not got or not want:
+            what = "asked %s" % ("on Linux only" if want else "here only")
+        elif got[0] != want[0]:
+            what = "exit %d, on Linux %d" % (got[0], want[0])
+        else:
+            what = " and ".join(["another output"] * (got[1] != want[1]) +
+                                ["other files (%d, on Linux %d)" % (got[2], want[2])] * (got[2:] != want[2:]))
+        said.append("%s: %s" % (asked(cmd), what))
+    return "not as on Linux: " + " | ".join(said) if said else None
+
+
 def tail(err, lines=8):
     """The last lines a hung run wrote: bcw logs each recovery step, so they show where it sits."""
     return " | ".join((err or b"").decode(errors="replace").splitlines()[-lines:])
@@ -1879,31 +2045,75 @@ def load_shards(state):
     return done
 
 
-def hostile_shard(row, imgs, exe, scratch, timeout):
-    """One row's variants, from a seed of its own so a shard is the same whatever ran before it."""
-    s = {"row": row, "variants": 0, **dict.fromkeys(KINDS, 0), "torn": 0, "bad": []}
+def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda name: None):
+    """One row's variants (@changes: as variants() gives them, else those of the row's own seed, so a shard is the same
+    whatever ran before it). @beside is called with the name of each once it was read, "undamaged" and "torn" for the
+    images the answers are compared with: what it says is wrong with a clean one makes that "different"."""
+    s = {"row": row, "variants": 0, **dict.fromkeys(KINDS, 0), DIFFERENT: 0, "torn": 0, "bad": []}
+
+    def compared(name):
+        what = beside(name)
+        if what:
+            s[DIFFERENT] += 1
+            s["bad"].append("%s/%s %s" % (row, name, what))
+    before = [file_sha(i) for i in imgs]
     base, failure = hostile_base(exe, imgs, scratch, timeout, secret(row), SPECS[row]["export"])
     if failure:  # nothing to compare with: no variant runs, so the row is short of clean ones
         s[failure[0]] += 1
         s["bad"].append("%s/undamaged %s" % (row, failure[1]))
         return s
+    compared("undamaged")
     torn = None
     if SPECS[row]["unclean"]:
         torn, failure = torn_base(exe, imgs[0], scratch, timeout, secret(row))
         if failure:  # a finding of its own; the variants are judged without it
             s[failure[0]] += 1
             s["bad"].append("%s/torn %s" % (row, failure[1]))
-    for name, how in variants(imgs[0], row):  # the first member damaged; the others as built
-        v = os.path.join(scratch, "v.img")
-        mutate(imgs[0], v, how)
+            beside("torn")
+        else:
+            compared("torn")
+    copy = WorkingCopy(imgs[0], scratch)
+    for name, how in variants(imgs[0], row) if changes is None else changes:
+        with copy.changed(how) as v:  # the first member damaged; the others as built
+            worst, what = hostile_one(exe, [v] + imgs[1:], scratch, timeout, secret(row), base, torn)
         s["variants"] += 1
-        worst, what = hostile_one(exe, [v] + imgs[1:], scratch, timeout, secret(row), base, torn)
+        unlike_there = beside(name)
+        if worst in ("clean", TORN) and unlike_there:
+            worst, what = DIFFERENT, unlike_there
+        elif worst == "wrong" and unlike_there:
+            what += "; " + unlike_there
         if what:
             s["bad"].append("%s/%s %s" % (row, name, what))
         s["torn"] += worst == TORN
         s["clean" if worst == TORN else worst] += 1
         print("%-14s %-22s %s" % (row, name, worst), flush=True)
+    s["unchanged"] = [file_sha(i) for i in [*imgs, copy.path]] == [*before, before[0]]
+    if not s["unchanged"]:
+        s["bad"].append("%s: the reads changed the image" % row)
     return s
+
+
+def save_shard(state, s):
+    with open(state, "a") as f:
+        f.write(json.dumps(s) + "\n")
+
+
+def hostile_totals(shards, kinds):
+    """The counts of @shards, by @kinds, as RESULTS has them."""
+    return {"hostile_" + k: sum(s[k] for s in shards) for k in ("variants", *kinds)} | {"hostile_rows": len(shards)}
+
+
+def hostile_report(shards, counts, kinds, bad=()):
+    """@counts and the findings of @shards, then @bad, printed; the exit code."""
+    print("hostile: %d rows, %d variants, %s" % (
+        len(shards), counts["hostile_variants"], ", ".join("%d %s" % (counts["hostile_" + k], k) for k in kinds)))
+    torn = sum(s.get("torn", 0) for s in shards)  # not in a shard of an older run
+    if torn:
+        print("hostile: %d of the clean ones: the state before a torn write, and bcw says so" % torn)
+    bad = [b for s in shards for b in s["bad"]] + list(bad)
+    for b in bad:
+        print("BAD:", b)
+    return 0 if not bad else 1
 
 
 def hostile_images(work, subset):
@@ -1948,24 +2158,62 @@ def cmd_hostile(work, exe, results, state=None, rerun=(), timeout=120, subset=Fa
                 print("%-14s done earlier (%s)" % (row, state))
             else:
                 done[key] = dict(hostile_shard(row, imgs, exe, scratch, timeout), key=key)
-                with open(state, "a") as f:
-                    f.write(json.dumps(done[key]) + "\n")
+                save_shard(state, done[key])
             shards.append(done[key])
-    counts = {"hostile_" + k: 0 for k in ("variants",) + KINDS}
-    for s in shards:
-        for k in ("variants",) + KINDS:
-            counts["hostile_" + k] += s[k]
-    counts["hostile_rows"] = len(shards)
+    counts = hostile_totals(shards, KINDS)
     write_results(results, counts, "hostile: truncated and bit-flipped corpus images, bcw.exe under Wine")
-    print("hostile: %d rows, %d variants, %s" % (
-        len(shards), counts["hostile_variants"], ", ".join("%d %s" % (counts["hostile_" + k], k) for k in KINDS)))
-    torn = sum(s.get("torn", 0) for s in shards)  # not in a shard of an older run
-    if torn:
-        print("hostile: %d of the clean ones: the state before a torn write, and bcw says so" % torn)
-    bad = [b for s in shards for b in s["bad"]]
-    for b in bad:
-        print("BAD:", b)
-    return 0 if not bad else 1
+    return hostile_report(shards, counts, KINDS)
+
+
+def cmd_check_hostile(path, exe, results, state=None, timeout=120):
+    """The hostile part of the bundle @path read by @exe. One row at a time is unpacked; each finished one is appended to
+    @state, so that a stop loses one row. A row that could not be checked, or was not reached, is a finding and is not
+    in @state."""
+    state = state or results + ".jsonl"
+    done, shards, bad, not_started = load_shards(state), [], [], 0
+    kinds = (*KINDS[:1], DIFFERENT, *KINDS[1:])
+    no_crash_dialog()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        bundle = Bundle(path, work)
+        changes, linux = bundle.hostile()
+        if not changes:
+            print("check-hostile: %s has no hostile part (corpus.py bundle --hostile)" % path)
+            return 1
+        for row, listed in changes.items():
+            scratch = os.path.join(work, "scratch")
+            os.makedirs(scratch, exist_ok=True)
+            try:
+                readable(exe)
+                imgs = bundle.row(row)[0]
+                there = json.dumps([listed, linux.get(row)]).encode()
+                key = "%s linux %s" % (shard_key(row, imgs, exe), sha(there)[:16])
+                if key in done:
+                    print("%-14s done earlier (%s)" % (row, state))
+                else:
+                    heard = Heard(windows(exe))
+                    done[key] = dict(hostile_shard(
+                        row, imgs, heard, scratch, timeout, listed,
+                        lambda name, row=row, heard=heard: unlike(heard.take(), linux.get(row, {}).get(name))), key=key)
+                    save_shard(state, done[key])
+                shards.append(done[key])
+            except NotStarted as e:
+                not_started = 1
+                bad.append("%s: could not start, so nothing more was tried: %s" % (row, e))
+                break
+            except STOPS as e:
+                bad.append("%s: not checked: %s: %s" % (row, type(e).__name__, e))
+            finally:
+                for d in (scratch, os.path.join(work, row)):
+                    shutil.rmtree(long_path(d), ignore_errors=True)
+    listed = sum(len(c) for c in changes.values())
+    counts = hostile_totals(shards, kinds) | {
+        "hostile_not_started": not_started, "hostile_listed": listed,
+        "hostile_images_unchanged": sum(s.get("unchanged", False) for s in shards)}
+    write_results(results, counts, "check-hostile: bcw.exe %s on the bundle's truncated and bit-flipped images, vs the "
+                                   "undamaged ones and bcw on Linux" % where())
+    code = hostile_report(shards, counts, kinds, bad)
+    print("hostile: %d of %d variants clean and as on Linux" % (counts["hostile_clean"], listed))
+    return code if counts["hostile_clean"] == listed else 1
 
 
 def main(argv):
@@ -1973,10 +2221,14 @@ def main(argv):
         return cmd_check(*argv[2:], profile=SUBSET)
     if len(argv) in (6, 7, 8) and argv[0] == "check":
         return cmd_check(*argv[1:])
-    if argv[:1] == ["bundle"] and len(argv) in (6, 7):
+    if argv[:2] == ["bundle", "--hostile"] and len(argv) == 8 and argv[7]:
+        return cmd_bundle(*argv[2:], hostile=True)
+    if argv[:1] == ["bundle"] and len(argv) in (6, 7) and "--hostile" not in argv:
         return cmd_bundle(*argv[1:])
     if argv[:1] == ["check-bundle"] and len(argv) == 4:
         return cmd_check_bundle(*argv[1:])
+    if argv[:1] == ["check-hostile"] and len(argv) in (4, 5):
+        return cmd_check_hostile(*argv[1:])
     if argv[:1] == ["hostile"]:
         rest, rerun, kw, args = [], [], {}, iter(argv)
         for a in args:

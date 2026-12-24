@@ -70,7 +70,7 @@ wine <that .exe> --test-threads=1 --skip no_torn_reads                    # Wine
 The series has three kinds of patch (0001-0014 upstream edits, then new files, then the Cargo tables and
 lockfile last): [layout](agents/layout.md#the-shape-of-the-series).
 
-`scripts/port-tests.sh` (`native`, `wine`, `bcw`, `bcw-wine`, `fixture`, `windows`, `rcu`, `fuzz`, `corpus`, `bundle`, `check-bundle`) holds the port's test commands, for CI
+`scripts/port-tests.sh` (`native`, `wine`, `bcw`, `bcw-wine`, `fixture`, `windows`, `rcu`, `fuzz`, `corpus`, `bundle`, `check-bundle`, `check-hostile`) holds the port's test commands, for CI
 and `scripts/verify.sh` alike. CI runs them with `wine` (Debian/Ubuntu ship no `/usr/bin/wine64`), a fresh
 `WINEPREFIX` made by `wine wineboot --init`, and an exact skip list; the native job skips upstream's
 two failing backtrace tests. Every skip and ignore, with its reason: [gaps G17](gaps.md#g17-known-ci-exceptions).
@@ -317,6 +317,9 @@ scripts/port-tests.sh bundle WORK ORACLE DIR [WRITER]    # bti build --reuse: ta
                                                          # others (snapshots and its damaged copies with bc-fixture;
                                                          # with WRITER lz4 and gzip); DIR is new
 scripts/port-tests.sh check-bundle DIR RESULTS
+scripts/port-tests.sh bundle --hostile WORK ORACLE DIR WRITER   # with the hostile part: 20 rows of 32 variants
+scripts/port-tests.sh check-hostile DIR RESULTS [STATE]         # goes on where it was stopped; what it counts:
+                                                                # docs/contracts/test-images.md, "The hostile part"
 ```
 
-A bundle from CI (`gh run download RUN -n corpus-bundle -D DIR`) is checked the same way.
+CI's bundle has no hostile part. A bundle from CI (`gh run download RUN -n corpus-bundle -D DIR`) is checked the same way.

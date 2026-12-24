@@ -16,11 +16,14 @@
 #        scripts/port-tests.sh corpus [--subset] DIR ORACLE RESULTS [WRITER [FIXTURE]]
 #                                                    build bcw and bcw.exe, then corpus.py check;
 #                                                    FIXTURE is a built bc-fixture, WRITER may be ""
-#        scripts/port-tests.sh bundle WORK ORACLE DIR [WRITER]
+#        scripts/port-tests.sh bundle [--hostile] WORK ORACLE DIR [WRITER]
 #                                                    build bcw (release, as bcw.exe is) and bc-fixture, then
-#                                                    corpus.py bundle; without WRITER no lz4 and gzip rows
+#                                                    corpus.py bundle; without WRITER no lz4 and gzip rows;
+#                                                    --hostile (needs WRITER): with the hostile part
 #        scripts/port-tests.sh check-bundle DIR RESULTS    build bcw.exe, then corpus.py check-bundle;
 #                                                    in Git Bash on Windows, or under Wine
+#        scripts/port-tests.sh check-hostile DIR RESULTS [STATE]
+#                                                    the same with corpus.py check-hostile
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
@@ -94,17 +97,25 @@ case "$mode" in
       "$BCW_TARGET/debug/bcw" "$BCW_TARGET/$WINDOWS/release/bcw.exe" "$results" "$@"
     ;;
   bundle)
+    hostile=()
+    if [[ "${1:-}" = --hostile ]]; then hostile=(--hostile); shift; fi
     [[ $# -eq 3 || $# -eq 4 ]] || usage
     (cd "$ROOT/crates/bcw" && cargo build --locked --release)
     use_corpus
     fixture=$(build_fixture "$BCW_CORPUS")
-    "$PYTHON" -I "$CORPUS" bundle "$1" "$2" "$BCW_TARGET/release/bcw" "$3" "$fixture" "${4:-}"
+    "$PYTHON" -I "$CORPUS" bundle "${hostile[@]}" "$1" "$2" "$BCW_TARGET/release/bcw" "$3" "$fixture" "${4:-}"
     ;;
   check-bundle)
     [[ $# -eq 2 ]] || usage
     (cd "$ROOT/crates/bcw" && cargo build --locked --release --target "$WINDOWS")
     use_corpus
     "$PYTHON" -I "$CORPUS" check-bundle "$1" "$BCW_TARGET/$WINDOWS/release/bcw.exe" "$2"
+    ;;
+  check-hostile)
+    [[ $# -eq 2 || $# -eq 3 ]] || usage
+    (cd "$ROOT/crates/bcw" && cargo build --locked --release --target "$WINDOWS")
+    use_corpus
+    "$PYTHON" -I "$CORPUS" check-hostile "$1" "$BCW_TARGET/$WINDOWS/release/bcw.exe" "${@:2}"
     ;;
   *) usage ;;
 esac

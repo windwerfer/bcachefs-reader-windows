@@ -1,6 +1,6 @@
 # Test image contract
 
-> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-24 · **Change:** minor (the bundle has every on-disk version and codec; before that: the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-24 · **Change:** minor (the bundle has every on-disk version and codec, and can carry the hostile run, `check-hostile`; before that: the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
 
 How corpus images are made, stored, pinned and compared. winbcachefs is
 judged against real bcachefs images and the **Linux build of the same engine as the oracle for the
@@ -155,6 +155,8 @@ terminal are left out. Not in git: CI hands the bundle from job to job as an art
 | `<image>.img.gz` | each member image, and each refusal and damaged image as changed, gzipped |
 | `<row>.tsv` | the row's manifest |
 | `index.json` | `bti pack`'s index: each row's images, flags, base row and self-checks |
+| `hostile.tsv` | only with `--hostile`: one line for each variant, readable text: row, variant, `truncate` or `flip`, the size or the numbers of the bits, as `bti mutate --list` prints them for the images of this bundle |
+| `hostile.json` | only with `--hostile`: row -> variant (and `undamaged`; `torn` for `unclean`) -> what bcw on Linux made of it, for each command asked: exit code, sha256 of stdout (but for `lost+found`'s time), number of files written, sha256 of their names and hashes |
 | `bundle.json`, `images` | image file name -> sha256 of the unpacked image |
 | `bundle.json`, `order` | the rows in bti's list order |
 | `bundle.json`, `answers` | question -> answer. The question is a JSON list: `oracle` or `native`, the arguments (`{imgs}` and `{out}` for paths), the image file names, the passphrase line. The answer: `returncode`, `stdout` and `stderr` (latin-1), `sha` (stdout's sha256), `files` (what `export` wrote: escaped path -> sha256). `stdout` is null for a file that `cat` wrote |
@@ -163,6 +165,20 @@ A row fails if an image is not the recorded one, before or after the reads, if i
 file is missing, or if a question has no recorded answer. RESULTS says where `bcw.exe` ran. On
 `windows-latest` a pass means "reads the test images on GitHub's Windows Server runner": not desktop Windows, not
 disks, not a mount.
+
+**The hostile part.** `corpus.py bundle --hostile ... WRITER` also packs the image rows that only `hostile` reads (`big-dir`,
+`encrypted-zstd`, `encrypted-big-dir`, `snapshots-deep`; `check-bundle` leaves them out) and the two `hostile` files. No damaged image is packed:
+the 640 are made again from the 20 base images. bcw on Linux must end clean on each, else no bundle is written.
+`corpus.py check-hostile DIR EXE RESULTS [STATE]` then runs `hostile` with them, by the same code and rules as [above](#the-corpus-today-2026-12-21):
+
+- One row at a time is unpacked. Its bits are flipped in one copy of the image and flipped back; a truncated image is a new copy. After the row
+  that copy and the base images must have the sha256 they had before (`hostile_images_unchanged`).
+- A variant counts once, as the worst of: `clean`; `different`, clean by itself but another exit code, output or files than bcw on Linux gave;
+  `wrong`, also if Linux gave the same; `crash`; `hang`. The messages are not compared with Linux's.
+- `hostile_not_started = 1`: `bcw.exe` could not be started (missing, blocked), and the run stopped there. That is no crash.
+- A finished row is in STATE (default `RESULTS.jsonl`), and a run started again goes on after it; it counts only for the same images, list, Linux answers and
+  `bcw.exe`. A row that was stopped begins again. A row with a finding stays one.
+- Exit 0 only if every variant of the list (`hostile_listed`) is clean, there is no finding, and no image changed.
 
 ## Real devices (2026-12-13)
 
@@ -279,3 +295,4 @@ upstream SHA, our SHA. Wine results never count toward the WinFsp or device rows
 | 2026-12-24 | minor | `hostile` judges a damaged newest journal entry of `unclean` as `check` does: the state before it, with the note, is right (`docs/gaps.md`, G7; no promise changed) |
 | 2026-12-24 | minor | Where the image is damaged `check` wants the advice "Rescue your files first ... Repair only a copy." exactly once, in an export as part of its end, and never when only a disk is missing (owner's rules of 2026-12-23, `reader-behaviour.md` in bcachefs-shared; it replaces "Keep the original image unchanged") |
 | 2026-12-24 | minor | The bundle also has the on-disk versions 1.0 to 1.33 and, with a corpus writer, lz4 and gzip; its Linux answers come from a release build (decision 2026-12-22: "W7 is `yes` when all 640 hostile variants pass on the real PC", point 3) |
+| 2026-12-24 | minor | The bundle can carry the hostile run: `hostile.tsv`, `hostile.json` and `check-hostile`, judged as `hostile` is and compared with bcw on Linux (same decision, and "W7 also asks that damage never looks like success") |

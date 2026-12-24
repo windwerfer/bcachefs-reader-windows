@@ -295,3 +295,7 @@ Entry shape:
   how many the damaged part has, so `bcw` cannot know it surely.
 - 2026-12-24, session kit: the bundle's extra rows (older on-disk versions, lz4, gzip) are named in `corpus.py`, not in bti's profile `windi-bundle`. Reason:
   that profile lives in another repository, and a changed one needs a new `CORPUS` pin. CI's bundle gets the older versions too, as they need no writer.
+- 2026-12-24, session kit: `check-hostile` compares with bcw on Linux by exit code, stdout and exported files, not by messages, and the bundle holds their sha256 only.
+  Reason: the plan's definition of clean; the whole answers to 2500 commands would be larger than the images. What differs can be made again on Linux from the list.
+- 2026-12-24, session kit: `hostile` flips the bits in one copy of the image too, and flips them back, as `check-hostile` does. Reason: one code for both;
+  and a program that writes to a damaged image is now a finding there as well (sha256 after each row).
