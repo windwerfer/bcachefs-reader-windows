@@ -2,7 +2,7 @@
 //! The last words of an export: short, with numbers instead of names. Each
 //! entry was named when it was met, and is in the list.
 
-use crate::damage::{State, give_all};
+use crate::damage::{ADVICE, State, give_all};
 
 /// The good files of an export: those left out were not asked for.
 #[derive(Default, Clone, Copy)]
@@ -124,6 +124,9 @@ impl Ending {
         if disk_missing {
             text += &format!("\n{} Then export again into an empty folder.", give_all());
             return text;
+        }
+        if state == State::Damaged || self.damaged + self.unverified + self.folders != 0 {
+            text += &format!("\n{ADVICE}");
         }
         let skipped = self.damaged - self.parts + self.unverified - self.unverified_parts;
         if skipped != 0 && !self.rescue {
@@ -252,6 +255,8 @@ mod tests {
              1195 files copied\n  \
              5 damaged files skipped\n  \
              (list: bcw-skipped.txt)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy.\n\
              To save what can be read of the skipped files, run it again with --rescue."
         );
         let one = Ending {
@@ -265,6 +270,8 @@ mod tests {
              1 file copied\n  \
              1 damaged file skipped\n  \
              (list: bcw-skipped.txt)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy.\n\
              To save what can be read of the skipped file, run it again with --rescue."
         );
     }
@@ -283,7 +290,9 @@ mod tests {
             "Export finished, but the image is damaged.\n  \
              5 damaged files saved as NAME.incomplete, as far as they can be read\n  \
              2 damaged files skipped\n  \
-             (list: bcw-skipped.txt)"
+             (list: bcw-skipped.txt)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy."
         );
     }
 
@@ -304,6 +313,8 @@ mod tests {
              30000 files skipped that cannot be verified: they are probably fine, but the index \
              that leads to them is damaged\n  \
              (list: bcw-skipped.txt)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy.\n\
              To save what can be read of the skipped files, run it again with --rescue."
         );
         (
@@ -318,7 +329,9 @@ mod tests {
              1195 files copied\n  \
              1 file saved with .unverified in its name: it is probably fine, but the index that \
              leads to it is damaged\n  \
-             (list: bcw-skipped.txt)"
+             (list: bcw-skipped.txt)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy."
         );
     }
 
@@ -338,7 +351,9 @@ mod tests {
             end.text(State::Damaged, ""),
             "Export finished, but the image is damaged.\n  \
              5 damaged files saved as NAME.incomplete, as far as they can be read\n  \
-             1195 good files left out: --rescue --all copies them too"
+             1195 good files left out: --rescue --all copies them too\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy."
         );
         (end.damaged, end.parts, end.good.left_out) = (0, 0, 1);
         assert_eq!(
@@ -356,7 +371,9 @@ mod tests {
         };
         assert_eq!(
             end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  2 files copied"
+            "Export finished, but the image is damaged.\n  2 files copied\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy."
         );
     }
 
@@ -399,6 +416,8 @@ mod tests {
             "Export finished with errors.\n  7 files copied\n  \
              1 file has no checksum, so damage in it cannot be noticed.\n  \
              1 damaged file skipped\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy.\n\
              To save what can be read of the skipped file, run it again with --rescue."
         );
     }
@@ -417,6 +436,8 @@ mod tests {
              3 files copied\n  \
              1 file left out because of the output limit\n  \
              (list: bcw-skipped.txt)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy.\n\
              If the size of the file left out looks right in the list, run it again into an empty \
              folder with --no-limit or a larger --max-output."
         );
@@ -428,6 +449,8 @@ mod tests {
              1 damaged file skipped\n  \
              2 files left out because of the output limit\n  \
              (list: bcw-skipped.txt)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy.\n\
              To save what can be read of the skipped file, run it again with --rescue.\n\
              If the sizes of the files left out look right in the list, run it again into an empty \
              folder with --no-limit or a larger --max-output."
@@ -492,7 +515,9 @@ mod tests {
              3 files copied\n  \
              1 folder that may hold more files than were found\n  \
              2 problems with writing to the target\n  \
-             (the list of them could not be written: full)"
+             (the list of them could not be written: full)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy."
         );
     }
 }

@@ -343,8 +343,8 @@ class Journal(unittest.TestCase):
 
 
 WHOLE, OLDER = b"f 0644 1 1.5 a\nf 0644 1 1.5 b\n", b"f 0644 1 1.5 a\n"
-DAMAGED = (b"bcw: the image is damaged: files may be missing or wrong. What was read is still there.\n"
-           b"bcw: Keep the original image unchanged; to repair it, do. (Damaged: journal entries: 1)\n")
+DAMAGED = (b"bcw: the image is damaged: files may be missing or wrong. What was read is still there. (Damaged: journal entries: 1)\n"
+           b"bcw: " + corpus.ADVICE + b"\n")
 REPAIRED = DAMAGED.replace(b"journal entries: 1", b"the journal or a btree root, see above")
 TORN = b"bcw: note: the last changes before a crash or power cut were incomplete and are left out.\n"
 

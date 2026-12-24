@@ -334,8 +334,8 @@ class CmdCheck(unittest.TestCase):
 
 
 def damaged_line(what):
-    return (b"bcw: the image is damaged: files may be missing or wrong. What was read is still there.\n"
-            b"bcw: Keep the original image unchanged; to repair it, run it. (Damaged: " + what + b")\n")
+    return (b"bcw: the image is damaged: files may be missing or wrong. What was read is still there. (Damaged: " + what + b")\n"
+            b"bcw: Rescue your files first, before you use or repair the disk on a Linux computer. Repair only a copy.\n")
 
 
 class Lost(unittest.TestCase):
@@ -433,6 +433,16 @@ class Lost(unittest.TestCase):
         self.assertFalse(wanted(now))
         self.assertTrue(wanted(now.replace(b"damaged: files", b"marked as having lost data earlier: files").replace(
             b"still there.", b"still there. The mark stays until a repair.")))
+
+    def test_the_advice_is_said_once(self):
+        whole, line = answer(0, files={b"a": "1", b"b": "2"}), damaged_line(b"btrees: dirents")
+        what, advice = line.splitlines(True)
+        end = b"bcw: Export finished, but the image is damaged.\n  2 files skipped\n  (list: bcw-skipped.txt)\n"
+        last = advice.removeprefix(b"bcw: ")
+        for said, right in ((what + end + last, True), (what + end, False), (what, False), (line + end + last, False),
+                            (what + end + b"To save it, run it again.\n" + last, False), (end + last + what, False)):
+            got = answer(6, err=not_read(b"a", b"b") + said)
+            self.assertEqual(corpus.lost_wanted(got, whole, "dirents", corpus.ROOT, 6), right, said)
 
     def fixed(self, args, imgs, key=b"", timeout=600, **places):
         if imgs[0].endswith("a.img"):
@@ -575,15 +585,16 @@ class Unexplained(unittest.TestCase):
             self.assertEqual(self.of(files, not_read(b"d/b")), ["%r with other data" % name])
 
     def test_how_an_export_ends(self):
+        advice = b"Rescue your files first, before you use or repair the disk on a Linux computer. Repair only a copy.\n"
         self.assertEqual(corpus.ending(1, 2), b"\nbcw: Export finished with errors.\n  1 file copied\n"
                          b"  2 damaged files skipped\n  (list: bcw-skipped.txt)\n"
-                         b"To save what can be read of the skipped files, run it again with --rescue.\n")
+                         + advice + b"To save what can be read of the skipped files, run it again with --rescue.\n")
         self.assertEqual(corpus.ending(2, 1, others=1), b"\nbcw: Export finished with errors.\n  2 files copied\n"
                          b"  1 damaged file skipped\n  1 symlink or special file left out: not supported yet\n  (list: bcw-skipped.txt)\n"
-                         b"To save what can be read of the skipped file, run it again with --rescue.\n")
+                         + advice + b"To save what can be read of the skipped file, run it again with --rescue.\n")
         self.assertEqual(corpus.ending(0, 1, True), b"\nbcw: Export finished with errors.\n"
                          b"  1 damaged file saved as NAME.incomplete, as far as it can be read\n"
-                         b"  (list: bcw-skipped.txt)\n")
+                         b"  (list: bcw-skipped.txt)\n" + advice)
 
     def test_the_list_has_symlinks_and_special_files_last(self):
         a = answer(6, err=b"bcw: not supported: /l: a symlink\r\n" + not_read(b"a"))
@@ -982,7 +993,8 @@ class Own(unittest.TestCase):
         for flaw in ({"end": b"\nbcw: Export finished with errors.\n"}, {"line": b"\n"},
                      {"line": not_read(b"data").replace(b"EIO", b"damaged: EIO")},
                      {"end": self.END.replace(b"  3 files copied", b"  1 damaged file skipped")},
-                     {"end": self.END + b"To save it, run it again with --rescue.\n"}):
+                     {"end": self.END + b"To save it, run it again with --rescue.\n"},
+                     {"end": b"bcw: " + corpus.ADVICE + b"\n" + self.END}):
             self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(**flaw)), 8, flaw)
         self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(gone=())), 1, "nothing was on the other disk")
 

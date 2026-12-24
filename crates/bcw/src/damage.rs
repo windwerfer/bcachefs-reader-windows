@@ -492,39 +492,43 @@ impl Damage {
     }
 }
 
-const REPAIR: &str = "Keep the original image unchanged; to repair it, run `bcachefs fsck` \
-                      on a copy, on Linux.";
+/// What to do about damage.
+pub const ADVICE: &str = "Rescue your files first, before you use or repair the disk on a Linux \
+                          computer. Repair only a copy.";
 
-/// Two lines, so that with a command's own error it is three: what happened;
-/// what to do, and what an expert asks for.
-impl fmt::Display for Damage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Damage {
+    /// What happened, and what an expert asks for.
+    pub fn what(&self) -> String {
         const MAY: &str = "files may be missing or wrong. What was read is still there.";
         const STAYS: &str = "stays until a repair.";
-        match self.cause {
-            Cause::DeviceMissing(given, devices) => write!(
-                f,
-                "{}: {MAY}\nbcw: {}",
-                missing_device(given, devices),
-                give_all()
-            )?,
-            Cause::Marked => write!(
-                f,
-                "the image is marked as having lost data earlier: {MAY} The mark {STAYS}\n\
-                 bcw: {REPAIR}"
-            )?,
-            Cause::Damaged { marked } => {
-                write!(f, "the image is damaged: {MAY}")?;
-                if marked {
-                    write!(f, " Its mark of data lost earlier {STAYS}")?;
-                }
-                write!(f, "\nbcw: {REPAIR}")?;
+        let mut what = match self.cause {
+            Cause::DeviceMissing(given, devices) => {
+                format!("{}: {MAY}", missing_device(given, devices))
             }
-        }
+            Cause::Marked => {
+                format!("the image is marked as having lost data earlier: {MAY} The mark {STAYS}")
+            }
+            Cause::Damaged { marked: false } => format!("the image is damaged: {MAY}"),
+            Cause::Damaged { marked: true } => {
+                format!("the image is damaged: {MAY} Its mark of data lost earlier {STAYS}")
+            }
+        };
         if self.found.any() {
-            write!(f, " (Damaged: {})", self.found)?;
+            what += &format!(" (Damaged: {})", self.found);
         }
-        Ok(())
+        what
+    }
+}
+
+/// Two lines, so that with a command's own error it is three: what happened;
+/// what to do.
+impl fmt::Display for Damage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let advice = match self.cause {
+            Cause::DeviceMissing(..) => give_all(),
+            _ => ADVICE.into(),
+        };
+        write!(f, "{}\nbcw: {advice}", self.what())
     }
 }
 
@@ -725,27 +729,35 @@ mod tests {
             let lines: Vec<String> = d.to_string().lines().map(str::to_owned).collect();
             assert_eq!(lines.len(), 2, "{lines:?}");
             assert!(lines[0].contains("files may be missing or wrong"));
-            assert!(lines[1].ends_with(" (Damaged: btrees: inodes)"));
-            lines
+            let what = lines[0].strip_suffix(" (Damaged: btrees: inodes)");
+            (what.unwrap().to_owned(), lines[1].clone())
         };
-        let fsck = "`bcachefs fsck` on a copy, on Linux";
+        let advice = "bcw: Rescue your files first, before you use or repair the disk on a Linux \
+                      computer. Repair only a copy.";
         let damaged = said(Cause::Damaged { marked: false });
-        assert!(damaged[0].starts_with("the image is damaged: "));
-        assert!(damaged[1].contains("original image unchanged") && damaged[1].contains(fsck));
-        assert!(!damaged[0].contains("mark"));
+        assert!(damaged.0.starts_with("the image is damaged: "));
+        assert_eq!(damaged.1, advice);
+        assert!(!damaged.0.contains("mark"));
 
         let both = said(Cause::Damaged { marked: true });
-        assert!(both[0].starts_with("the image is damaged: "));
-        assert!(both[0].ends_with("mark of data lost earlier stays until a repair."));
+        assert!(both.0.starts_with("the image is damaged: "));
+        assert!(
+            both.0
+                .ends_with("mark of data lost earlier stays until a repair.")
+        );
 
         let marked = said(Cause::Marked);
-        assert!(marked[0].contains("lost data earlier"));
-        assert!(marked[0].ends_with("The mark stays until a repair."));
-        assert!(marked[1].contains(fsck));
+        assert!(marked.0.contains("lost data earlier"));
+        assert!(marked.0.ends_with("The mark stays until a repair."));
+        assert_eq!(marked.1, advice);
 
         let missing = said(Cause::DeviceMissing(1, 2));
-        assert!(missing[0].contains("device of this filesystem is missing (1 of 2 found)"));
-        assert!(missing[1].contains("all its image files"));
-        assert!(!missing.concat().contains("the image is damaged"));
+        assert!(
+            missing
+                .0
+                .contains("device of this filesystem is missing (1 of 2 found)")
+        );
+        assert!(missing.1.contains("all its image files"));
+        assert!(!missing.0.contains("the image is damaged"));
     }
 }

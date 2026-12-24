@@ -302,12 +302,11 @@ impl<'a> Report<'a> {
             Ok(()) => None,
         };
         let state = damage.as_ref().map_or(State::Healthy, Damage::state);
-        let damage = damage.map(|d| d.to_string());
         let mut words = Vec::new();
         if let Some(ending) = self.ending.take() {
-            // the end of an export says itself that a disk is missing
+            // the end of an export says itself what to do, and that a disk is missing
             if !matches!(state, State::DiskMissing(..)) {
-                words.extend(damage);
+                words.extend(damage.map(|d| d.what()));
             }
             let why = done.err().map_or(String::new(), |e| e.msg);
             words.push(ending.text(state, &why));
@@ -318,7 +317,7 @@ impl<'a> Report<'a> {
                     self.unread
                 ));
             }
-            words.extend(damage);
+            words.extend(damage.map(|d| d.to_string()));
             words.extend(done.err().map(|e| e.msg));
         }
         let last = match class {
@@ -356,7 +355,10 @@ mod tests {
         let (r, said) = end(Ok(()), true, false);
         let e = r.unwrap_err();
         assert_eq!(e.class, Class::Read);
-        assert!(e.msg.ends_with("(Damaged: btrees: snapshots)"), "{}", e.msg);
+        assert!(
+            e.msg
+                .contains(" (Damaged: btrees: snapshots)\nbcw: Rescue your files first, ")
+        );
         assert!(said.is_empty(), "run() says the error");
 
         let missing = || Error::new(Class::NotFound, "/a: no such file or directory");
@@ -400,10 +402,13 @@ mod tests {
         assert_eq!(
             e.msg,
             "Export finished, but the image is damaged.\n  3 files copied\n  \
-             1 problem with writing to the target\n  (list: list)"
+             1 problem with writing to the target\n  (list: list)\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy."
         );
         let said = String::from_utf8(err).unwrap();
         assert!(said.ends_with("(Damaged: btrees: inodes)\n"));
+        assert!(!said.contains("Rescue your files"), "said once, at the end");
     }
 
     #[test]

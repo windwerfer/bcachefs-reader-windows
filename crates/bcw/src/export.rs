@@ -674,6 +674,7 @@ const MAX_FREE_NAMES: u32 = 100;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::damage::ADVICE;
     use crate::ended;
     use crate::out::create;
     use crate::test_tree::{PIECE, Scratch, TestTree, disk_with};
@@ -746,6 +747,7 @@ mod tests {
                 "  3 files copied",
                 "  1 damaged file skipped",
                 "  (list: bcw-skipped.txt)",
+                ADVICE,
                 "To save what can be read of the skipped file, run it again with --rescue.",
             ]
         );
@@ -810,6 +812,7 @@ mod tests {
                 "  1 file copied",
                 "  2 damaged files skipped",
                 "  (list: bcw-skipped.txt)",
+                ADVICE,
                 AGAIN,
             ]
         );
@@ -857,6 +860,7 @@ mod tests {
                     "  2 files copied",
                     "  1 damaged file saved as NAME.incomplete, as far as it can be read",
                     "  (list: bcw-skipped.txt)",
+                    ADVICE,
                 ]
             );
             let time = std::fs::metadata(part).unwrap().modified().unwrap();
@@ -875,10 +879,10 @@ mod tests {
         assert_eq!(code, 6, "{said}");
         assert_eq!(to.holds(), ["bcw-skipped.txt", "c.incomplete"]);
         assert!(said.contains("/a: damaged: reading file data: EIO\n"));
-        assert!(said.ends_with(
+        assert!(said.ends_with(&format!(
             "\n  1 damaged file saved as NAME.incomplete, as far as it can be read\n  \
-             2 damaged files skipped\n  (list: bcw-skipped.txt)\n"
-        ));
+             2 damaged files skipped\n  (list: bcw-skipped.txt)\n{ADVICE}\n"
+        )));
     }
 
     #[test]
@@ -1697,7 +1701,8 @@ mod tests {
                 "{said}"
             );
             assert_eq!(lines[3], "  1 damaged file skipped");
-            assert_eq!(lines.len(), 6);
+            assert_eq!(lines[5], ADVICE);
+            assert_eq!(lines.len(), 7);
         }
     }
 
@@ -1769,6 +1774,7 @@ mod tests {
                 "  1 damaged file skipped",
                 "  1 problem with writing to the target",
                 "  (list: bcw-skipped.txt)",
+                ADVICE,
                 "To save what can be read of the skipped file, run it again with --rescue.",
             ]
         );
@@ -1798,7 +1804,7 @@ mod tests {
             // past the first hundred one line says that there are more
             let more = "not read: more, only counted from here on";
             assert_eq!(said.contains(&more), n > 100);
-            assert_eq!(said.len(), n.min(101) + 5);
+            assert_eq!(said.len(), n.min(101) + 6);
         }
     }
 

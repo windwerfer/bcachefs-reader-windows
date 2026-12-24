@@ -228,10 +228,12 @@ LOST = [
       for btree, number in (("extents", 0), ("inodes", 1), ("dirents", 2), ("subvolumes", 8))),
     *(("accounting", 20, CHECKSUM, args, 0) for args in (LIST, EXPORT, SUBVOLUMES)),
 ]
-LOST_LINE = (rb"(?m)^bcw: the image is damaged: files may be missing or wrong\. .*\n"
-             rb"bcw: Keep the original image unchanged; .* \(Damaged: %s\)\r?$")
+ADVICE = b"Rescue your files first, before you use or repair the disk on a Linux computer. Repair only a copy."
+# The advice is the next line, or in the end of an export, which is what follows then
+LOST_LINE = (rb"(?m)^bcw: the image is damaged: files may be missing or wrong\. .* \(Damaged: %s\)\r?\n"
+             rb"bcw: (?:Export .*\n(?:  .*\n)*)?" + re.escape(ADVICE) + rb"\r?$")
 MARKED_LINE = LOST_LINE.replace(rb"damaged: files", rb"marked as having lost data earlier: files").replace(
-    rb"wrong\. .*", rb"wrong\. .* The mark stays until a repair\.\r?")
+    rb"wrong\. .*", rb"wrong\. .* The mark stays until a repair\.")
 # The journal's newest entry left out, which a power cut explains: said, and no error
 TORN_LINE = rb"(?m)^bcw: note: the last changes before a crash or power cut were incomplete"
 
@@ -770,7 +772,7 @@ def lost_wanted(a, base, btree, what, code, roots=()):
     line = MARKED_LINE if what == MARK else LOST_LINE
     said = re.search(line % (b"btrees: " + btree.encode()), a.stderr) is not None
     got, whole = answered(a), answered(base)
-    if a.returncode != code or said != (code != 0):
+    if a.returncode != code or said != (code != 0) or a.stderr.count(ADVICE) != said:
         return False
     if what == CHECKSUM and code and set(a.files) & set(base.files):
         return False  # each btree is one node here: nothing is to be trusted
@@ -1023,7 +1025,7 @@ def ending(copied, damaged, rescue=False, left_out=0, others=0):
     if left_out:
         text += count(left_out, b"good files left out: --rescue --all copies them too")
     text += count(others, b"symlinks or special files left out: not supported yet") if others else b""
-    text += b"\n  (list: %s)\n" % SKIPPED
+    text += b"\n  (list: %s)\n%s\n" % (SKIPPED, ADVICE)
     again = b"To save what can be read of the skipped %s, run it again with --rescue.\n"
     return text if rescue else text + again % (b"file" if damaged == 1 else b"files")
 
@@ -1345,7 +1347,7 @@ NO_DISK = (rb"(?s)\nbcw: Export finished, but a disk of this file system is miss
 
 def check_one_disk(t, p, scratch):
     """Each of the two images of a filesystem whose index is on both and whose data is not: what bcw cannot read alone it may
-    not call damaged, and all images are what helps, not --rescue."""
+    not call damaged, and all images are what helps, not --rescue or a repair."""
     imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2", "--data_replicas=1"], ["disk0.img", "disk1.img"])
     base, good, skipped = p.native(EXPORT, imgs, out=imgs[0] + ".base"), True, 0
     for img in imgs:
@@ -1353,7 +1355,7 @@ def check_one_disk(t, p, scratch):
             for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
                 wrong = untrue(a, base)
                 skipped += len(set(base.files) - set(a.files))
-                called = [w for w in (b" damaged file", b": damaged: ", b"--rescue") if w in a.stderr]
+                called = [w for w in (b" damaged file", b": damaged: ", b"--rescue", ADVICE) if w in a.stderr]
                 good &= t.check(base.returncode == 0 and a.returncode == Exit.READ and not wrong and not called
                                 and re.search(NO_DISK, a.stderr) is not None,
                                 "one disk: %s: %s: exit %d, want %d; says %s; wrong or missing without a word: %s: %s"

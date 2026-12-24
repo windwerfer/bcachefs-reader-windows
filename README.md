@@ -72,7 +72,7 @@ This reader is experimental. Do not rely on it as your only way to your data.
 
 ## A damaged image, or a dying disk
 
-`bcw` only reads. It repairs nothing: that is what `bcachefs fsck` on Linux is for, and only on a copy.
+`bcw` only reads. It repairs nothing.
 
 1. **The disk itself has read errors, or makes noises:** copy it first, whole, with
    [GNU ddrescue](https://www.gnu.org/software/ddrescue/) on Linux: `ddrescue /dev/sdX disk.img disk.map`. It reads the good
@@ -91,6 +91,17 @@ This reader is experimental. Do not rely on it as your only way to your data.
 the list look right, use `--no-limit`. With `--rescue` only the files it saves count.
 
 `bcw` never overwrites a file, so start with an empty folder. A place whose checksum is wrong counts as unreadable.
+
+### If files are damaged
+
+1. **Rescue your files first,** before you use or repair the disk on a Linux computer: steps 2 and 3 above, which also say what the
+   endings `.incomplete` and `.unverified` mean. `bcw` leaves the disk as it is, so you can try again. A computer that uses a
+   disk writes to it, and a repair changes it; neither can be undone.
+2. **Repair only a copy.** If the repair does not bring what you hoped for, you still have the original. Step 1 above makes a copy, on
+   Linux; we have not tested a way to make one on Windows.
+3. **Only if the disks keep two copies of the index,** as those of a filesystem on two or more disks made with `--metadata_replicas=2`
+   or `--replicas=2` do: `bcachefs scrub` on Linux can mend a damaged place in one copy from the other. With one copy, as is usual
+   on a single disk, there is nothing to mend it from. A scrub writes too, so rescue your files first here as well.
 
 ## Documents
 

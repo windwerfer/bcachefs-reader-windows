@@ -286,3 +286,10 @@ Entry shape:
 - 2026-12-25, session lost-key: `LOST`'s damaged subvolume key takes a line whose path is upstream's note `(ERROR: disconnected at INODE.SNAPSHOT)`, if ID, flags and
   parents are the undamaged line's and names after the note are the end of its path. Reason: a lost newest key brings back the one before, whose snapshot lacks
   what was made since; exit 6 and the damage said are wanted as before. Not chosen: to go on to the next set, which would leave this answer unjudged.
+- 2026-12-24, session advice: the advice "Rescue your files first ..." stands where "Keep the original image unchanged; to repair it, run `bcachefs fsck`" stood, for every
+  command, so that there is one advice; an export says it once, in its last words, and what is damaged on the line before them. The checks and tests that
+  held the old line were changed for that reason, and are stricter: the whole sentence, exactly once.
+- 2026-12-24, session advice: it is said after a rescue too, and when an image is damaged though every file was copied; not when only a disk is missing,
+  where giving all image files comes first.
+- 2026-12-24, session advice: the tip `bcachefs scrub` is only in the README, with its condition. The superblock says how many copies of the index are wanted, not
+  how many the damaged part has, so `bcw` cannot know it surely.
