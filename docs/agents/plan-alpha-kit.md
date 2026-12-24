@@ -6,7 +6,7 @@ answered its questions (at the end).
 
 ## The kit
 
-One zip, estimated at 56 MB from file sizes: the self-test as it is (33 checks), a larger bundle, the hostile part, the
+One zip (the bundle with its hostile part is 39 MB of it, measured on 2026-12-24): the self-test as it is (33 checks), a larger bundle, the hostile part, the
 Python pinned in `scripts/winvm/winvm.lock`, and one readable `run-all.ps1` that runs everything, can be started again
 after a stop, and writes one `bcw-result-*.txt`. Image files only, no administrator rights. It needs about 2.2 GB free;
 the script asks for 4 GB.
@@ -52,7 +52,8 @@ the script asks for 4 GB.
 - **A real hang** counts as one; an extra run is reported beside it, never instead.
 - **Account names** in paths are replaced in the result file, and the raw file is never committed.
 
-How long the hostile part takes on Windows is not measured; B4 measures it.
+How long the hostile part takes on Windows is not measured; B4 measures it. Under Wine it took 76 minutes at the lowest priority
+(2026-12-24).
 
 ## Answered by the owner
 
