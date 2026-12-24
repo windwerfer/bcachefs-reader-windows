@@ -38,8 +38,8 @@ effect, adapted (where), or open; open ones also go to [G1](../gaps.md#g1-fs-doe
 
 Three kinds of patch, in this order, so a rebase conflicts in as few places as possible:
 
-1. `0001`..`0014`: every edit to an existing upstream file, no new files, no Cargo changes. The
-   patches upstream has to read closely. The first thirteen are valid on Linux alone:
+1. `0001`..`0015`: every edit to an existing upstream file, no new files, no Cargo changes. The
+   patches upstream has to read closely. The first fourteen are valid on Linux alone:
    - `0001` linux_user names its OS calls in one module, `sys` in `os/linux_user/mod.rs`;
    - `0002` percpu reserves address space and commits what is used;
    - `0003` percpu gives a thread's slot back without the lock (a better-design exception);
@@ -49,9 +49,11 @@ Three kinds of patch, in this order, so a rebase conflicts in as few places as p
    - `0006`..`0013` damaged superblocks, journal entries, btree roots and pointers are refused or recorded, a cause each (gaps G7). The
      tests of `0007` to `0013` open images they make, in `src/wrappers/fs.rs`, so they run in `scripts/port-tests.sh native`
      without `-p` (CI's native job and `scripts/verify.sh 1`);
-   - `0014` the `cfg` hooks: the path hook in `fs/mod.rs`, and the gates around Unix-only items.
-2. `0015`..`0023`: files under `os/windows_user/` only (`0022`, raw disks, edits `0018`'s `blkdev.rs`;
-   `0023`, the process's end by `TerminateProcess`, adds a test to `0016`'s `exit_tests.rs`).
+   - `0014` a journal flush with a wrong checksum does not say which older entries are needed: the state before it is read, not
+     refused (a fix to offer upstream, G7 and G18; from androidbcachefs, whose patch 0021 it is). Its test is there too;
+   - `0015` the `cfg` hooks: the path hook in `fs/mod.rs`, and the gates around Unix-only items.
+2. `0016`..`0024`: files under `os/windows_user/` only (`0023`, raw disks, edits `0019`'s `blkdev.rs`;
+   `0024`, the process's end by `TerminateProcess`, adds a test to `0017`'s `exit_tests.rs`).
 3. The last patch: the Cargo tables (`Cargo.toml`, `fs/Cargo.toml`, `futex/Cargo.toml`) and
    `Cargo.lock`. It is regenerated, not rebased: on a rebase, apply every patch but the last, run
    `scripts/regen-lock-patch.sh` (it re-applies the Cargo.toml hunks, keeps the lockfile hunks if

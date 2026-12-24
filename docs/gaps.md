@@ -566,8 +566,8 @@ them after every upstream rebase and drop the ones that no longer apply.
   a broken canary was a green run: 51035022838 was, though the series did not apply on upstream master.
 
 ### G18. Fixes in the shared engine, to offer upstream
-- **Status:** ten patches, 0004 to 0013: for damaged or unusual images, and one for an allocator that looks at the alignment (G2). What each
-  does is in its commit message; each has its test, those of 0007 to 0013 in `src/wrappers/fs.rs`. 0005 has two causes since 2026-12-24: before,
+- **Status:** eleven patches, 0004 to 0014: for damaged or unusual images, and one for an allocator that looks at the alignment (G2). What each
+  does is in its commit message; each has its test, those of 0007 to 0014 in `src/wrappers/fs.rs`. 0005 has two causes since 2026-12-24: before,
   a superblock with a partial entry in a section was repaired and then refused all the same. Now `bcw` reads such an image
   (the corpus part `repaired-super`).
 - **A message that says too much:** after such a repair `fs/` also prints "successful read from backup", as it does whenever a superblock was
