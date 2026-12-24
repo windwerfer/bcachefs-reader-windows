@@ -10,6 +10,7 @@ mod doubt;
 mod ending;
 pub mod engine;
 mod export;
+mod journal;
 mod judge;
 mod lost;
 mod origin;
