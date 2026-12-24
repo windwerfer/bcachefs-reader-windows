@@ -313,9 +313,9 @@ Both, on Linux, where `bcw.exe` runs under Wine:
 
 ```sh
 scripts/port-tests.sh windows x86_64-pc-windows-gnu      # msvc needs a Windows machine: no linker here
-scripts/port-tests.sh bundle WORK ORACLE DIR             # bti build --reuse: takes the images WORK has, builds the
-                                                         # others (snapshots and its damaged copies with bc-fixture);
-                                                         # DIR is new
+scripts/port-tests.sh bundle WORK ORACLE DIR [WRITER]    # bti build --reuse: takes the images WORK has, builds the
+                                                         # others (snapshots and its damaged copies with bc-fixture;
+                                                         # with WRITER lz4 and gzip); DIR is new
 scripts/port-tests.sh check-bundle DIR RESULTS
 ```
 

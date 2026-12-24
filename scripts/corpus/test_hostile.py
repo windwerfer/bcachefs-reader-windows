@@ -682,6 +682,7 @@ class Main(unittest.TestCase):
             (["check", "--subset", "W", "O", "N", "E", "R", "", "F"], "cmd_check", ("W", "O", "N", "E", "R", "", "F"),
              {"profile": corpus.SUBSET}),
             (["bundle", "W", "O", "N", "D", "F"], "cmd_bundle", ("W", "O", "N", "D", "F"), {}),
+            (["bundle", "W", "O", "N", "D", "F", ""], "cmd_bundle", ("W", "O", "N", "D", "F", ""), {}),
             (["check-bundle", "D", "E", "R"], "cmd_check_bundle", ("D", "E", "R"), {}),
             (["hostile", "W", "E", "R"], "cmd_hostile", ("W", "E", "R"), {"rerun": []}),
             (["hostile", "W", "--rerun", "names", "E", "R", "S", "--rerun", "unclean"], "cmd_hostile",

@@ -1,6 +1,6 @@
 # Test image contract
 
-> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-24 · **Change:** minor (the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-24 · **Change:** minor (the bundle has every on-disk version and codec; before that: the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
 
 How corpus images are made, stored, pinned and compared. winbcachefs is
 judged against real bcachefs images and the **Linux build of the same engine as the oracle for the
@@ -140,11 +140,14 @@ floor lowered from the previous commit, fails).
 
 ## The bundle
 
-The oracles run on Linux only. `corpus.py bundle WORK ORACLE NATIVE DIR FIXTURE` takes them along: it runs `check`'s
+The oracles run on Linux only. `corpus.py bundle WORK ORACLE NATIVE DIR FIXTURE [WRITER]` takes them along: it runs `check`'s
 comparisons with bcw on Linux in the place of `bcw.exe`, records every answer it gets, and writes DIR only if
 all of them pass. `corpus.py check-bundle DIR EXE RESULTS` runs the same comparisons with `bcw.exe` and the
 recorded answers. Rows: bti's profile `windi-bundle` (the CI subset with `snapshots`, `unclean`, `snapshots`' damaged
-copies, every refusal row) and the output limit. The image half of DIR is `bti pack`'s; `bundle.json` is ours. Passphrases typed at a
+copies, every refusal row), the older on-disk versions `v1.0-empty` to `v1.33-empty` (W1), with a WRITER `compress-lz4` and
+`compress-gzip` (W5), and the output limit. Without a WRITER, as in CI, these two are not in the bundle, and nothing says that they passed:
+`compressed_rows_verified` is 1 then, 3 with it; `old_version_rows` is 6. NATIVE is a release build, as `bcw.exe` is
+(`scripts/port-tests.sh bundle` makes it): a debug build stops where a release build reads on. The image half of DIR is `bti pack`'s; `bundle.json` is ours. Passphrases typed at a
 terminal are left out. Not in git: CI hands the bundle from job to job as an artifact.
 
 | File | Holds |
@@ -275,3 +278,4 @@ upstream SHA, our SHA. Wine results never count toward the WinFsp or device rows
 | 2026-12-24 | minor | `check` has a twelfth part, `unplugged`: a filesystem that was not shut down after snapshots were taken reads as Linux recovers it (AGENTS.md 1.4; no promise changed) |
 | 2026-12-24 | minor | `hostile` judges a damaged newest journal entry of `unclean` as `check` does: the state before it, with the note, is right (`docs/gaps.md`, G7; no promise changed) |
 | 2026-12-24 | minor | Where the image is damaged `check` wants the advice "Rescue your files first ... Repair only a copy." exactly once, in an export as part of its end, and never when only a disk is missing (owner's rules of 2026-12-23, `reader-behaviour.md` in bcachefs-shared; it replaces "Keep the original image unchanged") |
+| 2026-12-24 | minor | The bundle also has the on-disk versions 1.0 to 1.33 and, with a corpus writer, lz4 and gzip; its Linux answers come from a release build (decision 2026-12-22: "W7 is `yes` when all 640 hostile variants pass on the real PC", point 3) |

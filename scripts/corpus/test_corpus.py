@@ -251,13 +251,28 @@ class BundleFormat(unittest.TestCase):
         self.assertEqual(self.annotations(True, fail),
                          (None, ["::error::check-bundle ended early: ZeroDivisionError: why", "::error::row 0"]))
 
+    def test_the_rows_of_a_bundle(self):
+        profile, full = ([r for r, _ in corpus.profile_rows(p)] for p in (corpus.BUNDLE, corpus.FULL))
+        old = ["v%s-empty" % v for v in ("1.0", "1.1", "1.9", "1.24", "1.33")]
+        self.assertEqual(corpus.bundle_rows(""), [r for r in full if r in profile + old])
+        codecs = ["compress-lz4", "compress-gzip"]
+        self.assertEqual(corpus.bundle_rows("writer"), [r for r in full if r in profile + old + codecs])
+        # none is lost for not being in windi-full
+        self.assertEqual(len(corpus.bundle_rows("writer")), len(profile) + len(old) + len(codecs))
+
+    def test_a_row_packed_besides_the_order_is_not_checked(self):
+        corpus.write_bundle(self.path + "2", self.made, self.built, {}, ["snapshots"])
+        bundle = corpus.Bundle(self.path + "2", self.unpacked)
+        self.assertEqual((bundle.rows, list(bundle.blocked())), (["snapshots"], []))
+        self.assertEqual(len(bundle.row(self.ROW)[0]), 1)  # but it is there
+
     def test_a_bundle_is_written_only_after_every_check_passed(self):
         with mock.patch.object(corpus, "build_images") as build, \
-                mock.patch.object(corpus, "profile_rows", lambda p: [(self.ROW, "image")]), \
+                mock.patch.object(corpus, "bundle_rows", lambda writer: [self.ROW]), \
                 mock.patch.object(corpus, "check_images", return_value={"images": 1}), \
                 mock.patch.object(corpus, "write_bundle") as write, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(corpus.cmd_bundle(self.made, "oracle", "native", "DIR", "fixture"), 0)
-            build.assert_called_once_with(self.made, corpus.BUNDLE, "oracle", fixture="fixture", reuse=True)
+            build.assert_called_once_with(self.made, corpus.BUNDLE, "oracle", None, "fixture", reuse=True, rows=[self.ROW])
             write.assert_called_once()
             write.reset_mock()
             with mock.patch.object(corpus, "report", return_value=1):

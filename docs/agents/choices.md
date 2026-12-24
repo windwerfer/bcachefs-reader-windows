@@ -293,3 +293,5 @@ Entry shape:
   where giving all image files comes first.
 - 2026-12-24, session advice: the tip `bcachefs scrub` is only in the README, with its condition. The superblock says how many copies of the index are wanted, not
   how many the damaged part has, so `bcw` cannot know it surely.
+- 2026-12-24, session kit: the bundle's extra rows (older on-disk versions, lz4, gzip) are named in `corpus.py`, not in bti's profile `windi-bundle`. Reason:
+  that profile lives in another repository, and a changed one needs a new `CORPUS` pin. CI's bundle gets the older versions too, as they need no writer.

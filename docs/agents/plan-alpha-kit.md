@@ -1,7 +1,7 @@
 # Plan: one kit for one run on the real Windows PC
 
-Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned on 2026-12-22 by reading only; nothing here
-is built yet. Delete this file when the kit has run and its results are recorded. The owner has
+Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned on 2026-12-22 by reading only, corrected on 2026-12-24
+while B1 was built; the rest is not built yet. Delete this file when the kit has run and its results are recorded. The owner has
 answered its questions (at the end).
 
 ## The kit
@@ -11,8 +11,8 @@ Python pinned in `scripts/winvm/winvm.lock`, and one readable `run-all.ps1` that
 after a stop, and writes one `bcw-result-*.txt`. Image files only, no administrator rights. It needs about 2.2 GB free;
 the script asks for 4 GB.
 
-- **W1, W5: in the bundle,** because only the bundle compares `show-super` with the oracle. Add `v1.0-empty`, `v1.1-empty`,
-  `v1.9-empty`, `v1.24-empty`, `v1.33-empty`, `compress-lz4`, `compress-gzip`; `bundle` must take the corpus writer.
+- **W1, W5: in the bundle** (B1, done), because only the bundle compares `show-super` with the oracle: `v1.0-empty`, `v1.1-empty`,
+  `v1.9-empty`, `v1.24-empty`, `v1.33-empty`, and `compress-lz4`, `compress-gzip` if `bundle` gets the corpus writer.
   Expected: `old_version_rows = 6`, `compressed_rows_verified = 3`. The old versions are empty filesystems; the W1 note
   says so.
 - **W7: all 640 variants** (20 rows of 32), sent as base images plus the change list of `bti mutate --list`, made on Linux
@@ -26,8 +26,7 @@ the script asks for 4 GB.
 
 ## Found on the way
 
-- `bundle` records the Linux answers with a debug `bcw` (`scripts/port-tests.sh`); `bcw.exe` is a release build. Record the answers
-  with a release build.
+- `bundle` recorded the Linux answers with a debug `bcw`; `bcw.exe` is a release build. Fixed in B1.
 - On a hang `hostile_one` calls `wineserver -k`, which Windows does not have.
 - `docs/hardening.md` wants a non-zero exit for every hostile variant; the contract and the code allow 0. The contract
   names two commands, the code runs three. The W7 note says 576 variants, the last run had 640.
@@ -37,7 +36,7 @@ the script asks for 4 GB.
 
 | # | One result | Done when | Separate review |
 |---|---|---|---|
-| B1 | the bundle has the W1 and W5 rows, answers from a release build; CI's call without a writer still works | `check-bundle` under Wine passes with the counts above | light |
+| B1 (done) | the bundle has the W1 and W5 rows, answers from a release build; CI's call without a writer still works | `check-bundle` under Wine passes with the counts above | light |
 | B2 | the bundle carries the hostile part; `check-hostile`, resumable by row, hang handling for Windows; the panic in G7 | unit tests with a fake crash, hang and wrong output; under Wine 640 of 640 clean and equal to Linux | yes |
 | B3 | `run-all.ps1`, one zip, the owner's guide in English and German | the harness runs it end to end, with a stop and a resume; `cargo xtask verify`; then `scripts/verify.sh 1` once | yes |
 | B4 | the kit from the merged commit passes in the VM; times and sizes recorded | `RESULT: PASS`; a crashing and a hanging test program are reported without blocking | light |

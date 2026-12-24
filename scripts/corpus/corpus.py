@@ -23,10 +23,10 @@ manifest.py (schema v1) is imported, to read manifests.
         WRITER (lib.sh build_writer) writes the rows the pure oracle cannot write; without it they are
         BLOCKED, never passes. FIXTURE (bc-fixture, lib.sh build_fixture) adds the subvolumes and
         snapshots of the fixture rows; without it they are BLOCKED. An empty WRITER is none.
-  corpus.py bundle WORK ORACLE NATIVE DIR FIXTURE
-        `bti build --reuse` of profile windi-bundle into WORK, the checks with NATIVE in EXE's place, then
-        `bti pack` into DIR (new) and bundle.json beside it: the image hashes and every answer of ORACLE
-        and NATIVE
+  corpus.py bundle WORK ORACLE NATIVE DIR FIXTURE [WRITER]
+        `bti build --reuse` of profile windi-bundle and the older on-disk versions into WORK, with WRITER the
+        lz4 and gzip rows too, the checks with NATIVE in EXE's place, then `bti pack` into DIR (new) and
+        bundle.json beside it: the image hashes and every answer of ORACLE and NATIVE
   corpus.py check-bundle DIR EXE RESULTS
         check on those images, with the recorded answers: EXE is the only program that runs, so this works
         on Windows (bti/ and manifests/ of the pinned checkout, and expect/, copied beside this file).
@@ -88,6 +88,9 @@ MANIFESTS = os.path.join(HERE if COPIED else CHECKOUT, "manifests")
 EXPECT = os.path.join(HERE, "expect")  # bcw's goldens: ROW.subvolumes
 INDEX = "index.json"  # what `bti build` made (its docs/format.md)
 FULL, SUBSET, BUNDLE = "windi-full", "windi-subset", "windi-bundle"  # bti's profiles of our rows
+# What the bundle has besides bti's profile: the older on-disk versions (W1), and the codecs only the writer makes (W5)
+BUNDLE_OLD = ("v1.0-empty", "v1.1-empty", "v1.9-empty", "v1.24-empty", "v1.33-empty")
+BUNDLE_WRITER = ("compress-lz4", "compress-gzip")
 HOSTILE_SEED = "20261206:%s"  # a row's hostile variants: `bti mutate`'s default seed for ROW.img
 DONE = ("built", "reused")
 LOST_FOUND = b"lost+found"
@@ -1489,6 +1492,11 @@ class Images:
         self.rows = [n for n in known if rows[n]["base"] is None]
         register(index)
 
+    def only(self, order):
+        """Itself, for the checks of the rows in @order alone."""
+        self.rows = [n for n in self.rows if n in order]
+        return self
+
     def entry(self, name):
         """@name's index entry, if it was built (or reused); else an error that says why not."""
         e = self.index["rows"].get(name)
@@ -1525,6 +1533,7 @@ class Bundle(Images):
         with open(os.path.join(path, "bundle.json")) as f:
             content = json.load(f)
         super().__init__(read_index(path), content["order"])
+        self.only(content["order"])
         self.path, self.work = path, work
         self.images, self.answers = content["images"], content["answers"]
 
@@ -1674,13 +1683,19 @@ def cmd_check(work, oracle, native, exe, results, writer=None, fixture=None, pro
     return report(t, counts)
 
 
-def cmd_bundle(work, oracle, native, path, fixture):
-    build_images(work, BUNDLE, oracle, fixture=fixture, reuse=True)
-    order = [r for r, _ in profile_rows(BUNDLE)]
+def bundle_rows(writer):
+    """The rows the bundle's checks read, in bti's order; without a corpus writer not those that need one."""
+    rows = {r for r, _ in profile_rows(BUNDLE)}.union(BUNDLE_OLD, BUNDLE_WRITER if writer else ())
+    return [r for r, _ in profile_rows(FULL) if r in rows]
+
+
+def cmd_bundle(work, oracle, native, path, fixture, writer=None):
+    order = bundle_rows(writer)
+    build_images(work, BUNDLE, oracle, writer, fixture, reuse=True, rows=order)
     t, answers = Tally(), {}
     linux = Program([native], ":")
     p = Programs(Recorder("oracle", Program([oracle]), answers), Recorder("native", linux, answers), linux, False)
-    built = Built(work, order)
+    built = Built(work, order).only(order)
     code = report(t, check_images(t, built, p, work, blocked_ok=False))
     if code == 0:
         write_bundle(path, work, built, answers, order)
@@ -1958,7 +1973,7 @@ def main(argv):
         return cmd_check(*argv[2:], profile=SUBSET)
     if len(argv) in (6, 7, 8) and argv[0] == "check":
         return cmd_check(*argv[1:])
-    if argv[:1] == ["bundle"] and len(argv) == 6:
+    if argv[:1] == ["bundle"] and len(argv) in (6, 7):
         return cmd_bundle(*argv[1:])
     if argv[:1] == ["check-bundle"] and len(argv) == 4:
         return cmd_check_bundle(*argv[1:])
