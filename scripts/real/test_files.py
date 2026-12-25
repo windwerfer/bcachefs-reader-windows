@@ -52,11 +52,11 @@ class Kit(unittest.TestCase):
     def test_a_part_is_a_whole_bundle_of_its_own(self):
         self.write("bundle/hostile.tsv", "# head\na\tx\nb\tx\nb\ty\n")
         self.write("bundle/hostile.json", json.dumps({"a": {}, "b": {"x": 1}}))
-        self.write("bundle/bundle.json", json.dumps({"order": ["a", "b"], "hostile": {}}))
+        self.write("bundle/bundle.json", json.dumps({"order": ["v1.40-plain", "a", "b"], "hostile": {}}))
         part.rows(self.kit, "b")
         self.assertEqual(self.read("bundle/hostile.tsv"), "# head\nb\tx\nb\ty\n")
         content = json.loads(self.read("bundle/bundle.json"))
-        self.assertEqual(content["order"], ["b"])
+        self.assertEqual(content["order"], ["v1.40-plain", "b"])
         for name, sha in content["hostile"].items():
             files.write_list(self.kit, "x")
             self.assertIn("%s  bundle/%s\n" % (sha, name), self.read(files.LIST))

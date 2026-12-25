@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0
 """A kit of run-kit.sh made smaller for the harness, or with another program; its list written again.
 
-usage: python3 -I part.py rows KIT ROW...    only these rows in steps 3 and 4, and the numbers that go with them
+usage: python3 -I part.py rows KIT ROW...    only these rows in step 4, with v1.40-plain in step 3, and the numbers for them
        python3 -I part.py program KIT FILE   FILE in the place of bcw.exe
 """
 
@@ -27,7 +27,7 @@ def rows(kit, *names):
     texts = {"hostile.tsv": header + "".join(lines), "hostile.json": json.dumps({n: linux[n] for n in names}, indent=1)}
     with open(os.path.join(bundle, "bundle.json")) as f:
         content = json.load(f)
-    content["order"] = [n for n in content["order"] if n in names]
+    content["order"] = [n for n in content["order"] if n in (*names, "v1.40-plain")]  # the output limit is tried on that one
     for name, text in texts.items():
         with open(os.path.join(bundle, name), "w", encoding="ascii", newline="\n") as f:
             f.write(text)

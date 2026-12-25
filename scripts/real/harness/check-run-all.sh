@@ -67,8 +67,8 @@ python3 -I "$H/part.py" rows "$pristine" "${ROWS[@]}"
 kit=$(copy kit)
 
 step "killed in step 3, as by a closed window or a restart"
-stop "$kit" "$work/1-killed.log" KILL '^step 3 of 4'
-[[ -e "$SCRATCH" ]] || fail "nothing was left over, so this start was no test of that"
+stop "$kit" "$work/1-killed.log" KILL '^  1 read'
+compgen -G "$SCRATCH/1/tmp*" >/dev/null || fail "Python left nothing in $SCRATCH/1: it unpacked elsewhere"
 step "stopped with Ctrl+C in the second row of step 4"
 stop "$kit" "$work/2-stopped.log" INT '^  40 of 64 damaged'
 want "$work/2-stopped.log" '^step 2 of 4' '^  PASS \(done in an earlier start\)' '^Stopped\. Start it again'

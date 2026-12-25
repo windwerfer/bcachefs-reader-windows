@@ -16,5 +16,6 @@ windows() { [[ "$1" != /* ]] && printf '%s' "$1" || printf 'Z:%s' "${1//\//\\}";
 args=()
 for a in "$@"; do args+=("$(windows "$a")"); done
 [[ "${HARNESS_PART:-0}" == 1 && " $* " == *" check-hostile "* ]] && args+=(--part)
-# Wine takes its TEMP and TMP from these two
-WINETEMP=$(windows "$TEMP") WINETMP=$(windows "$TEMP") exec wine "$(windows "$program")" "${args[@]}"
+# Wine gives a program the TEMP and TMP of its own registry, so cmd sets them. No path here has a space.
+its_temp=$(windows "$TEMP")
+exec wine cmd /c "set TEMP=$its_temp&&set TMP=$its_temp&&$(windows "$program") ${args[*]}"
