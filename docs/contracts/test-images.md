@@ -1,6 +1,6 @@
 # Test image contract
 
-> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-25 · **Change:** minor (a size that was cut on an image without other damage; before that: one of two images where each has all the data; before that: `bcw check` must judge as `export` does; before that: `check-hostile` checks its list and says of a second run; before that: the bundle has every on-disk version and codec, and can carry the hostile run, `check-hostile`; before that: the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-25 · **Change:** minor (`bcw check` in the hostile run and the bundle, counted; before that: a size that was cut on an image without other damage; before that: one of two images where each has all the data; before that: `bcw check` must judge as `export` does; before that: `check-hostile` checks its list and says of a second run; before that: the bundle has every on-disk version and codec, and can carry the hostile run, `check-hostile`; before that: the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
 
 How corpus images are made, stored, pinned and compared. winbcachefs is
 judged against real bcachefs images and the **Linux build of the same engine as the oracle for the
@@ -107,15 +107,17 @@ shown, Wine and Linux alike, and leave the image unchanged:
 After each `export IMAGE DIR` that `check` asks `bcw.exe` for, of every image row, refusal and damaged copy, those below too, it asks for
 `bcw check IMAGE`: the same exit code, the same lines about the files that are not whole, as many whole files as the export wrote, and
 the same numbers of all other kinds. Two answers of an export are only the target's: a name Windows cannot hold (`names`: `bcw check` exits 0 and counts every
-file) and the output limit (a file left out for it is read, and may be whole or not). The bundle's checks do not ask this, but for `names`.
+file) and the output limit (a file left out for it is read, and may be whole or not; what is said of the others must be the same). `check_agrees` counts the exports whose check agreed. The
+bundle's checks ask it too.
 
 Every row's image files are hashed before and after the reads: any change fails the run (W8,
 SAFE-1). Manifests of more than 500 entries are committed as their sha256 (`<row>.sha256`).
 
 `hostile` copies every built image (the first member, for a multi-device row) and truncates it (8 lengths) or flips bits in blocks that hold
-data (24 seeded variants of 1, 4 or 32 bits, listed by `bti mutate --list`), then runs `list -R`, `export`, `export --rescue --all` and `subvolumes`:
+data (24 seeded variants of 1, 4 or 32 bits, listed by `bti mutate --list`), then runs `list -R`, `export`, `export --rescue --all`, `subvolumes` and `check`:
 each must exit 0 or with one of bcw's error codes, within 120 s, and an exit 0 must come with the answer the undamaged
-image gives (stdout but for `lost+found`'s time, every exported file's sha256). Another answer is a wrong one, counted as
+image gives (stdout but for `lost+found`'s time, every exported file's sha256). Another answer is a wrong one, and so
+is, whatever its exit code, a `check` that does not judge as the `export` did. A wrong one is counted as
 `hostile_wrong`, and fails the run like a crash or a hang. The undamaged image itself must exit 0 (7 for the
 exports of `names`), else its row fails and none of its variants run. An error's answer is not compared.
 On `unclean` a second answer to exit 0 is right, as `check` wants it of a damaged newest journal entry (below): the one that `bcw` gives of a copy whose newest
@@ -312,3 +314,4 @@ upstream SHA, our SHA. Wine results never count toward the WinFsp or device rows
 | 2026-12-25 | minor | `check` asks `bcw check` after each plain export, and it must judge as the export did (decision "2026-12-23: damaged files, the same on Windows, Android and macOS": `bcw check`; no promise changed) |
 | 2026-12-25 | minor | One of two images where each has all the data: exit 0 as before, and it must be said (decision "2026-12-23: damaged files, the same on Windows, Android and macOS"; no promise changed) |
 | 2026-12-25 | minor | An inode whose size is less than its data is damage on an image that is not marked too (decision "2026-12-23: damaged files, the same on Windows, Android and macOS", strict; no promise changed) |
+| 2026-12-25 | minor | `hostile` and the bundle's checks ask `bcw check` too, and `check_agrees` counts how often it agreed, with a floor (same decision; no promise changed). A bundle's hostile part made before lacks these answers and has to be made again |

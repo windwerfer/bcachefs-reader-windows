@@ -570,6 +570,8 @@ COUNTED = [
 ]
 WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
 JUDGED = rb"(?m)^bcw: (?:not read|not verified|note: the last|the image is) ?.*$"  # what both say in the same words
+PAST_LIMIT = rb"(?m)^bcw: too large: (.*): \d+ bytes, more than "
+MORE = re.compile(rb"bcw: not (?:read|verified): more, only counted from here on\r?$")
 
 
 def whole_files(a):
@@ -596,22 +598,27 @@ def disagreement(export, check):
         return int(m[1]) if m else 0
     want = [sum(not is_list(export, f) for f in export.files), *(number(export, words) for words, _ in COUNTED)]
     got = [whole_files(check), *(number(check, words) for _, words in COUNTED)]
+    said, says = (re.findall(JUDGED, a.stderr) for a in (export, check))
     large = number(export, rb"files? left out because of the output limit")
-    if large:  # the check has read them: they are of any kind
+    if large:  # the check has read them: they are of any kind, and named if they are not whole
         want, got = [sum(want[:4]) + large], [sum(got[:4])]
-    else:
-        said, says = (re.findall(JUDGED, a.stderr) for a in (export, check))
-        if said != says:
-            wrong.append("it says %s, the export %s" % (sorted(set(says) - set(said))[:3], sorted(set(said) - set(says))[:3]))
+        left_out = tuple(b"bcw: not %s: %s: " % (kind, path) for path in re.findall(PAST_LIMIT, export.stderr)
+                         for kind in (b"read", b"verified"))
+        says = [line for line in says if not line.startswith(left_out)]
+        if any(map(MORE.match, said + says)):  # with them it comes to the most lines sooner
+            says = said
+    if said != says:
+        wrong.append("it says %s, the export %s" % (sorted(set(says) - set(said))[:3], sorted(set(said) - set(says))[:3]))
     if want != got:
         wrong.append("it counts %s, the export %s" % (got, want))
     return wrong
 
 
 class Checked:
-    """@program, bcw; after each plain export that it is asked for, whatever the image, its `check` must agree."""
+    """@program, bcw; after each plain export that it is asked for, whatever the image, its `check` must agree. How often it
+    did is @agreed."""
     def __init__(self, program, t):
-        self.program, self.t = program, t
+        self.program, self.t, self.agreed = program, t, 0
 
     def command(self, *args, **places):
         return self.program.command(*args, **places)
@@ -620,7 +627,7 @@ class Checked:
         a = self.program(args, imgs, key, timeout, **places)
         if args == EXPORT:
             wrong = disagreement(a, self.program(CHECK, imgs, key, timeout))
-            self.t.check(not wrong, "bcw check: %s: %s" % (os.path.basename(imgs[0]), "; ".join(wrong)))
+            self.agreed += self.t.check(not wrong, "bcw check: %s: %s" % (os.path.basename(imgs[0]), "; ".join(wrong)))
         return a
 
 
@@ -1928,6 +1935,7 @@ def cmd_check(work, oracle, native, exe, results, writer=None, fixture=None, pro
     p = p._replace(windows=Checked(p.windows, t))
     counts = check_images(t, built, p, work)
     counts["lost_data"] = check_losses(t, built, p, work, fixture)
+    counts["check_agrees"] = p.windows.agreed
     counts["checks"], counts["passes"] = t.checks, t.passes
     write_results(results, counts, "check: bcw.exe under Wine vs the generator, bcw native and the oracle")
     return report(t, counts)
@@ -1945,7 +1953,7 @@ def cmd_bundle(work, oracle, native, path, fixture, writer=None, hostile=False):
     build_images(work, BUNDLE, oracle, writer, fixture, reuse=True, rows=order + [r for r in rows if r not in order])
     t, answers = Tally(), {}
     linux = Program([native], ":")
-    p = Programs(Recorder("oracle", Program([oracle]), answers), Recorder("native", linux, answers), linux, False)
+    p = Programs(Recorder("oracle", Program([oracle]), answers), Recorder("native", linux, answers), Checked(linux, t), False)
     built = Built(work, order).only(order)
     code = report(t, check_images(t, built, p, work, blocked_ok=False))
     changes, answered_there = [], {}
@@ -1990,9 +1998,10 @@ def check_bundle(t, path, exe, results, limit=600):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         bundle = Bundle(path, work)
         p = Programs(Recorded("oracle", bundle.answers), Recorded("native", bundle.answers),
-                     Watched(windows(exe), limit), False)
+                     Checked(Watched(windows(exe), limit), t), False)
         try:
             counts = check_images(t, bundle, p, work, blocked_ok=False)
+            counts["check_agrees"] = p.windows.agreed
         except Broken as e:
             t.check(False, str(e))
             counts = {"images": 0, "checks": t.checks, "passes": t.passes}
@@ -2074,7 +2083,7 @@ class WorkingCopy:
             flip(self.path, how[1])
 
 
-HOSTILE = (LIST, EXPORT, RESCUE, SUBVOLUMES)
+HOSTILE = (LIST, EXPORT, RESCUE, SUBVOLUMES, CHECK)
 KINDS = ("clean", "wrong", "crash", "hang")  # how a hostile variant ends, the worst last
 DIFFERENT = "different"  # what else it can be beside bcw on Linux's answers: clean, but not the same as there
 WRITTEN = "written"  # not a kind of a variant: the reads changed the image, which is a finding of the row
@@ -2166,9 +2175,9 @@ def difference(got, base):
 
 def hostile_one(exe, imgs, scratch, timeout, key, base, torn=None):
     """'clean', or 'wrong'/'crash'/'hang' and what was seen; @base: hostile_base()'s answers. A wrong answer
-    doesn't end the variant: a crash or a hang after it is worse. TORN if an exit 0 has another answer, but bcw's note
+    doesn't end the variant: a crash or a hang after it is worse. `bcw check` must judge as the export did. TORN if an exit 0 has another answer, but bcw's note
     and the answer of @torn, torn_base()'s, to the same command."""
-    wrong, clean = [], "clean"
+    wrong, clean, exported = [], "clean", None
     for cmd, undamaged, before in zip(HOSTILE, base, torn or [None] * len(HOSTILE)):
         a, failure = hostile_ask(exe, cmd, imgs, scratch, timeout, key)
         if failure:
@@ -2181,6 +2190,10 @@ def hostile_one(exe, imgs, scratch, timeout, key, base, torn=None):
         if cmd in (EXPORT, RESCUE) and a.returncode == Exit.READ and undamaged.returncode == 0:
             files = untrue(a, undamaged)
             what = "exit 6: %d files wrong or missing without a word, first %r" % (len(files), files[0]) if files else None
+        if cmd == EXPORT:
+            exported = a
+        if cmd == CHECK:
+            what = "; ".join(disagreement(exported, a))
         if what:
             wrong.append("%s: %s" % (asked(cmd), what))
     return ("wrong", "wrong answer: " + " | ".join(wrong)) if wrong else (clean, None)
@@ -2233,8 +2246,8 @@ def shard_key(row, imgs, exe):
     """A shard's result stands only for the same images and the same bcw.exe; and for this way of judging
     (answers: exit 0 is compared with the undamaged image's answer; rescue: that command is asked too; strict: the
     files of exit 6 are compared as well; all: --rescue with --all; listed: a file missing after the first 100 too;
-    torn, of an unclean row alone: exit 0 may have torn_base()'s answer)."""
-    return "%s %s %s answers rescue strict all listed%s" % (
+    check: `bcw check` must judge as the export did; torn, of an unclean row alone: exit 0 may have torn_base()'s answer)."""
+    return "%s %s %s answers rescue strict all listed check%s" % (
         row, sha(b"".join(file_sha(i).encode() for i in imgs))[:16], file_sha(exe)[:16], " torn" if SPECS[row]["unclean"] else "")
 
 

@@ -41,6 +41,12 @@ def image(path):
         f.write(d)
 
 
+def check_answer(code, whole, err=b""):
+    """What `bcw check` says of an image with @whole whole files."""
+    end = b"  %d files whole\n" if code else b"bcw: Check finished: no damage found in %d files.\n"
+    return corpus.Answer(code, b"", err + end % whole, corpus.sha(b""), {})
+
+
 class FakeBcw:
     """bcw.exe by the damaged image's size: empty, refused at open; 511 bytes, a crash; 8191 bytes, a
     hang; else read, but of a size in @wrong without the last file, with the exit code @code. @calls: (command, size, key, the other
@@ -62,8 +68,15 @@ class FakeBcw:
         code = code or (self.code if size in self.wrong else 0)
         if args[0] == "export":
             return corpus.Answer(code, b"", err, corpus.sha(b""), {f: corpus.sha(f) for f in files})
+        if args == corpus.CHECK:
+            # the output limit is an export's
+            return check_answer(0 if code == corpus.Exit.TOO_BIG else code, self.whole(len(files)), err)
         text = b"".join(b"f 0644 1 1.5 %s\n" % f for f in files if args[0] == "list")
         return corpus.Answer(code, text, err, corpus.sha(text), {})
+
+    def whole(self, files):
+        """How many whole files a check counts where an export wrote @files."""
+        return files
 
 
 KEEP_SHA = "50c6dc519122ee28540c3fa12b7203aa7546108e9ce254fed5611b9a4a871f46"
@@ -292,20 +305,28 @@ class HostileOne(unittest.TestCase):
     def test_read_and_exported_is_clean(self):
         self.assertEqual(self.one(4096), ("clean", None))
         self.assertEqual(self.calls, [("list", 4096, b"key\n", ()), ("export", 4096, b"key\n", ()),
-                                      ("export", 4096, b"key\n", ()), ("subvolumes", 4096, b"key\n", ())])
+                                      ("export", 4096, b"key\n", ()), ("subvolumes", 4096, b"key\n", ()),
+                                      ("check", 4096, b"key\n", ())])
+
+    def test_a_check_that_judges_otherwise_than_the_export_is_a_wrong_answer(self):
+        base, _ = self.base()
+        with mock.patch.object(FakeBcw, "whole", lambda self, files: files + 1):
+            got = corpus.hostile_one("bcw.exe", [self.image(4096)], self.dir.name, 7, b"key\n", base)
+        self.assertEqual(got[0], "wrong")
+        self.assertIn("wrong answer: check: it counts [3, ", got[1])
 
     def test_exit_0_with_another_answer_is_a_wrong_answer(self):
         self.wrong.append(4096)
         self.assertEqual(self.one(4096), ("wrong", "wrong answer: list -R: 1 lines missing, first b'f 0644 1 1.5 b' | "
                                                    "export: 1 files missing, first b'b' | "
                                                    "export --rescue --all: 1 files missing, first b'b'"))
-        self.assertEqual([c[0] for c in self.calls], ["list", "export", "export", "subvolumes"])
+        self.assertEqual([c[0] for c in self.calls], ["list", "export", "export", "subvolumes", "check"])
 
     def test_less_read_with_an_error_is_clean(self):
         self.wrong.append(4096)
         self.code = corpus.Exit.TOO_BIG
         self.assertEqual(self.one(4096), ("clean", None))
-        self.assertEqual([c[0] for c in self.calls], ["list", "export", "export", "subvolumes"])
+        self.assertEqual([c[0] for c in self.calls], ["list", "export", "export", "subvolumes", "check"])
 
     def test_a_file_missing_with_exit_6_must_be_named(self):
         self.wrong.append(4096)
@@ -382,6 +403,8 @@ class TornWrite(unittest.TestCase):
     def answer(args, files=(b"a", b"b"), err=b"", code=0, date=b"1.5", data=b""):
         if args[0] == "export":
             return corpus.Answer(code, b"", err, "", {f: corpus.sha(f + data) for f in files})
+        if args == corpus.CHECK:
+            return check_answer(code, len(files), err)
         text = b"".join(b"f 0644 1 %s %s\n" % (date, f) for f in files) if args[0] == "list" else b""
         return corpus.Answer(code, text, err, corpus.sha(text), {})
 
@@ -469,7 +492,7 @@ class TornWrite(unittest.TestCase):
         self.assertEqual((s["unchanged"], s["bad"][-1]), (False, "unclean: the reads changed the image"))
 
     def test_only_results_of_the_unclean_row_are_judged_again(self):
-        old = " answers rescue strict all listed"
+        old = " answers rescue strict all listed check"
         self.assertTrue(corpus.shard_key("v1.40-plain", [self.img], self.img).endswith(old))
         self.assertTrue(corpus.shard_key("unclean", [self.img], self.img).endswith(old + " torn"))
 
@@ -554,7 +577,7 @@ class CmdHostile(unittest.TestCase):
         second = self.imgs("multi-2dev")[1]
         self.assertEqual({c[3] for c in self.calls}, {(), (second,)})
         # refused, crashed and hung: list alone; the 29 others and the undamaged one: list, both exports and subvolumes
-        self.assertEqual(sum(c[3] == (second,) for c in self.calls), 3 + 30 * 4)
+        self.assertEqual(sum(c[3] == (second,) for c in self.calls), 3 + 30 * 5)
         # a locked row's variants are read with its passphrase
         self.assertEqual({c[2] for c in self.calls}, {b"", corpus.PASSPHRASE})
         state = os.path.join(self.work, "hostile-state.jsonl")
@@ -570,7 +593,7 @@ class CmdHostile(unittest.TestCase):
         # --rerun: that row again, its new line read last
         code, values, out = self.hostile(healthy=True, rerun=("names",))
         self.assertEqual((values["hostile_crash"], values["hostile_clean"]), (n - 1, 30 * n + 2))
-        self.assertEqual(len(self.calls), 132)
+        self.assertEqual(len(self.calls), 165)
 
     def test_a_wrong_answer_is_counted_apart_and_fails_the_run(self):
         n = len(SUBSET)
@@ -596,12 +619,12 @@ class CmdHostile(unittest.TestCase):
         self.hostile(healthy=True, subset=True)
         state = os.path.join(self.work, "hostile-state.jsonl")
         with open(state) as f:
-            old = f.read().replace(' answers rescue strict all listed"', '"')
+            old = f.read().replace(' answers rescue strict all listed check"', '"')
         with open(state, "w") as f:
             f.write(old)
         self.calls.clear()
         self.hostile(healthy=True, subset=True)
-        self.assertEqual(len(self.calls), 132 * len(SUBSET))
+        self.assertEqual(len(self.calls), 165 * len(SUBSET))
 
     def test_a_new_exe_runs_every_shard_again(self):
         self.hostile(healthy=True)
@@ -609,7 +632,7 @@ class CmdHostile(unittest.TestCase):
             f.write(b"!")
         self.calls.clear()
         self.assertEqual(self.hostile(healthy=True)[0], 0)
-        self.assertEqual(len(self.calls), 132 * len(self.rows))
+        self.assertEqual(len(self.calls), 165 * len(self.rows))
 
     def test_a_shard_cut_off_by_a_stop_runs_again(self):
         state = os.path.join(self.work, "s.jsonl")
@@ -620,7 +643,7 @@ class CmdHostile(unittest.TestCase):
             f.writelines(lines[:-1] + [lines[-1][:20]])
         self.calls.clear()
         self.hostile(healthy=True, state=state)
-        self.assertEqual(len(self.calls), 132)
+        self.assertEqual(len(self.calls), 165)
         self.assertEqual(corpus.load_shards(os.path.join(self.work, "none.jsonl")), {})
         # and the next line did not go to the end of the one cut off
         self.calls.clear()
@@ -642,7 +665,7 @@ class CmdHostile(unittest.TestCase):
         with open(os.path.join(self.work, "hostile-state.jsonl")) as f:
             self.assertEqual([json.loads(line)["row"] for line in f], SUBSET)
         self.assertNotIn("v1.0-empty", out)
-        self.assertEqual(len(self.calls), 132 * n)
+        self.assertEqual(len(self.calls), 165 * n)
 
     def test_the_subset_needs_only_its_own_images(self):
         for row in self.rows:

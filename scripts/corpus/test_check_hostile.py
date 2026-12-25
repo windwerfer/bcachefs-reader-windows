@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I lea
 
 import corpus  # noqa: E402
 import fakebti  # noqa: E402
+from test_hostile import check_answer  # noqa: E402
 
 BLOCK = 4096
 SIZE = 16 * BLOCK
@@ -61,6 +62,8 @@ def answer(args, files=(b"a", b"b"), code=0, err=b""):
     """What bcw says of an image with @files."""
     if args[0] == "export":
         return corpus.Answer(code, b"", err, "", {f: corpus.sha(f) for f in files})
+    if args == corpus.CHECK:
+        return check_answer(code, len(files), err)
     text = b"".join(b"f 0644 1 1.5 %s\n" % f for f in files) if args[0] == "list" else b""
     return corpus.Answer(code, text, err, corpus.sha(text), {})
 

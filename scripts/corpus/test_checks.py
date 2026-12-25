@@ -365,10 +365,14 @@ class CheckAgrees(unittest.TestCase):
             for got, wrong in ((0, []), (Exit.READ, []), (Exit.OPEN, ["exit 4"])):
                 self.assertEqual(corpus.disagreement(answer(code), answer(got)), wrong)
         # of a damaged image a file past the limit is left out, but checked
-        a = answer(6, files={b"a": "1"}, err=b"bcw: too large: /b: 9\nbcw: Export\n  1 file copied\n"
+        a = answer(6, files={b"a": "1"}, err=b"bcw: too large: /b: 9 bytes, more than the output limit of 5\nbcw: Export\n  1 file copied\n"
                                               b"  1 file left out because of the output limit\n")
-        for words, wrong in ((b"  2 files whole\n", 0), (b"  1 file whole\n  1 damaged file\n", 0), (b"  1 file whole\n", 1)):
-            self.assertEqual(len(corpus.disagreement(a, answer(6, err=words))), wrong)
+        for words, wrong in ((b"  2 files whole\n", 0), (b"  1 file whole\n  1 damaged file\n", 0), (b"  1 file whole\n", 1),
+                             (b"bcw: not read: /b: damaged: EIO\n  1 file whole\n  1 damaged file\n", 0),
+                             (b"bcw: not read: /c: damaged: EIO\n  1 file whole\n  1 damaged file\n", 1),
+                             (b"bcw: not verified: /b: x: names\n  2 files whole\n", 0),
+                             (b"bcw: not verified: /b: x: names\nbcw: not read: more, only counted from here on\n  2 files whole\n", 0)):
+            self.assertEqual(len(corpus.disagreement(a, answer(6, err=words))), wrong, words)
 
     def test_it_is_asked_after_each_plain_export(self):
         asked, t = [], corpus.Tally()
@@ -380,7 +384,7 @@ class CheckAgrees(unittest.TestCase):
         for args in (corpus.LIST, corpus.EXPORT, corpus.RESCUE):
             self.assertIs(p(args, ["d/a.img"], b"key", out="out"), self.WHOLE)
         self.assertEqual(asked, [(a, b"key") for a in (corpus.LIST, corpus.EXPORT, corpus.CHECK, corpus.RESCUE)])
-        self.assertEqual((t.checks, t.failures), (1, []))
+        self.assertEqual((t.checks, t.failures, p.agreed), (1, [], 1))
         corpus.Checked(lambda *a, **kw: self.BAD if a[0] == corpus.EXPORT else checked(self.WHOLE), t)(corpus.EXPORT, ["d/a.img"])
         self.assertEqual(len(t.failures), 1)
         self.assertTrue(t.failures[0].startswith("bcw check: a.img: exit 0, the export's 6; "))
