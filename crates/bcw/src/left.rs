@@ -54,10 +54,11 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The newest of @times, if they are of one mount and can be right.
+/// The oldest of @times, which is true for each device, if they are of one mount
+/// and can be right.
 fn usable(times: &[u64], now: u64) -> Option<u64> {
     let (first, last) = (*times.iter().min()?, *times.iter().max()?);
-    (first >= TOO_OLD && last <= now && last - first <= ONE_MOUNT).then_some(last)
+    (first >= TOO_OLD && last <= now && last - first <= ONE_MOUNT).then_some(first)
 }
 
 /// @time as UTC, with its date if that is not @now's. Local time needs a call
@@ -134,7 +135,7 @@ mod tests {
         let now = TIME + 100;
         for (times, want) in [
             (vec![TIME], Some(TIME)),
-            (vec![TIME, TIME - 60], Some(TIME)),
+            (vec![TIME, TIME - 60], Some(TIME - 60)),
             (vec![TIME - 61, TIME], None),
             (vec![TIME, 0], None),
             (vec![0], None),
