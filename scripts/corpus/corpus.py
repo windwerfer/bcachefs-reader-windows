@@ -569,7 +569,7 @@ COUNTED = [
     (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
 ]
 WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
-JUDGED = rb"(?m)^bcw: (?:not read|not verified|note|the image is) ?.*$"  # what both say in the same words
+JUDGED = rb"(?m)^bcw: (?:not read|not verified|note: the last|the image is) ?.*$"  # what both say in the same words
 
 
 def whole_files(a):
@@ -1540,9 +1540,14 @@ NO_DISK = (rb"(?s)\nbcw: Export finished, but a disk of this file system is miss
            rb"\nGive all its image files together, joined by `[:;]`\. Then export again into an empty folder\.\r?\n\Z")
 
 
+NOTE_DISK = rb"(?m)^bcw: note: a device of this filesystem is missing \(1 of 2 found\)\r?$"
+CHECK_DISK = rb"(?m)^bcw: Check finished, but a disk of this file system is missing \(1 of 2 given\)\.\r?$"
+
+
 def check_one_disk(t, p, scratch):
     """Each of the two images of a filesystem whose index is on both and whose data is not: what bcw cannot read alone it may
-    not call damaged, and all images are what helps, not --rescue or a repair."""
+    not call damaged, and all images are what helps, not --rescue or a repair. And of one whose data is on both too: all of it is
+    there, but that one image is missing is said."""
     imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2", "--data_replicas=1"], ["disk0.img", "disk1.img"])
     base, good, skipped = p.native(EXPORT, imgs, out=imgs[0] + ".base"), True, 0
     for img in imgs:
@@ -1556,6 +1561,14 @@ def check_one_disk(t, p, scratch):
                                 "one disk: %s: %s: exit %d, want %d; says %s; wrong or missing without a word: %s: %s"
                                 % (asked(args), who, a.returncode, Exit.READ, called, wrong[:3], a.stderr[-300:]))
     good &= t.check(skipped > 0, "one disk: every file could be read from each image alone")
+    imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2", "--data_replicas=2"], ["both0.img", "both1.img"])
+    base = p.native(EXPORT, imgs, out=imgs[0] + ".base")
+    for img in imgs:
+        for args, said in ((EXPORT, NOTE_DISK), (LIST, NOTE_DISK), (CHECK, CHECK_DISK)):
+            for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
+                good &= t.check(a.returncode == 0 and (args != EXPORT or a.files == base.files) and re.search(said, a.stderr) is not None,
+                                "one disk of two copies: %s: %s: exit %d, want 0; %d files, want %d: %s"
+                                % (asked(args), who, a.returncode, len(a.files), len(base.files), a.stderr[-300:]))
     print("%-14s %s" % ("one-disk", ok(good)))
     return good
 

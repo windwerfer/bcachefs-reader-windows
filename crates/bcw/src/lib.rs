@@ -139,7 +139,7 @@ fn reading(
     let mut report = Report::new(err);
     let done = command(&img, &mut report);
     let unread = report.any_unread() || done.as_ref().is_err_and(|e| e.class == Class::Read);
-    report.end(done, img.damage(unread), img.torn())
+    report.end(done, img.damage(unread), img.torn(), img.missing_disks())
 }
 
 fn entry(img: &dyn Tree, path: Vec<u8>, inum: SubvolInum, bi: &InodeUnpacked) -> Result<Entry> {
@@ -226,7 +226,7 @@ fn ended(command: impl FnOnce(&mut Report<'_>) -> Result<()>) -> (i32, String) {
     let mut err = Vec::new();
     let mut report = Report::new(&mut err);
     let done = command(&mut report);
-    let done = report.end(done, None, false);
+    let done = report.end(done, None, false, None);
     let code = exit_code(done, &mut err);
     (code, String::from_utf8_lossy(&err).into_owned())
 }

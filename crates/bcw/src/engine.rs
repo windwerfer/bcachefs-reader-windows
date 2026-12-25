@@ -168,6 +168,12 @@ impl Image {
             .damage(&self.fs, &self.devs, &read_only_opts(), unread)
     }
 
+    /// How many of its disks were given, of how many, if not all.
+    pub fn missing_disks(&self) -> Option<(usize, usize)> {
+        let (given, disks) = devices_given(self.fs());
+        (given < disks).then_some((given, disks))
+    }
+
     /// Whether the journal's newest entry was left out, as after a power cut.
     pub fn torn(&self) -> bool {
         self.watch.torn()
@@ -512,8 +518,7 @@ impl Tree for Image {
     }
 
     fn disk_missing(&self) -> bool {
-        let (given, disks) = devices_given(self.fs());
-        given < disks
+        self.missing_disks().is_some()
     }
 
     fn read(&self, (inum, bi): File<'_>, range: Range<u64>) -> Result<Vec<u8>> {

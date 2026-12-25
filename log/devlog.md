@@ -157,3 +157,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-25 check: a symlink whose target is damaged is `not read` (exit 6) in `check` and `export`; before, both ended with exit 0.
 - 2026-12-25 check: a folder whose path is too long for Windows is said and is no damage; a file with several names is read once, and the end says so.
 - 2026-12-25 check: with a path the end says that only what is below it was read.
+- 2026-12-25 check, list: a missing disk is said though nothing was unread, exit 0; `corpus.py check` tries it on a filesystem with two copies of everything.

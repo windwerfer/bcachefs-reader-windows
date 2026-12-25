@@ -1024,6 +1024,10 @@ class Above(unittest.TestCase):
         self.assertEqual(self.check(answer(6, files={b"a": "1"})), 32)
 
 
+NOTE_DISK = b"bcw: note: a device of this filesystem is missing (1 of 2 found)\n"
+CHECK_DISK = b"bcw: Check finished, but a disk of this file system is missing (1 of 2 given).\n  4 files whole\n"
+
+
 class Own(unittest.TestCase):
     """The filesystems that corpus.py formats itself, by a fake format: images that hold the data of the file "small"."""
     WHOLE = {b"data": corpus.sha(corpus.own_data("data")), b"small": corpus.sha(corpus.own_data("small")), b"empty": "e", b"hole": "h"}
@@ -1064,10 +1068,13 @@ class Own(unittest.TestCase):
     END = (b"bcw: Export finished, but a disk of this file system is missing (1 of 2 given).\n  3 files copied\n"
            b"Give all its image files together, joined by `:`. Then export again into an empty folder.\n")
 
-    def one_disk(self, line=not_read(b"data"), end=END, gone=(b"data",)):
+    def one_disk(self, line=not_read(b"data"), end=END, gone=(b"data",), note=NOTE_DISK):
         def read(args, imgs, key=b"", timeout=600, **places):
             if len(imgs) == 2:
                 return answer(0, files=self.WHOLE)
+            if "both" in imgs[0]:
+                files = self.WHOLE if args == corpus.EXPORT else {}
+                return answer(0, err=CHECK_DISK if args == corpus.CHECK else note, files=files)
             return answer(6, err=line + end, files={p: s for p, s in self.WHOLE.items() if p not in gone})
         return read
 
@@ -1080,6 +1087,7 @@ class Own(unittest.TestCase):
                      {"end": b"bcw: " + corpus.ADVICE + b"\n" + self.END}):
             self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(**flaw)), 8, flaw)
         self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(gone=())), 1, "nothing was on the other disk")
+        self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(note=b"")), 8, "nothing said of a disk that was not needed")
 
 
 class Losses(unittest.TestCase):

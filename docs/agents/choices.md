@@ -322,3 +322,5 @@ Entry shape:
   not entered all the same, as all paths are kept in memory. For `export` and `list -R` it stays "not read", exit 6: they do not give what was asked for.
 - 2026-12-25, session join: a check reads a file with several names once and counts each name as a file, as `export` writes each. By inode and subvolume: in
   a snapshot the same inode can have other data.
+- 2026-12-25, session join: a disk that was not given is always said, also if all could be read without it: a note from `list`, `cat`, `export` and `subvolumes`, the first
+  words of the end of `check`. The exit code stays 0 then: nothing is lost and every file is right.

@@ -426,7 +426,8 @@ pub fn missing_devices(devs: &[CString], opts: &OptsGiven) -> Option<String> {
     })
 }
 
-fn missing_device(given: usize, devices: usize) -> String {
+/// That only @given of @devices were given, as it is told before a command ends.
+pub fn missing_device(given: usize, devices: usize) -> String {
     format!("a device of this filesystem is missing ({given} of {devices} found)")
 }
 
