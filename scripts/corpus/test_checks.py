@@ -50,7 +50,7 @@ def checked(a, whole=None):
         whole = sum(not corpus.is_list(a, f) for f in a.files)
     text = a.stderr
     for old, new in ((rb"(?s)bcw: Export finished\. .*", b""), (rb"files? skipped", b"files"),
-                     (rb"(symlinks? or special files?) left out: .*", rb"\1 were not checked"),
+                     (rb"(symlinks? or special files?) left out: .*", rb"\1, not counted as files"),
                      (rb"  \(list: .*\n", b""), (rb"\d+ files? copied", b"%d files whole" % whole),
                      (rb"To save what can be read .*\n", b""), (rb"Export finished with errors", b"Check finished: damage was found"),
                      (rb"Export finished, but the", b"Check finished: the")):

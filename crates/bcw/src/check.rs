@@ -41,7 +41,7 @@ pub fn check(
                     good.unchecked += u64::from(lost.evidence.unchecked);
                 }
             }
-            _ if judge.hides_a_file(e, report) => {}
+            _ if judge.not_whole(e, report) => {}
             _ => report.not_checked(),
         }
     }
@@ -104,7 +104,7 @@ mod tests {
             .unverified("c")
             .file("d", b"4")
             .unchecked("d")
-            .bad_symlink("l");
+            .symlink("l", "a");
         let (code, said) = checked(&img);
         assert_eq!(code, 6);
         assert_eq!(
@@ -118,7 +118,7 @@ mod tests {
                  1 damaged file\n  \
                  1 file that cannot be verified: it is probably fine, but the index that leads \
                  to it is damaged\n  \
-                 1 symlink or special file was not checked\n\
+                 1 symlink or special file, not counted as a file\n\
                  {ADVICE}\n"
             )
         );
@@ -148,6 +148,7 @@ mod tests {
             new().dir("d").doubtful_dir("d").file("d/a", LARGE),
             new().file("a", b"1").doubtful_dir(""),
             new().bad_symlink("a").doubtful("a", 0).listed_as_file("a"),
+            new().file("a", b"1").bad_symlink("l"),
             new().file_cut("a", b"1", 0).without_a_disk(),
             new().cut_dir(""),
         ];
@@ -165,6 +166,19 @@ mod tests {
                 1 => assert!(said.contains("\n  1 file whole\n"), "{n}: {said}"),
                 _ => assert!(said.contains(" in 2 files.\n"), "{n}: {said}"),
             }
+        }
+    }
+
+    #[test]
+    fn r1_a_symlink_whose_target_is_damaged_is_not_read() {
+        for img in [
+            TestTree::new().bad_symlink("l"),
+            TestTree::new().symlink("l", ""),
+        ] {
+            let (code, said) = checked(&img.file("a", b"1"));
+            assert_eq!(code, 6, "{said}");
+            assert!(said.starts_with("bcw: not read: /l: damaged: "), "{said}");
+            assert!(!said.contains("symlink or special file,"), "{said}");
         }
     }
 

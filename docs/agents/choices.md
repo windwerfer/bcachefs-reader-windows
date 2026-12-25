@@ -315,3 +315,6 @@ Entry shape:
   special files, as `export` does not judge them either. `--list FILE` is the list of decision 2026-12-23, only on request; the file is made before the long read.
 - 2026-12-25, session check: `export` and `check` share `judge.rs`. It always reads the first piece of a file, also of one without data: only a read shows that the root
   of `extents` is lost. `--rescue` alone skipped that for files over 1 MiB.
+- 2026-12-25, session join: `check` reads the target of every symlink, and `export` does too, though it copies none: both judge alike, and an export with a damaged
+  symlink ended with exit 0 and only "not supported". A target that cannot be read, or is empty, which no system makes and lost data reads as, is `not read`,
+  exit 6. Supersedes "only counts symlinks" above for those; special files are still only counted.

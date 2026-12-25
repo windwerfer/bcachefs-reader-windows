@@ -184,8 +184,8 @@ impl Ending {
         };
         let others = (
             self.unsupported,
-            "symlink or special file was not checked",
-            "symlinks or special files were not checked",
+            "symlink or special file, not counted as a file",
+            "symlinks or special files, not counted as files",
         );
         let kinds = kinds.into_iter().chain(self.other_kinds());
         lines(kinds.chain([others]), &mut text);
@@ -605,7 +605,7 @@ mod tests {
             end.text(State::Healthy, ""),
             "Check finished: no damage found in 1 file.\n  \
              1 file has no checksum, so damage in it cannot be noticed.\n  \
-             2 symlinks or special files were not checked"
+             2 symlinks or special files, not counted as files"
         );
     }
 

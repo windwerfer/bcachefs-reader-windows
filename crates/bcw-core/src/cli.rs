@@ -54,7 +54,8 @@ part of the index that leads to it, and ends with how many are whole, damaged, o
 cannot be verified. It names those that are not whole as export does; --list FILE
 makes a new file with all of them (empty if there are none). All subvolumes and
 snapshots are read: a file that is in several counts, and is read, once in each. It
-does not check free space, second copies, what no file leads to, or symlinks. It
+does not check free space, second copies, what no file leads to, or whether what a
+symlink points to is there. It
 writes nothing else, so names that Windows cannot hold and large files do not stop it.
 
 An encrypted filesystem's passphrase is asked for on the console, or read as one

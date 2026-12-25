@@ -1,6 +1,6 @@
 # Where winbcachefs falls short of the goal
 
-> **Last reviewed:** 2026-12-16 · **Last updated:** 2026-12-25 · **Change:** minor (G5: `bcw check`; G17: the Windows jobs gate; G7: the hostile run knows the state before a torn write; G7: the newest state of a file on a disk that was not shut down after a snapshot; G18: patch 0005 has a second cause, and a test through `bcw`; G17: why the bundle failed in CI on Windows; G7, G11, G12, G17, G18: details of findings in the engine are kept outside until they are reported; the manager pushes, not the owner; G2: a stack trace is empty on Windows, not a panic; G5, G7: how an export ends, and which damage it cannot see; G5, G7: `list` and `export` go on past what cannot be read; damage no longer ends with exit 0; a damaged btree root is an error or a recorded loss, a pointer to another node an error and not an endless loop; files a lost extent leaves as zeroes; G18 lists patches 0006 to 0013) · **Target:** bcachefs-tools at the pinned upstream SHA, readable on Windows
+> **Last reviewed:** 2026-12-16 · **Last updated:** 2026-12-25 · **Change:** minor (G5: a symlink's target is read by `export` and `check`; G5: `bcw check`; G17: the Windows jobs gate; G7: the hostile run knows the state before a torn write; G7: the newest state of a file on a disk that was not shut down after a snapshot; G18: patch 0005 has a second cause, and a test through `bcw`; G17: why the bundle failed in CI on Windows; G7, G11, G12, G17, G18: details of findings in the engine are kept outside until they are reported; the manager pushes, not the owner; G2: a stack trace is empty on Windows, not a panic; G5, G7: how an export ends, and which damage it cannot see; G5, G7: `list` and `export` go on past what cannot be read; damage no longer ends with exit 0; a damaged btree root is an error or a recorded loss, a pointer to another node an error and not an endless loop; files a lost extent leaves as zeroes; G18 lists patches 0006 to 0013) · **Target:** bcachefs-tools at the pinned upstream SHA, readable on Windows
 
 Every known shortfall between this repository and "a Windows user can read a bcachefs filesystem", one
 entry each, ranked by what blocks the next phase. This is the work list agents pick from: take the
@@ -195,7 +195,7 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   ([plan](agents/plan-rescue.md); `corpus.py check`'s `parts` compares it byte for byte).
   **Check (2026-12-25):** `bcw check` judges each file by the code that `export` uses (`judge.rs`) and copies nothing; `corpus.py check` compares
   the two on every image and damaged copy. Not checked: free space, second copies (a bad one is not noticed while the other is good), the parts of the index that no file leads to, and
-  symlinks, whose targets only `list -R` reads. Files that snapshots share are read once in each. It shows no progress.
+  whether what a symlink points to is there. Its target is read, by `export` too: one that cannot be read, or is empty (lost data reads so), is `not read`, exit 6. Files that snapshots share are read once in each. It shows no progress.
   **Open:**
   - `--rescue --ignore-checksums` is not built. The engine gives such data out ([plan](agents/plan-rescue.md), b).
   - Next to a btree node of extents that cannot be read, `--rescue` can lose up to 64 KiB that are good.

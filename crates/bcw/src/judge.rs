@@ -91,16 +91,39 @@ impl<'a> Judge<'a> {
         self.doubted.insert(e.path.clone());
     }
 
-    /// Whether @e, a symlink or special file, may be a file whose inode is
-    /// damaged: not if its directory says the same of it. Noted in @report.
-    pub fn hides_a_file(&self, e: &Entry, report: &mut Report<'_>) -> bool {
+    /// Whether something is wrong with @e, a symlink or special file: it may be a
+    /// file whose inode is damaged, but not if its directory says the same of it, or
+    /// a symlink's target cannot be read. Noted in @report.
+    pub fn not_whole(&self, e: &Entry, report: &mut Report<'_>) -> bool {
         let mut lost = self.lost();
         let sure = e.listed == Some(e.kind);
-        let verdict = self.suspect(e, &mut lost).filter(|_| !sure);
+        let mut verdict = self.suspect(e, &mut lost).filter(|_| !sure);
+        if verdict.is_none() {
+            lost = Lost {
+                why: self.targetless(e),
+                ..self.lost()
+            };
+            verdict = lost.verdict();
+        }
         if let Some(verdict) = verdict {
             report.bad_file(&below(self.at, &e.path), verdict, false, lost.skipped());
         }
         verdict.is_some()
+    }
+
+    /// Why the target of @e is not there, if it is a symlink. None has an empty one:
+    /// that is what lost data reads as.
+    fn targetless(&self, e: &Entry) -> Option<Error> {
+        if e.kind != Kind::Symlink {
+            return None;
+        }
+        match self.img.readlink(e.inum, &e.inode) {
+            Ok(target) if target.is_empty() => {
+                Some(Error::new(Class::Read, "a symlink without a target"))
+            }
+            Ok(_) => None,
+            Err(why) => Some(why),
+        }
     }
 
     /// For what there is against a file.

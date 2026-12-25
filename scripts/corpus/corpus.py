@@ -566,7 +566,7 @@ COUNTED = [
     (rb"files? skipped that cannot be read, or not be verified", rb"files? that cannot be read, or not be verified"),
     (rb"folders? that may hold more files than were found",) * 2,
     (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
-    (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files? w(?:as|ere) not checked"),
+    (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
 ]
 WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
 JUDGED = rb"(?m)^bcw: (?:not read|not verified|note|the image is) ?.*$"  # what both say in the same words

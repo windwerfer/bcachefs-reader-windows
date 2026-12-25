@@ -91,7 +91,7 @@ This reader is experimental. Do not rely on it as your only way to your data.
 leads to it, which takes as long as reading all the data, and shows no progress meanwhile. If all is well it says "Check finished: no damage
 found in 1200 files." Otherwise it names what `export` would skip (the first 100 on the screen; all of it in a new file with
 `--list bad.txt`), ends with how many files are whole, damaged, and cannot be verified, and the exit code is 6. What it does not check:
-free space, second copies, the parts of the index that no file leads to, and symlinks. A file that is in several snapshots counts, and is
+free space, second copies, the parts of the index that no file leads to, and whether what a symlink points to is there. A file that is in several snapshots counts, and is
 read, once in each. In a file without checksums it cannot notice damage; it says how many of those there are.
 
 `bcw export` writes at most 64 GiB, so that a damaged size cannot fill your disk. Files left out for that are counted apart; if their sizes in

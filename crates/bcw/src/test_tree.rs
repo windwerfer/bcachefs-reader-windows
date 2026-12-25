@@ -218,15 +218,23 @@ impl TestTree {
         self
     }
 
-    /// A symlink whose target cannot be read.
-    pub fn bad_symlink(self, path: &str) -> Self {
+    /// A symlink to @target.
+    pub fn symlink(self, path: &str, target: &str) -> Self {
         let node = Node {
             mode: SYMLINK,
-            size: 5,
-            fails: true,
+            size: target.len() as u64,
+            data: target.into(),
             ..Node::default()
         };
         self.add(path, node)
+    }
+
+    /// A symlink whose target cannot be read.
+    pub fn bad_symlink(mut self, path: &str) -> Self {
+        self = self.symlink(path, "there");
+        let link = self.find(path);
+        self.nodes.get_mut(&link).unwrap().fails = true;
+        self
     }
 
     /// Reading directory @path fails after the entries it has.

@@ -289,7 +289,7 @@ impl Export<'_> {
                 }
             },
             k => {
-                if self.judge.hides_a_file(e, report) || !self.how.good() {
+                if self.judge.not_whole(e, report) || !self.how.good() {
                     return Ok(());
                 }
                 report.unsupported(
@@ -944,7 +944,7 @@ mod tests {
             .bad_symlink("a")
             .doubtful("a", 0)
             .listed_as_file("a")
-            .bad_symlink("b")
+            .symlink("b", "g")
             .dir("d")
             .doubtful("d", 0)
             .dir("e")
@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn a_symlink_is_none_of_the_files_that_cannot_be_verified() {
-        let img = || TestTree::new().file("a", b"1").bad_symlink("l");
+        let img = || TestTree::new().file("a", b"1").symlink("l", "a");
         for (img, code) in [
             (img(), 0),
             (img().unverified("l"), 0),
@@ -984,6 +984,34 @@ mod tests {
         let (code, said) = exported(&img, &Scratch::new("no-symlink"));
         assert_eq!(code, 6, "{said}");
         assert!(said.contains("\n  1 file skipped that cannot be verified: "));
+    }
+
+    #[test]
+    fn r1_a_symlink_whose_target_is_damaged_is_named_as_that() {
+        let img = TestTree::new()
+            .file("a", b"1")
+            .symlink("empty", "")
+            .bad_symlink("l")
+            .symlink("m", "a");
+        for how in [
+            WHOLE,
+            How {
+                all: false,
+                ..RESCUE
+            },
+        ] {
+            let to = Scratch::new("bad-symlink");
+            let (code, said) = ended(|report| export(&img, &create, &[], &to.0, how, report));
+            assert_eq!(code, 6, "{said}");
+            let lines = lines(&said);
+            assert_eq!(
+                lines[0],
+                "not read: /empty: damaged: a symlink without a target"
+            );
+            assert_eq!(lines[1], "not read: /l: damaged: reading file data: EIO");
+            assert_eq!(said.contains("not supported: /m: a symlink\n"), !how.rescue);
+            assert!(said.contains("\n  2 damaged files skipped\n"), "{said}");
+        }
     }
 
     #[test]
@@ -1141,7 +1169,7 @@ mod tests {
         let img = TestTree::new()
             .file("a", b"1")
             .file_cut("b", b"two", 0)
-            .bad_symlink("l")
+            .symlink("l", "a")
             .dir("d")
             .file("d/good", &large)
             .file_bad("d/bad", &large, 512, &[3])
@@ -1764,7 +1792,7 @@ mod tests {
     fn r3_links_do_not_hide_the_files_that_could_not_be_read() {
         let to = Scratch::new("links");
         let links = (0..150).fold(TestTree::new().dir("bin").dir("home"), |img, i| {
-            img.bad_symlink(&format!("bin/l{i:03}"))
+            img.symlink(&format!("bin/l{i:03}"), "f")
         });
         let img = links
             .file_cut("home/a", b"1", 0)
@@ -1799,7 +1827,7 @@ mod tests {
     #[test]
     fn a_kind_that_is_not_supported_is_counted_and_no_error() {
         let to = Scratch::new("skipped");
-        let img = TestTree::new().file("a", b"1").bad_symlink("l");
+        let img = TestTree::new().file("a", b"1").symlink("l", "a");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 0);
         assert_eq!(
