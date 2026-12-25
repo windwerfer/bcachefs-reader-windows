@@ -19,6 +19,7 @@ bundle.refused_future = 4
 bundle.future_compatible_read = 1
 bundle.refused_damaged = 2
 bundle.output_limited = 1
+bundle.check_agrees = 28
 hostile.hostile_rows = 20
 hostile.hostile_listed = 640
 hostile.hostile_variants = 640
