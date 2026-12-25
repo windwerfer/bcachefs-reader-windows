@@ -1393,8 +1393,8 @@ def check_parts(t, row, img, p, scratch):
 
 
 def check_counts(t, img, p, scratch):
-    """Copies of the image @img of v1.40-plain in which the inode of BIG says something else than its extents do. Of a
-    healthy image that proves nothing; of one marked as having lost data BIG is then a damaged file (R1, R2, R4)."""
+    """Copies of the image @img of v1.40-plain in which the inode of BIG says something else than its extents do. BIG is
+    then a damaged file (R1, R2, R4); but a wrong count alone proves nothing if the image is not marked as having lost data."""
     with open(img, "rb") as f:
         whole = f.read()
     base = p.native(EXPORT, [img], out=os.path.join(scratch, "base"))
@@ -1407,6 +1407,8 @@ def check_counts(t, img, p, scratch):
             ("8 sectors too many", {"new_sectors": sectors + 8}, True, EXPORT, b""),
             ("8 sectors too many", {"new_sectors": sectors + 8}, True, RESCUE, text),
             ("8 too many, said to be unsure", {"new_sectors": sectors + 8, "flags": damage.SECTORS_DIRTY}, True, EXPORT, None),
+            ("data past the end", {"new_size": cut}, False, EXPORT, b""),
+            ("data past the end", {"new_size": cut}, False, RESCUE, text[:cut]),
             ("data past the end", {"new_size": cut}, True, EXPORT, b""),
             ("data past the end", {"new_size": cut}, True, RESCUE, text[:cut])):
         data = bytearray(whole)
@@ -1419,7 +1421,7 @@ def check_counts(t, img, p, scratch):
             want = base.files if part is None else {**rest, SKIPPED: list_of(a)}
             if part:
                 want[BIG + b".incomplete"] = sha(part)
-            good &= t.check(changed == 1 and a.returncode == (Exit.READ if marked else 0) and a.files == want
+            good &= t.check(changed == 1 and a.returncode == (0 if part is None and not marked else Exit.READ) and a.files == want
                             and named(a, BIG) == (part is not None),
                             "counts: %s%s: %s: %s: exit %d; %d inodes changed; files not as wanted: %s: %s"
                             % (what, ", marked" if marked else "", asked(args), who, a.returncode, changed,

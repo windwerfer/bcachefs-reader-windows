@@ -324,3 +324,5 @@ Entry shape:
   a snapshot the same inode can have other data.
 - 2026-12-25, session join: a disk that was not given is always said, also if all could be read without it: a note from `list`, `cat`, `export` and `subvolumes`, the first
   words of the end of `check`. The exit code stays 0 then: nothing is lost and every file is right.
+- 2026-12-25, session join: supersedes in part the entry of 2026-12-22 on `bi_sectors`: data past the end of a file (its inode's size, rounded up to a block, without the flag that
+  the file was being cut) makes it a damaged file on any image, as it does for `fsck`. A wrong count of sectors alone still does only on an image known to be damaged.

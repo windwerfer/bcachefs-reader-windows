@@ -364,6 +364,7 @@ impl Tree for TestTree {
             damage: node.doubt.map(|missing| Doubt {
                 why: "its extents are wrong".into(),
                 missing,
+                certain: true,
             }),
             index: node.unverified.then(|| "inodes".into()),
             unchecked: node.unchecked,
