@@ -376,7 +376,7 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   message says that. With a device missing, the message says that and not "damaged", also if only a file's data
   could not be read or the filesystem did not open; the end of an export calls no file damaged then (2026-12-23), as a damaged one cannot be told from
   one on the missing disk, and asks for all image files instead of `--rescue`. If all could be read without it, as with two copies of everything, `check` still begins its end with it and every other
-  command notes it, exit 0 (2026-12-25; before, nothing was said); a device removed from the filesystem is not missing.
+  command notes it, exit 0 (2026-12-25; before, nothing was said; tried on files without data, as `format` writes most data once, G12); a device removed from the filesystem is not missing.
 - **An older state of a file, or none, with a snapshot (2026-12-24, fixed in `bcw`; E17 in bcachefs-shared's `engine-findings.md`, which has the
   details):** on an image that was not shut down, `bcw` missed changes made shortly before a snapshot. A file came out in its old size,
   with its old data, date and permissions, and a new one was `not read`; if only old ones were met, the exit code was 0.

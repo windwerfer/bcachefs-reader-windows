@@ -161,3 +161,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-25 check, export: a file whose size was cut is damaged also on an image without other damage; before, exit 0 and a shorter file under its own name.
 - 2026-12-25 check: nothing is said of an index without checksums: that all of it has none cannot be known for certain from what the engine keeps (gaps, G7).
 - 2026-12-25 The `bcw` runs that said the right end and then died with SIGABRT: only the address space limit of the test (`ulimit -v 16000000`), at the closing of the filesystem, in `export` as in `check`; none in 1300 runs without a limit (pitfalls).
+- 2026-12-25 corpus: the missing disk that costs nothing is tried on files without data: format with `--data_replicas=2` still wrote data once, so one image alone rightly gave exit 6 (Wine run, 8 of 26808 failed); the tests of `check_counts` know the cut size.

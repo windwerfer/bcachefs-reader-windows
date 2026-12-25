@@ -1401,7 +1401,7 @@ def check_parts(t, row, img, p, scratch):
 
 def check_counts(t, img, p, scratch):
     """Copies of the image @img of v1.40-plain in which the inode of BIG says something else than its extents do. BIG is
-    then a damaged file (R1, R2, R4); but a wrong count alone proves nothing if the image is not marked as having lost data."""
+    then a damaged file (R1, R2, R4); but a wrong count of sectors proves nothing if the image is not marked as having lost data."""
     with open(img, "rb") as f:
         whole = f.read()
     base = p.native(EXPORT, [img], out=os.path.join(scratch, "base"))
@@ -1496,12 +1496,12 @@ def own_data(name):
     return random.Random("own " + name).randbytes(OWN[name])
 
 
-def format_own(oracle, scratch, options, images):
-    """New @images in @scratch, one filesystem formatted with @options that holds the files OWN and "hole"; their paths."""
+def format_own(oracle, scratch, options, images, names=tuple(OWN)):
+    """New @images in @scratch, one filesystem formatted with @options that holds the files @names of OWN and "hole"; their paths."""
     src, imgs = os.path.join(scratch, "own"), [os.path.join(scratch, i) for i in images]
     shutil.rmtree(src, ignore_errors=True)
     os.mkdir(src)
-    for name in OWN:
+    for name in names:
         with open(os.path.join(src, name), "wb") as f:
             f.write(own_data(name))
     for path, size in [(os.path.join(src, "hole"), HOLE), *((i, 64 << 20) for i in imgs)]:
@@ -1555,8 +1555,8 @@ CHECK_DISK = rb"(?m)^bcw: Check finished, but a disk of this file system is miss
 
 def check_one_disk(t, p, scratch):
     """Each of the two images of a filesystem whose index is on both and whose data is not: what bcw cannot read alone it may
-    not call damaged, and all images are what helps, not --rescue or a repair. And of one whose data is on both too: all of it is
-    there, but that one image is missing is said."""
+    not call damaged, and all images are what helps, not --rescue or a repair. And of one whose files have no data: nothing is
+    lost, but that one image is missing is said. (With --data_replicas=2 format still writes most data once: gap G12.)"""
     imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2", "--data_replicas=1"], ["disk0.img", "disk1.img"])
     base, good, skipped = p.native(EXPORT, imgs, out=imgs[0] + ".base"), True, 0
     for img in imgs:
@@ -1570,13 +1570,13 @@ def check_one_disk(t, p, scratch):
                                 "one disk: %s: %s: exit %d, want %d; says %s; wrong or missing without a word: %s: %s"
                                 % (asked(args), who, a.returncode, Exit.READ, called, wrong[:3], a.stderr[-300:]))
     good &= t.check(skipped > 0, "one disk: every file could be read from each image alone")
-    imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2", "--data_replicas=2"], ["both0.img", "both1.img"])
+    imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2"], ["index0.img", "index1.img"], ("empty",))
     base = p.native(EXPORT, imgs, out=imgs[0] + ".base")
     for img in imgs:
         for args, said in ((EXPORT, NOTE_DISK), (LIST, NOTE_DISK), (CHECK, CHECK_DISK)):
             for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
                 good &= t.check(a.returncode == 0 and (args != EXPORT or a.files == base.files) and re.search(said, a.stderr) is not None,
-                                "one disk of two copies: %s: %s: exit %d, want 0; %d files, want %d: %s"
+                                "one disk, nothing lost: %s: %s: exit %d, want 0; %d files, want %d: %s"
                                 % (asked(args), who, a.returncode, len(a.files), len(base.files), a.stderr[-300:]))
     print("%-14s %s" % ("one-disk", ok(good)))
     return good

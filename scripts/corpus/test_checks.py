@@ -932,7 +932,7 @@ class Counts(unittest.TestCase):
             with open(imgs[0], "rb") as f:
                 sectors, cut, flags, marked = f.read(4)
             files, text = {b"a": "1"}, self.TEXT[:1000000] if cut else self.TEXT
-            wrong = (sectors and (unsure or not flags) or cut) and (marked or always) and not never
+            wrong = (cut or sectors and (unsure or not flags) and (marked or always)) and not never
             err = damaged_line(b"btrees: extents") if marked else b""
             if not wrong:
                 return answer(6 if marked else 0, err=err, files={**files, corpus.BIG: corpus.sha(text)})
@@ -958,21 +958,22 @@ class Counts(unittest.TestCase):
             with open(img, "wb") as f:
                 f.write(bytes(4))
             good = corpus.check_counts(t, img, corpus.Programs(None, self.reader(), windows, False), d)
-        self.assertEqual(t.checks, 13)
+        self.assertEqual(t.checks, 17)
         self.assertEqual(good, not t.failures)
         return [f.split(": bcw.exe: ")[0] for f in t.failures]
 
-    def test_only_a_damaged_image_s_count_is_believed(self):
+    def test_a_cut_size_is_believed_and_a_count_only_on_a_damaged_image(self):
         self.assertEqual(self.check(self.reader()), [])
         self.assertEqual(self.check(self.reader(always=True)), ["counts: 8 sectors too many: export"])
         self.assertEqual(self.check(self.reader(unsure=True)),
                          ["counts: 8 too many, said to be unsure, marked: export"])
         self.assertEqual(self.check(self.reader(never=True)), [
             "counts: 8 sectors too many, marked: export", "counts: 8 sectors too many, marked: export --rescue --all",
+            "counts: data past the end: export", "counts: data past the end: export --rescue --all",
             "counts: data past the end, marked: export", "counts: data past the end, marked: export --rescue --all"])
 
     def test_no_inode_changed_proves_nothing(self):
-        self.assertEqual(len(self.check(self.reader(), found=0)), 12)
+        self.assertEqual(len(self.check(self.reader(), found=0)), 16)
 
 
 class Repaired(unittest.TestCase):
@@ -1037,7 +1038,7 @@ class Own(unittest.TestCase):
     WHOLE = {b"data": corpus.sha(corpus.own_data("data")), b"small": corpus.sha(corpus.own_data("small")), b"empty": "e", b"hole": "h"}
 
     def check(self, check, reader):
-        def format_own(oracle, scratch, options, images):
+        def format_own(oracle, scratch, options, images, names=()):
             self.options = options
             imgs = [os.path.join(scratch, i) for i in images]
             for img in imgs:
@@ -1076,7 +1077,7 @@ class Own(unittest.TestCase):
         def read(args, imgs, key=b"", timeout=600, **places):
             if len(imgs) == 2:
                 return answer(0, files=self.WHOLE)
-            if "both" in imgs[0]:
+            if "index" in imgs[0]:
                 files = self.WHOLE if args == corpus.EXPORT else {}
                 return answer(0, err=CHECK_DISK if args == corpus.CHECK else note, files=files)
             return answer(6, err=line + end, files={p: s for p, s in self.WHOLE.items() if p not in gone})
