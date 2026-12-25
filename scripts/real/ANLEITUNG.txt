@@ -26,10 +26,10 @@ Du brauchst
   Skript ist lesbarer Text: Du kannst run-all.ps1 mit dem Editor (Notepad) öffnen und nachlesen, was jeder Schritt tut.
 
 3. Was du siehst
-  Vier Schritte, "step 1 of 4" bis "step 4 of 4" (Schritt 1 bis 4 von 4). Jeder zeigt, was er gerade liest, und am
-  Ende PASS (bestanden) oder FAIL (nicht bestanden). Der letzte Schritt dauert mit Abstand am längsten: Er zählt bis
-  640. Du kannst den PC dabei benutzen. Solange es läuft, geht der PC nicht von selbst schlafen; klappe einen Laptop
-  nicht zu.
+  In der ersten Minute ist vielleicht wenig zu sehen. Dann vier Schritte, "step 1 of 4" bis "step 4 of 4" (Schritt 1
+  bis 4 von 4). Jeder zeigt, was er gerade liest, und am Ende PASS (bestanden) oder FAIL (nicht bestanden). Der letzte
+  Schritt dauert mit Abstand am längsten: Er zählt bis 640. Du kannst den PC dabei benutzen. Solange es läuft, geht
+  der PC nicht von selbst schlafen; klappe einen Laptop nicht zu.
   Am Schluss steht RESULT: PASS oder RESULT: FAIL. Beides hilft uns.
 
   "could not start" (konnte nicht starten): Ein Virenschutz oder Windows hält bcw.exe zurück. Schalte deinen Schutz
@@ -37,7 +37,9 @@ Du brauchst
 
 4. Anhalten und später weitermachen
   Drücke Strg+C, oder schließe das Fenster, oder starte den PC neu, wann du willst. Zum Weitermachen: Punkt 2 noch
-  einmal. Was fertig ist, wird nicht wiederholt; nur der Teil, der gerade lief, beginnt neu.
+  einmal. Was fertig ist, wird nicht wiederholt; nur der Teil, der gerade lief, beginnt neu. Im letzten Schritt
+  kann das eine halbe Stunde Arbeit sein: Zwei seiner Teile schreiben Tausende kleiner Dateien, und minutenlang steht
+  dann nur "still working" (arbeitet noch) da.
 
 5. Zurückschicken
   Eine Datei aus diesem Ordner: bcw-result-DATUM-UHRZEIT.txt. Sie ist lesbarer Text. Darin stehen die Versionen von

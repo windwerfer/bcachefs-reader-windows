@@ -52,17 +52,23 @@ the script asks for 4 GB.
 - **A real hang** counts as one; an extra run is reported beside it, never instead: `run-all.ps1` does that by itself (`check-hostile --rerun`).
 - **Account names** in paths are replaced in the result file, and the raw file is never committed.
 
-**Only the VM (B4) can show,** as Wine and PowerShell for Linux do not have it:
+**Seen in the VM** (a trial of B4 on 2026-12-25, Windows 11 26300, PowerShell 5.1.26100, a kit cut to three rows; no evidence for the scorecard, and to
+be done again with the final kit):
 
-- `run-all.ps1` in Windows PowerShell 5.1: the exit codes of `Start-Process`, Ctrl+C and a closed window, the second start after each.
-- No window and no waiting `WerFault.exe` after a crash, also in the self-test, which gets the error mode from `run-all.ps1` through a second PowerShell
-  (`harness/fake.c`, put into the kit by `harness/part.py program`). If one waits all the same, the limit of 120 s a command ends it, and three crashes
-  or hangs in a row end the part. That a child takes over the error mode is Windows' promise; Wine is no evidence for it.
-- After a hang: `taskkill /T` ends all that ran; `corpus.py` does not wait for output that a leftover program holds open; a file still open in
-  the scratch folder is removed after some tries or stops the row with a clear message.
-- `snapshots-deep` and every path of more than 260 characters, written by `bcw.exe`, read by Python and removed by `rd`.
-- Output of Python to a file with a code page (cp1252), and results that do not count on another computer.
-- The time and the space it takes. Not even the VM shows a real antivirus program, Smart App Control, or a laptop that sleeps on battery.
+- Exit codes of `Start-Process` are right. Ctrl+C and a closed window, in Windows Terminal and in the older console, and a restart of Windows:
+  nothing keeps running, and the next start goes on. Ctrl+C in step 1 waits for the end of the file being hashed.
+- A crash opens no window. In the self-test `WerFault.exe` ran 5 to 7 s for each and reported it, as a PowerShell started by `run-all.ps1` did not
+  have its error mode: `test-real.ps1` sets it itself now, and no `WerFault.exe` ran after that.
+- A hang: ended after the limit of a command, and by `taskkill /T` after that of a step; no program was left.
+- A file held open in the scratch folder: the run stops with "Not every image could be read; start again", and the row is not counted.
+- Python's output is UTF-8 whatever the code page, as Python 3.15 is in its UTF-8 mode.
+- Paths of more than 260 characters: written by `bcw.exe`, read and removed by `corpus.py`, removed by `rd` (339 characters, an image made for this).
+  **No image of the kit does that**: `snapshots-deep` is deep in snapshots, its paths have 20 characters, and `names`, whose paths are long, is not exported.
+- Hashing the kit's files read 4 KB at a time, more than five minutes with Defender: 1 MB now.
+
+- With the mark of a downloaded file set by hand on every file of the kit, nothing was blocked or asked.
+
+Not even the VM shows another antivirus program than Defender, Smart App Control, a zip that a browser downloaded, or a laptop that sleeps on battery.
 
 How long the hostile part takes on Windows is not measured; B4 measures it. Under Wine it took 76 minutes at the lowest priority
 (2026-12-24).

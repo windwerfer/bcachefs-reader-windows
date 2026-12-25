@@ -26,7 +26,8 @@ You need
   run-all.ps1 with Notepad and read what each step does.
 
 3. What you see
-  Four steps, "step 1 of 4" to "step 4 of 4", each with what it reads just now, and PASS or FAIL at its end.
+  For the first minute there may be little to see. Then four steps, "step 1 of 4" to "step 4 of 4", each with what it
+  reads just now, and PASS or FAIL at its end.
   The last step takes by far the longest: it counts up to 640. You can use the PC meanwhile. While it runs, the PC
   does not go to sleep by itself; do not close the lid of a laptop.
   At the end there is RESULT: PASS or RESULT: FAIL. Both are useful to us.
@@ -36,7 +37,8 @@ You need
 
 4. Stop, and go on later
   Press Ctrl+C, or close the window, or restart the PC, whenever you like. To go on, do point 2 again. What is
-  finished is not done again; only the part that was running starts anew.
+  finished is not done again; only the part that was running starts anew. In the last step that can be half an hour of
+  work: two of its parts write thousands of small files, and "still working" is all that shows for some minutes.
 
 5. Send back
   One file from this folder: bcw-result-DATE-TIME.txt. It is plain text. In it are the versions of Windows and
