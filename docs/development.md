@@ -190,7 +190,9 @@ scripts/real/manifest.sh --tree DIR M.tsv # the manifest of any directory (a gen
 scripts/real/manifest.sh --bcw BCW IMG M.tsv   # of an image, read by bcw built for Linux
 scripts/winvm/kit-check.sh ZIP OUT IMG:PART:M.tsv...   # the kit in the VM from `clean`, IMG as USB disks
 scripts/real/harness/check.sh             # the kit's test-real.ps1 on Linux pwsh, bcw.exe under Wine (verify runs it)
-scripts/real/harness/run.sh ZIP WORK ARGS # one test-real.ps1 run that way (PWSH=path of pwsh)
+scripts/real/harness/run.sh KIT WORK ARGS # one test-real.ps1 run that way (PWSH=path of pwsh)
+scripts/real/run-kit.sh OUT BUNDLE        # the kit for one run: OUT/winbcachefs-run-kit-COMMIT.zip; BUNDLE with its hostile part
+scripts/heavy.sh scripts/real/harness/check-run-all.sh WORK BUNDLE   # that kit end to end under Wine, cut to two rows
 ```
 
 ## Checking upstream facts

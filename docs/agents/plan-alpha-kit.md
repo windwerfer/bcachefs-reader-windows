@@ -1,7 +1,7 @@
 # Plan: one kit for one run on the real Windows PC
 
-Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned on 2026-12-22 by reading only, corrected on 2026-12-24
-while B1 and B2 were built; B3 to B5 are not built yet. Delete this file when the kit has run and its results are recorded. The owner has
+Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned on 2026-12-22 by reading only, corrected on 2026-12-24 and 2026-12-25
+while B1 to B3 were built; B4 and B5 are open. Delete this file when the kit has run and its results are recorded. The owner has
 answered its questions (at the end).
 
 ## The kit
@@ -38,7 +38,7 @@ the script asks for 4 GB.
 |---|---|---|---|
 | B1 (done) | the bundle has the W1 and W5 rows, answers from a release build; CI's call without a writer still works | `check-bundle` under Wine passes with the counts above | light |
 | B2 (done) | the bundle carries the hostile part; `check-hostile`, resumable by row, hang handling for Windows | unit tests with a fake crash, hang and wrong output; under Wine 640 of 640 clean and equal to Linux | yes |
-| B3 | `run-all.ps1`, one zip, the owner's guide in English and German | the harness runs it end to end, with a stop and a resume; `cargo xtask verify`; then `scripts/verify.sh 1` once | yes |
+| B3 (done) | [`run-all.ps1`, one zip](../real-windows-test.md#the-kit-for-one-run), the owner's guide in English and German | the harness runs it end to end, with a stop and a resume; `cargo xtask verify`; then `scripts/verify.sh 1` once | yes |
 | B4 | the kit from the merged commit passes in the VM; times and sizes recorded | `RESULT: PASS`; a crashing and a hanging test program are reported without blocking | light |
 | B5 | the owner ran it, a worker recorded it | `cargo xtask verify` | no |
 
@@ -49,8 +49,18 @@ the script asks for 4 GB.
 - **Long paths:** `corpus.py` reads what was exported through `\\?\` paths; `run-all.ps1` still has to give it a short scratch
   folder (`TEMP`). `snapshots-deep` never ran on Windows; it is in the hostile part only.
 - **Sleep** looks like a hang: ask Windows to stay awake; the guide says to plug in.
-- **A real hang** counts as one; an extra run is reported beside it, never instead.
+- **A real hang** counts as one; an extra run is reported beside it, never instead: `run-all.ps1` does that by itself (`check-hostile --rerun`).
 - **Account names** in paths are replaced in the result file, and the raw file is never committed.
+
+**Only the VM (B4) can show,** as Wine and PowerShell for Linux do not have it:
+
+- `run-all.ps1` in Windows PowerShell 5.1: the exit codes of `Start-Process`, Ctrl+C and a closed window, the second start after each.
+- No window after a crash, also in the self-test, which gets the error mode from `run-all.ps1` (`harness/fake.c`, put into the kit by `harness/part.py program`).
+- After a hang: `taskkill /T` ends all that ran; `corpus.py` does not wait for output that a leftover program holds open; a file still open in
+  the scratch folder is removed after some tries or stops the row with a clear message.
+- `snapshots-deep` and every path of more than 260 characters, written by `bcw.exe`, read by Python and removed by `rd`.
+- Output of Python to a file with a code page (cp1252), and results that do not count on another computer.
+- The time and the space it takes. Not even the VM shows a real antivirus program, Smart App Control, or a laptop that sleeps on battery.
 
 How long the hostile part takes on Windows is not measured; B4 measures it. Under Wine it took 76 minutes at the lowest priority
 (2026-12-24).

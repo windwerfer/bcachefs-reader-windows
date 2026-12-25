@@ -1,18 +1,25 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # A kit's test-real.ps1 on Linux PowerShell, its bcw.exe under Wine (docs/real-windows-test.md, "How the kit is
-# tested here"). usage: run.sh KIT.zip WORK [ARGS...]
-#   KIT.zip  what scripts/real/kit.sh made; WORK  a directory, replaced; ARGS  test-real.ps1's (no spaces)
+# tested here"). usage: run.sh KIT WORK [ARGS...]
+#   KIT      the zip scripts/real/kit.sh made, or a directory with test-real.ps1, bcw.exe and selftest/
+#   WORK     a directory, replaced; ARGS  test-real.ps1's (no spaces)
 # $PWSH is the pwsh to run (check.sh finds it). Unix paths in ARGS reach bcw.exe as Z:\ paths.
 set -euo pipefail
-[[ $# -ge 2 ]] || { echo "usage: run.sh KIT.zip WORK [ARGS...]" >&2; exit 2; }
+[[ $# -ge 2 ]] || { echo "usage: run.sh KIT WORK [ARGS...]" >&2; exit 2; }
 zip=$1 work=$2
 shift 2
 H=$(cd "$(dirname "$0")" && pwd)
 rm -rf "$work"
 mkdir -p "$work/temp"
-python3 -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zip" "$work"
-kit=$(echo "$work"/winbcachefs-real-kit-*)
+if [[ -d "$zip" ]]; then
+  kit=$work/kit
+  mkdir "$kit"
+  cp -r "$zip"/{test-real.ps1,bcw.exe,selftest} "$kit/"
+else
+  python3 -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zip" "$work"
+  kit=$(echo "$work"/winbcachefs-real-kit-*)
+fi
 [[ -f "$kit/test-real.ps1" ]] || { echo "run.sh: no kit in $zip" >&2; exit 2; }
 
 # bcw.exe -> a wrapper that runs the real one under Wine, each Unix path (or ;-list of them) as Z:\...

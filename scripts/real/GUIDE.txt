@@ -1,0 +1,49 @@
+winbcachefs: one test run on your Windows PC
+============================================
+
+What it is for
+  bcw.exe reads bcachefs filesystems (from Linux) on Windows. This kit lets it read many small test
+  filesystems on a real PC, 640 damaged ones among them, and compares every answer with the one Linux gave.
+  They are ordinary files in this folder. No disk of your PC is read or changed, nothing is installed, no
+  administrator is needed, and nothing goes over the network.
+
+You need
+  Windows 10 or 11 (64-bit), 4 GB of free space on the Windows drive, and the PC plugged in.
+
+1. Unpack
+  Right-click the zip, "Extract All...". Take a folder of your own, for example Downloads (not a USB stick).
+  Open the new folder until you see run-all.ps1.
+
+2. Start
+  Click into the address bar of that window, type   powershell   and press Enter. A blue or black window opens.
+  Copy this line into it and press Enter:
+
+      powershell -ExecutionPolicy Bypass -File .\run-all.ps1
+
+  What this line does: normally Windows does not run script files, to protect you from unknown ones. "Bypass"
+  switches that protection off for this one start of this one script. No setting is changed, and the next script
+  is blocked as before. So do it only if you trust where this kit is from. The script is plain text: you can open
+  run-all.ps1 with Notepad and read what each step does.
+
+3. What you see
+  Four steps, "step 1 of 4" to "step 4 of 4", each with what it reads just now, and PASS or FAIL at its end.
+  The last step takes by far the longest: it counts up to 640. You can use the PC meanwhile. While it runs, the PC
+  does not go to sleep by itself; do not close the lid of a laptop.
+  At the end there is RESULT: PASS or RESULT: FAIL. Both are useful to us.
+
+  "could not start": an antivirus program or Windows holds bcw.exe back. Please do not switch your protection off
+  and do not make an exception. That is a result too: just send the file.
+
+4. Stop, and go on later
+  Press Ctrl+C, or close the window, or restart the PC, whenever you like. To go on, do point 2 again. What is
+  finished is not done again; only the part that was running starts anew.
+
+5. Send back
+  One file from this folder: bcw-result-DATE-TIME.txt. It is plain text. In it are the versions of Windows and
+  PowerShell, the model of the PC, and what was counted. Your user name and the name of the PC are taken out; have
+  a look yourself before you send it.
+
+6. Delete everything
+  Delete the unpacked folder and the zip. That is all, if the run came to its end.
+  If you stopped it and do not want to go on: also type   %LOCALAPPDATA%   into the address bar of a folder window,
+  press Enter, and delete the folder bcwkit there, if there is one.

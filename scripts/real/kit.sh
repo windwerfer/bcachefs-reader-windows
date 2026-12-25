@@ -74,15 +74,6 @@ fi
 
 mkdir -p "$out"
 zip=$(realpath -- "$out")/$(basename "$kit").zip
-python3 -I - "$kit" "$zip" <<'EOF'
-import os, sys, zipfile
-src, dst = sys.argv[1], sys.argv[2]
-top = os.path.basename(src)
-with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
-    for d, _, files in sorted(os.walk(src)):
-        for f in sorted(files):
-            p = os.path.join(d, f)
-            z.write(p, os.path.join(top, os.path.relpath(p, src)))
-EOF
+python3 -I "$ROOT/scripts/real/files.py" zip "$kit" "$zip"
 (cd "$(dirname "$zip")" && sha256sum "$(basename "$zip")" >"$(basename "$zip").sha256")
 echo "kit: $zip ($(du -h "$zip" | cut -f1)), sha256 $(cut -d' ' -f1 "$zip.sha256")"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # The real-Windows kit's PowerShell, tested here (cargo xtask verify runs this; docs/real-windows-test.md,
-# "How the kit is tested here"): units.ps1, then a kit built by kit.sh, its test-real.ps1 on Linux PowerShell
+# "How the kit is tested here"): units.ps1 and units-all.ps1 (run-all.ps1's; end to end: check-run-all.sh), then a kit built by kit.sh, its test-real.ps1 on Linux PowerShell
 # with bcw.exe under Wine: the self-test, the hints for an image without a superblock and for a missing
 # member, and an encrypted image with the passphrase typed at a terminal.
 # usage: scripts/real/harness/check.sh
@@ -26,6 +26,8 @@ export PWSH
 
 "$PWSH" -NoProfile -File "$H/units.ps1" "$ROOT/scripts/real/test-real.ps1" >/dev/null ||
   fail "units.ps1: $("$PWSH" -NoProfile -File "$H/units.ps1" "$ROOT/scripts/real/test-real.ps1" | grep WRONG | head -5)"
+"$PWSH" -NoProfile -File "$H/units-all.ps1" "$ROOT/scripts/real/run-all.ps1" >/dev/null ||
+  fail "units-all.ps1: $("$PWSH" -NoProfile -File "$H/units-all.ps1" "$ROOT/scripts/real/run-all.ps1" | grep WRONG | head -5)"
 command -v wine >/dev/null || skip "units passed; no Wine for bcw.exe"
 [[ -f "$BUNDLE/bundle.json" ]] || skip "units passed; no corpus bundle at $BUNDLE (set BCW_BUNDLE, or scripts/port-tests.sh bundle)"
 

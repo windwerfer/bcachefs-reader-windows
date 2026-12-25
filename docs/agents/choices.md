@@ -301,3 +301,7 @@ Entry shape:
   and a program that writes to a damaged image is now a finding there as well (sha256 after each row).
 - 2026-12-25, session kit: `check-hostile` wants the 640 variants of 20 rows itself, and a smaller list only with `--part`, for the tests. Reason: a bundle that was
   cut short in both of its hostile files alike would else pass. STATE names the computer only by a hash.
+- 2026-12-25, session kit: `run-all.ps1` runs `kit.sh`'s self-test, `check-bundle` and `check-hostile` as they are, and only watches, counts and resumes. Its scratch is
+  `%LOCALAPPDATA%\bcwkit` (short, not synchronised, gone at the end), its state is in the kit's folder, so that deleting the folder deletes all.
+- 2026-12-25, session kit: `check-run-all.sh` is not part of `cargo xtask verify`. Reason: it takes several times as long as the rest and needs the large bundle; its
+  unit part (`units-all.ps1`) is.

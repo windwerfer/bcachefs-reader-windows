@@ -162,6 +162,23 @@ VM ([winvm](agents/winvm.md)), which is no evidence for alpha, and on Linux by t
 The kit links WinFsp 2.2 (`winfsp-2.2.26323.msi`, in `README.txt`) instead of bundling it: there is no mount yet,
 so nothing in the kit needs it.
 
+## The kit for one run
+
+`scripts/real/run-kit.sh OUT BUNDLE` makes one zip for a PC without any disk: the self-test above, a corpus bundle with its
+hostile part ([what is in it](contracts/test-images.md#the-bundle)), `corpus.py`, and the pinned embeddable Python of
+`scripts/winvm/winvm.lock`, unpacked and unchanged. Its `run-all.ps1` runs four steps and writes one `bcw-result-*.txt`; it can be
+stopped at any time and goes on where it was. `FILES.txt` says what each file is, with its sha256; the guide for the person at
+the PC is `GUIDE.txt` and `ANLEITUNG.txt` ([English](../scripts/real/GUIDE.txt), [German](../scripts/real/ANLEITUNG.txt)).
+
+- A step passes only with exit code 0 and the numbers in `scripts/real/expected.txt`, which is written by hand: a check that is added to
+  or taken from the bundle changes that file too.
+- `state-*` in the kit's folder holds what is finished, for this kit on this PC only. A failed step is finished too, and stays failed,
+  unless the disk was full, `bcw.exe` no longer starts, or an image could not be read: then the next start does it again.
+- Rows of damaged images with a finding are read a second time (`check-hostile --rerun`). The finding stays; if the second run is clean the
+  last line is `RESULT: FAIL, but clean in a second run`.
+- A PC that slept is noticed (a second that lasts more than 90) and noted in the result. A step without a new line for 30 minutes counts as a hang.
+- The user's name, the PC's name and the folders are replaced in the result. The logs in `state-*` are as the programs wrote them.
+
 ## How the kit is tested here
 
 `scripts/real/harness/check.sh` runs on every `cargo xtask verify` (a failure fails it; a skip is a note with
@@ -172,6 +189,8 @@ units, then skips. `BCW_SKIP_KIT=1` skips it, saying so. A full run takes about 
 container: almost all of it bcw.exe starting under Wine).
 
 What it runs, from a kit `scripts/real/kit.sh` builds of the working tree:
+- `units-all.ps1`: `run-all.ps1` parses, holds nothing newer than PowerShell 5.1, and its pure functions (the counts, the names
+  taken out of the result, the growing log) answer as meant.
 - `units.ps1`: `test-real.ps1` parses; `Partition-List` (accepted and refused forms), `Quote-Arg` (the C
   runtime's quoting) and `Unescape-Bcw`/`Escape-Manifest`, taken out of the script by its syntax tree.
 - `run.sh KIT.zip WORK ARGS`: the kit's own `test-real.ps1`, on Linux pwsh, with bcw.exe under Wine:
@@ -186,6 +205,13 @@ What the stand-ins replace (`prelude.ps1`, and `run.sh` on its copy of the scrip
 - `Get-Partition` answers nothing: %TEMP% is on no Windows partition, so the export is always tried.
 - `cmd /c rd /s /q "\\?\DIR"` is a `Remove-Item` of DIR; `File-Sha` drops the `\\?\` prefix.
 - bcw.exe is a wrapper that runs it under Wine with each Unix path as `Z:\...` (Wine's view of `/`).
+
+`check-run-all.sh WORK BUNDLE` runs the kit for one run, by hand, as it takes longer and needs a bundle with the hostile part: the zip of
+`run-kit.sh`, unpacked and cut to two rows of damaged images (`part.py`), `run-all.ps1` unchanged on Linux pwsh, `bcw.exe` and the
+kit's own `python.exe` under Wine. It kills a run, stops it with Ctrl+C and ends it, then tries a finding that is clean in a second run, a
+changed file, no space, and a program that cannot start, that crashes or that hangs (`fake.c`). `prelude-all.ps1` and `start.sh` stand in for
+`Start-Process`, `taskkill` and `rd`. Only Windows shows: `Start-Process`' exit codes and the closing of a window in PowerShell 5.1, the requests to stay awake and
+to show no crash window, `taskkill`, an antivirus program, and paths of more than 260 characters.
 
 What stays untested here, so only a Windows PC (or the VM, `scripts/winvm/kit-check.sh`) shows it: `-Disk`
 and `-Partition` (`Get-Disk`, `Get-Partition`, `Show-Disks`, the questions without arguments, the refusal of the

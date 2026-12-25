@@ -1,0 +1,50 @@
+winbcachefs: ein Testlauf auf deinem Windows-PC
+===============================================
+
+Wozu das gut ist
+  bcw.exe liest bcachefs-Dateisysteme (von Linux) unter Windows. Mit diesem Paket liest es auf einem echten PC
+  viele kleine Test-Dateisysteme, darunter 640 beschädigte, und vergleicht jede Antwort mit der von Linux.
+  Es sind gewöhnliche Dateien in diesem Ordner. Keine Platte deines PCs wird gelesen oder verändert, nichts wird
+  installiert, du brauchst keine Administratorrechte, und nichts geht übers Netz.
+
+Du brauchst
+  Windows 10 oder 11 (64 Bit), 4 GB freien Platz auf dem Windows-Laufwerk, und den PC am Stromnetz.
+
+1. Entpacken
+  Rechtsklick auf das Zip, "Alle extrahieren...". Nimm einen eigenen Ordner, zum Beispiel Downloads (keinen
+  USB-Stick). Öffne den neuen Ordner, bis du run-all.ps1 siehst.
+
+2. Starten
+  Klicke in die Adresszeile dieses Fensters, tippe   powershell   und drücke Enter. Ein blaues oder schwarzes
+  Fenster geht auf. Kopiere diese Zeile hinein und drücke Enter:
+
+      powershell -ExecutionPolicy Bypass -File .\run-all.ps1
+
+  Was diese Zeile tut: Normalerweise führt Windows keine Skript-Dateien aus, um dich vor unbekannten zu schützen.
+  "Bypass" schaltet diesen Schutz für diesen einen Start dieses einen Skripts ab. Keine Einstellung wird geändert,
+  das nächste Skript wird wieder blockiert. Mach es also nur, wenn du der Herkunft dieses Pakets vertraust. Das
+  Skript ist lesbarer Text: Du kannst run-all.ps1 mit dem Editor (Notepad) öffnen und nachlesen, was jeder Schritt tut.
+
+3. Was du siehst
+  Vier Schritte, "step 1 of 4" bis "step 4 of 4" (Schritt 1 bis 4 von 4). Jeder zeigt, was er gerade liest, und am
+  Ende PASS (bestanden) oder FAIL (nicht bestanden). Der letzte Schritt dauert mit Abstand am längsten: Er zählt bis
+  640. Du kannst den PC dabei benutzen. Solange es läuft, geht der PC nicht von selbst schlafen; klappe einen Laptop
+  nicht zu.
+  Am Schluss steht RESULT: PASS oder RESULT: FAIL. Beides hilft uns.
+
+  "could not start" (konnte nicht starten): Ein Virenschutz oder Windows hält bcw.exe zurück. Schalte deinen Schutz
+  bitte nicht ab und lege keine Ausnahme an. Auch das ist ein Ergebnis: Schick einfach die Datei.
+
+4. Anhalten und später weitermachen
+  Drücke Strg+C, oder schließe das Fenster, oder starte den PC neu, wann du willst. Zum Weitermachen: Punkt 2 noch
+  einmal. Was fertig ist, wird nicht wiederholt; nur der Teil, der gerade lief, beginnt neu.
+
+5. Zurückschicken
+  Eine Datei aus diesem Ordner: bcw-result-DATUM-UHRZEIT.txt. Sie ist lesbarer Text. Darin stehen die Versionen von
+  Windows und PowerShell, das Modell des PCs und was gezählt wurde. Dein Benutzername und der Name des PCs sind
+  herausgenommen; sieh vor dem Schicken gern selbst nach.
+
+6. Alles löschen
+  Lösche den entpackten Ordner und das Zip. Das ist alles, wenn der Lauf bis zum Ende kam.
+  Hast du angehalten und willst nicht weitermachen: Tippe außerdem   %LOCALAPPDATA%   in die Adresszeile eines
+  Ordnerfensters, drücke Enter, und lösche dort den Ordner bcwkit, falls es ihn gibt.
