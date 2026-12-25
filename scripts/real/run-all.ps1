@@ -347,7 +347,7 @@ try {
 
     Say ''
     Say "step 1 of ${Steps}: checks before the start"
-    $kit = (@(Read-Lines $FileList) -match '^# kit ' + '# kit ?')[0].Substring(6)
+    $kit = (@(@(Read-Lines $FileList) -match '^# kit ') + '# kit ?')[0].Substring(6)
     Note "kit: $kit"
     try {
         $os = Get-CimInstance Win32_OperatingSystem
