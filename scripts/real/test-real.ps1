@@ -240,7 +240,7 @@ function Compare-Manifests($want, $got) {
 
 function File-Sha([string]$path) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
-    $s = [System.IO.File]::OpenRead($path)
+    $s = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read, 1MB)
     try { return ($sha.ComputeHash($s) | ForEach-Object { $_.ToString('x2') }) -join '' }
     finally { $s.Dispose() }
 }

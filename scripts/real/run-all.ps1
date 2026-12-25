@@ -66,9 +66,10 @@ function Quote-Path([string]$a) { if ($a -match '\s') { return '"' + $a + '"' } 
 
 function Sha-Text([byte[]]$hash) { return ($hash | ForEach-Object { $_.ToString('x2') }) -join '' }
 
+# 1 MB at a time: the 4 KB of OpenRead take minutes where an antivirus program looks at each read.
 function File-Sha([string]$path) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
-    $s = [System.IO.File]::OpenRead($path)
+    $s = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read, 1MB)
     try { return Sha-Text $sha.ComputeHash($s) } finally { $s.Dispose() }
 }
 
@@ -217,9 +218,11 @@ function Assert-Starts([string]$file, [string[]]$arguments, [string]$what, [int]
 # Step 1, the files: each one in FILES.txt is there with the sha256 it was packed with.
 function Assert-Files {
     $bad = @(); $count = 0
-    foreach ($line in @(Read-Lines $FileList)) {
-        if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { continue }
-        $want, $name = $Matches[1], $Matches[2]
+    $lines = @(@(Read-Lines $FileList) -match '^[0-9a-f]{64}  .')
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    foreach ($line in $lines) {
+        $want, $name = $line.Substring(0, 64), $line.Substring(66)
+        if ($watch.Elapsed.TotalSeconds -gt 10) { Say "  $count of $($lines.Count) files compared"; $watch.Restart() }
         $count++
         $path = Join-Path $Here $name
         try {
