@@ -733,6 +733,31 @@ mod tests {
     }
 
     #[test]
+    fn an_export_of_no_file_ends_with_the_note_right_before_its_last_words() {
+        for (left, last) in [
+            (Left::InUse, "may be lost"),
+            (Left::CutOff, "were cut off and are lost"),
+        ] {
+            let mut err = Vec::new();
+            let mut report = Report::new(&mut err);
+            report.keep();
+            report.ended(Good::default(), false, None, |_| Ok(String::new()));
+            let last_use = LastUse {
+                left,
+                mounted: None,
+            };
+            assert_eq!(report.end(Ok(()), None, last_use), Ok(()));
+            assert_eq!(
+                String::from_utf8(err).unwrap(),
+                format!(
+                    "bcw: note: This disk was not removed safely. The last changes {last}; what \
+                     was saved before them is not affected.\nbcw: Export finished. 0 files copied.\n"
+                )
+            );
+        }
+    }
+
+    #[test]
     fn only_what_the_image_does_not_give_is_gone_past() {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
