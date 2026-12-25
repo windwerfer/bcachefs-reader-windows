@@ -464,6 +464,32 @@ def missing_last(image):
     missing_newest(image)
 
 
+def hide_newest(image):
+    """@image, a bytearray of an unclean image, as it was at a flush that has an older entry before it in its bucket: what is
+    newer is gone. One bit of that older entry's size is wrong: it seems to end behind the flush."""
+    found = entries(image)
+    for newest in reversed([e for e in found if e.flush]):
+        end = (newest.at // BUCKET + 1) * BUCKET
+        for entry in reversed([e for e in found if e.seq < newest.seq and end - BUCKET <= e.at < newest.at]):
+            u64s, = struct.unpack_from("<I", image, entry.at + U64S)
+            for wrong in (u64s | 1 << bit for bit in range(32)):
+                if newest.at < entry.at + START + 8 * wrong <= end:
+                    struct.pack_into("<I", image, entry.at + U64S, wrong)
+                    for later in (e for e in found if e.seq > newest.seq):
+                        image[later.at:later.end] = bytes(later.end - later.at)
+                    return
+    raise ValueError("no flushed journal entry has another before it in its bucket: %s" % [e.seq for e in found])
+
+
+def break_two(image):
+    """@image, a bytearray of an unclean image, without its two newest flushed entries: neither has a header any more."""
+    flushes = [e for e in entries(image) if e.flush]
+    if len(flushes) < 3:
+        raise ValueError("no flushed journal entry before two others: %s" % [e.seq for e in flushes])
+    for entry in flushes[-2:]:
+        break_header(image, entry)
+
+
 def journal_will_do(image):
     """Whether the journal of the unclean @image holds what replaying_several(), not_replayed(), drop_key() and
     missing_newest() need, names something in left_out(), and has no gap above its newest flushed entry, as a killed writer can leave

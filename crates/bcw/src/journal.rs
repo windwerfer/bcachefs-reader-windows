@@ -19,20 +19,20 @@ use std::ops::Range;
 /// What replaying the journal in memory went by.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Journal {
-    /// Entries replayed whose checksum is wrong: their keys may be too.
+    /// Entries replayed whose checksum is wrong: their keys may be too. And the
+    /// flushes that are lost, if that is more than the newest one, cut off.
     pub unverified: usize,
     pub left: Left,
 }
 
-/// What a journal holds that is newer than all that is replayed, the worst last.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Newer {
-    /// Nothing that was flushed.
-    Nothing,
-    /// A flush that is not whole, as a power cut leaves it.
-    CutOff,
-    /// A whole flush, which `fs/` doesn't get to because of damage before it.
-    Unread,
+/// The flushes a journal holds that are newer than all that is replayed.
+#[derive(Debug, Clone, Default)]
+struct Newer {
+    /// The numbers of those that are not whole, as a power cut leaves the newest.
+    cut_off: BTreeSet<u64>,
+    /// Whether there is a whole one, which `fs/` doesn't get to because of damage
+    /// before it, or too much damage to tell.
+    unread: bool,
 }
 
 impl Journal {
@@ -43,9 +43,15 @@ impl Journal {
         let newest = entries.iter().filter(|e| e.1).map(|e| e.0).max();
         let newer = newer(newest.unwrap_or(0));
         let unverified = entries.iter().filter(|e| e.1 && !e.2).count();
+        // the state right before the newest flush is what a power cut leaves; one
+        // before that is not
+        let lost = match newer.cut_off.len() {
+            0 | 1 => usize::from(newer.unread),
+            cut_off => cut_off + usize::from(newer.unread),
+        };
         Journal {
-            unverified: unverified + usize::from(newer == Newer::Unread),
-            left: if newer == Newer::CutOff {
+            unverified: unverified + lost,
+            left: if lost == 0 && !newer.cut_off.is_empty() {
                 Left::CutOff
             } else {
                 Left::InUse
@@ -83,13 +89,13 @@ pub fn journal(fs: &Fs) -> Journal {
     // a device that was not given may have a whole copy
     let (given, devices) = devices_given(fs);
     Journal::new(&entries, |newest| {
-        if given < devices {
-            return Newer::Nothing;
+        let mut newer = Newer::default();
+        if given == devices {
+            for ca in fs.online_members() {
+                Search::new(fs, &ca, newest).all(&copies, &mut newer);
+            }
         }
-        fs.online_members()
-            .map(|ca| Search::new(fs, &ca, newest).all(&copies))
-            .max()
-            .unwrap_or(Newer::Nothing)
+        newer
     })
 }
 
@@ -116,7 +122,7 @@ fn used_since_clean(fs: &Fs) -> bool {
                 return false;
             };
             let found = data.get_mut(at..).and_then(|place| search.entry(place));
-            found.is_some_and(|(says, _)| says.seq > newest)
+            found.is_some_and(|f| f.says.seq > newest)
         })
     })
 }
@@ -131,6 +137,8 @@ struct Search<'a> {
     ca: &'a DevIoRef<DevReadRefKind>,
     newest: u64,
     damaged: u32,
+    /// Whether there were more than MAX_DAMAGED.
+    gave_up: bool,
 }
 
 impl<'a> Search<'a> {
@@ -140,16 +148,17 @@ impl<'a> Search<'a> {
             ca,
             newest,
             damaged: 0,
+            gave_up: false,
         }
     }
 
     /// What is where the entries of @copies are, and after them, where the next
     /// ones were written: `fs/` keeps nothing of an entry whose header it doesn't
     /// know. The copies are read again: those in memory lack a part.
-    fn all(mut self, copies: &[(u64, &JournalPtr)]) -> Newer {
+    fn all(mut self, copies: &[(u64, &JournalPtr)], newer: &mut Newer) {
         let here = || copies.iter().filter(|(_, p)| p.dev == self.ca.dev_idx);
         let Some(last) = here().map(|(seq, _)| *seq).max() else {
-            return Newer::Nothing;
+            return;
         };
         let buckets = self.ca.with_journal_ring(|r| r.buckets().to_vec());
         // by the bucket's place in the ring, the bytes into it. Entries fill a
@@ -162,63 +171,108 @@ impl<'a> Search<'a> {
             let next = (bucket + 1) % buckets.len().max(1);
             places.entry(next).or_default().insert(0);
         }
-        places
-            .iter()
-            .filter_map(|(&bucket, places)| {
-                let mut data = read_bucket(self.ca, *buckets.get(bucket)?)?;
-                self.in_bucket(&mut data, places)
-            })
-            .max()
-            .unwrap_or(Newer::Nothing)
+        let mut seen = BTreeSet::new();
+        while let Some((bucket, here)) = places.pop_first() {
+            seen.insert(bucket);
+            let data = buckets.get(bucket).and_then(|&b| read_bucket(self.ca, b));
+            let more = data.is_some_and(|mut data| self.in_bucket(&mut data, &here, newer));
+            let next = (bucket + 1) % buckets.len().max(1);
+            if more && !seen.contains(&next) {
+                places.entry(next).or_default().insert(0);
+            }
+        }
+        newer.unread |= self.gave_up;
     }
 
-    /// What is at @places of @bucket, and after each up to the next.
-    fn in_bucket(&mut self, bucket: &mut [u8], places: &BTreeSet<usize>) -> Option<Newer> {
-        let mut most = None;
+    /// Adds to @newer what is at @places of @bucket, and after each up to the next;
+    /// whether any entry there is newer, flushed or not.
+    fn in_bucket(
+        &mut self,
+        bucket: &mut [u8],
+        places: &BTreeSet<usize>,
+        newer: &mut Newer,
+    ) -> bool {
+        let mut any = false;
         for &start in places {
             let mut next = Some(start);
             while let Some(at) = next.filter(|at| *at == start || !places.contains(at)) {
-                let Some(entry) = bucket.get_mut(at..) else {
+                let Some(found) = bucket.get_mut(at..).and_then(|place| self.entry(place)) else {
                     break;
                 };
-                let sectors =
-                    Jset::<Unvalidated>::from_bytes(entry).map(|j| j.sectors(self.fs.block_bits()));
-                let found = self.at(entry);
-                next = sectors
-                    .ok()
-                    .filter(|_| found.is_some())
-                    .map(|s| at + (s << 9));
-                most = most.max(found);
+                next = match found.bytes {
+                    Some(bytes) => Some(at + bytes),
+                    None => next_magic(
+                        bucket,
+                        at,
+                        512 << self.fs.block_bits(),
+                        self.fs.jset_magic(),
+                    ),
+                };
+                if found.says.seq <= self.newest {
+                    continue;
+                }
+                any = true;
+                if found.says.flush && found.whole {
+                    newer.unread = true;
+                } else if found.says.flush {
+                    newer.cut_off.insert(found.says.seq);
+                }
             }
         }
-        most
+        any
     }
 
-    fn at(&mut self, place: &mut [u8]) -> Option<Newer> {
-        let (says, newer) = self.entry(place)?;
-        let flushed = says.flush && says.seq > self.newest;
-        Some(if flushed { newer } else { Newer::Nothing })
-    }
-
-    /// The entry at the start of @place, and what it is if it is a newer flush;
-    /// None if there is none.
-    fn entry(&mut self, place: &mut [u8]) -> Option<(Says, Newer)> {
+    /// The entry at the start of @place; None if there is none.
+    fn entry(&mut self, place: &mut [u8]) -> Option<Found> {
         let fs = self.fs;
         let right = |j: &Jset<Unvalidated>| {
             let kind = j.csum_type();
             kind != CsumType::none && kind.valid(fs) && j.checksum(fs) == j.csum
         };
-        Some(match look(place, fs.jset_magic(), right) {
+        let (says, whole) = match look(place, fs.jset_magic(), right) {
             Entry::Nothing => return None,
-            Entry::Whole(says) => (says, Newer::Unread),
-            Entry::Hidden(says) => (says, Newer::CutOff),
-            Entry::Damaged(_) if self.damaged == MAX_DAMAGED => return None,
+            Entry::Whole(says) => (says, true),
+            Entry::Hidden(says) => (says, false),
+            Entry::Damaged(_) if self.damaged == MAX_DAMAGED => {
+                self.gave_up = true;
+                return None;
+            }
             Entry::Damaged(says) => {
                 self.damaged += 1;
-                (was(place, right).unwrap_or(says), Newer::CutOff)
+                return Some(Found {
+                    says: was(place, right).unwrap_or(says),
+                    whole: false,
+                    bytes: None,
+                });
             }
+        };
+        let sectors = Jset::<Unvalidated>::from_bytes(place)
+            .ok()?
+            .sectors(fs.block_bits());
+        Some(Found {
+            says,
+            whole,
+            bytes: Some(sectors << 9),
         })
     }
+}
+
+/// A journal entry on a device.
+struct Found {
+    says: Says,
+    whole: bool,
+    /// Its room; None if it is damaged, as then its size may be what is wrong.
+    bytes: Option<usize>,
+}
+
+/// The first block of @bucket after the one at @at that starts as an entry does.
+fn next_magic(bucket: &[u8], at: usize, block: usize, magic: u64) -> Option<usize> {
+    (at + block..bucket.len()).step_by(block).find(|&at| {
+        bucket
+            .get(at..)
+            .and_then(cast_plain::<Head<Jset>>)
+            .is_some_and(|h| h.magic.get() == magic)
+    })
 }
 
 /// @bucket of @ca as it is on the device, if it can be read.
@@ -323,13 +377,20 @@ mod tests {
             (vec![(14, true, good), (15, false, bad)], 0, 14),
         ] {
             for (newer, more, left) in [
-                (Newer::Nothing, 0, Left::InUse),
-                (Newer::CutOff, 0, Left::CutOff),
-                (Newer::Unread, 1, Left::InUse),
+                ((vec![], false), 0, Left::InUse),
+                ((vec![16], false), 0, Left::CutOff),
+                ((vec![], true), 1, Left::InUse),
+                ((vec![16], true), 1, Left::InUse),
+                // the state before it is not the one right before the newest flush
+                ((vec![16, 17], false), 2, Left::InUse),
+                ((vec![16, 17], true), 3, Left::InUse),
             ] {
                 let j = Journal::new(&entries, |n| {
                     assert_eq!(n, newest, "{entries:?}");
-                    newer
+                    Newer {
+                        cut_off: newer.0.into_iter().collect(),
+                        unread: newer.1,
+                    }
                 });
                 let unverified = unverified + more;
                 assert_eq!(j, Journal { unverified, left }, "{entries:?}");
@@ -388,6 +449,25 @@ mod tests {
         assert!(!found(21, false, lost));
         assert!(!found(20, true, lost));
         assert!(!found(21, true, |p| p[16..100].fill(0x55)), "other data");
+    }
+
+    /// An entry that says that it is longer than it is hides those after it, here
+    /// a whole newer flush: it is found by its magic, at the start of a block.
+    #[test]
+    fn an_entry_after_one_of_a_wrong_size_is_found() {
+        const BLOCK: usize = 512;
+        let mut room = vec![0; 5 * BLOCK];
+        let aligned = room.as_ptr().align_offset(align_of::<Head<Jset>>());
+        let bucket = &mut room[aligned..][..4 * BLOCK];
+        assert_eq!(next_magic(bucket, 0, BLOCK, MAGIC), None);
+        entry(&mut bucket[..BLOCK], 20, false);
+        entry(&mut bucket[2 * BLOCK..], 21, true);
+        cast_plain_mut::<Head<Jset>>(bucket)
+            .unwrap()
+            .set_u64s(8 + 128);
+        assert!(matches!(look(bucket, MAGIC, right), Entry::Damaged(_)));
+        assert_eq!(next_magic(bucket, 0, BLOCK, MAGIC), Some(2 * BLOCK));
+        assert_eq!(next_magic(bucket, 2 * BLOCK, BLOCK, MAGIC), None);
     }
 
     #[test]

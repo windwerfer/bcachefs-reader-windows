@@ -1840,6 +1840,8 @@ def format_unplugged(oracle, scratch, fixture):
         try:
             if data:
                 damage.not_written_since(data, damage.INODES)
+                damage.hide_newest(bytearray(data))
+                damage.break_two(bytearray(data))
                 with open(img, "wb") as f:
                     f.write(data)
                 return img, img + ".before"
@@ -1868,7 +1870,8 @@ def same_answers(t, what, img, like, how, p):
 def check_unplugged(t, p, scratch, fixture):
     """A filesystem that was not shut down after snapshots were taken: every answer, dates too, is that of a copy that Linux
     has recovered. And with the superblocks of before, still marked clean, as a disk is that was pulled out right after a mount:
-    the state of before, and the note."""
+    the state of before, and the note. And with a whole flush that one wrong bit in the entry before it hides from fs/, and with
+    the two newest flushes gone: what fs/ then reads is not the state right before the newest flush, so that is damage."""
     (img, before), copy = format_unplugged(p.oracle, scratch, fixture), os.path.join(scratch, "recovered.img")
     shutil.copyfile(img, copy)
     fsck, there = p.oracle(["fsck", "-y", IMGS], [copy]), set(parse_listing(p.native(LIST, [copy]).stdout.decode()))
@@ -1881,6 +1884,18 @@ def check_unplugged(t, p, scratch, fixture):
         damage.with_superblocks(data, g.read())
         out.write(data)
     good &= same_answers(t, "marked clean", still_clean, before, "as before the mount", p)
+    older = os.path.join(scratch, "older.img")
+    for what, change, lost in (("a hidden flush", damage.hide_newest, 1), ("two flushes gone", damage.break_two, 2)):
+        with open(img, "rb") as f, open(older, "wb") as out:
+            data = bytearray(f.read())
+            change(data)
+            out.write(data)
+        for args in (LIST, EXPORT):
+            for who, a in zip(("bcw.exe", "native"), run_both(args, [older], older, p)):
+                good &= t.check(a.returncode == Exit.READ and re.search(LOST_LINE % b"journal entries: %d" % lost, a.stderr) is not None
+                                and set(a.files) <= {SKIPPED},
+                                "%s: %s: %s: exit %d, want %d, and no file: %s: %s"
+                                % (what, asked(args), who, a.returncode, Exit.READ, sorted(a.files)[:3], a.stderr[-300:]))
     print("%-14s %s" % ("unplugged", ok(good)))
     return good
 
