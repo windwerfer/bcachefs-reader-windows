@@ -19,6 +19,9 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. What 
   ends with `wineserver -k`, which kills the Wine programs of any other run. Waiting counts against the 10 minutes of a
   foreground command, so start heavy jobs in the background. Never call plain `flock` on that lock around `cargo` in a
   loaded shell: it would wait for itself.
+- **`ulimit -v 4000000` stops `bcw` on Linux:** the engine reserves 256 MiB of address space, not memory, for each of its about 20 threads and aborts
+  ("chunk reserve failed", exit 134, after 10 s). Use `ulimit -v 16000000` for what starts `bcw`, and look at its real memory (RSS) instead;
+  even that is too little for a run with 59 threads (seen on 4 CPUs with an encrypted image), so give it 2 CPUs as well (`taskset -c 0,1`).
 - **A test that fails only because of a timeout** may just have run at low priority. Report it to the owner; do not weaken it.
 - **Two checkouts must not share a `CARGO_TARGET_DIR`:** the `xtask` binary remembers the checkout it was built in
   and then checks the wrong one. `scripts/env.sh` gives each worktree its own.
