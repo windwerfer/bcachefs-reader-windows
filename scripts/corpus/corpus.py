@@ -45,7 +45,7 @@ manifest.py (schema v1) is imported, to read manifests.
         `bti mutate`'s truncated and bit-flipped copies of every image row check built, read by list -R,
         export and subvolumes: each must end in a clean exit code (0 or bcw's error codes), never a
         crash or a hang, and one that ends with exit 0 must have the undamaged image's answer: another
-        is a wrong answer. But for the unclean row's, if bcw says that the last changes were incomplete:
+        is a wrong answer. But for the unclean row's, if bcw says that the last changes were cut off:
         that of the state before its newest journal entry is as good, "clean (torn write)".
         One shard per row (32 seeded variants); finished shards are appended to STATE (default
         WORK/hostile-state.jsonl) and skipped by a rerun, so a stop loses one row; --rerun ROW
@@ -253,8 +253,10 @@ LOST_LINE = (rb"(?m)^bcw: the image is damaged: files may be missing or wrong\. 
              rb"bcw: (?:Export .*\n(?:  .*\n)*)?" + re.escape(ADVICE) + rb"\r?$")
 MARKED_LINE = LOST_LINE.replace(rb"damaged: files", rb"marked as having lost data earlier: files").replace(
     rb"wrong\. .*", rb"wrong\. .* The mark stays until a repair\.")
-# The journal's newest entry left out, which a power cut explains: said, and no error
-TORN_LINE = rb"(?m)^bcw: note: the last changes before a crash or power cut were incomplete"
+# An image not shut down, and nothing is known to be cut off; the journal's newest entry left out, which a power cut
+# explains. Both are said, and no error
+IN_USE_LINE = rb"(?m)^bcw: note: This disk was not removed safely\. The last changes may be lost; .*\n"
+TORN_LINE = rb"(?m)^bcw: note: This disk was not removed safely\. The last changes were cut off and are lost; "
 
 
 def asked(args):
@@ -1064,11 +1066,11 @@ def check_lost(t, img, p, scratch):
 
 def journal_copies(whole):
     """Copies of @whole, the bytes of an unclean image, that replay several journal entries: (what is wrong,
-    its bytes, the code wanted, the line wanted on stderr or None, whether the answer is the undamaged one's; else it
-    is that of the state before damage.left_out())."""
+    its bytes, the code wanted, the line wanted on stderr, whether the answer is the undamaged one's; else it is that of
+    the state before damage.left_out())."""
     base = bytearray(whole)
     middle, newest = damage.replaying_several(base)
-    yield "nothing", base, 0, None, True
+    yield "nothing", base, 0, IN_USE_LINE, True
     # replayed as it is: what it says is right here, but nothing vouches for it
     bad = bytearray(base)
     damage.break_checksum(bad, middle)
@@ -1080,15 +1082,23 @@ def journal_copies(whole):
     # not replayed: all it held is in the btrees since
     bad = bytearray(whole)
     damage.break_checksum(bad, damage.not_replayed(bad))
-    yield "an entry not replayed", bad, 0, None, True
+    yield "an entry not replayed", bad, 0, IN_USE_LINE, True
     # as a power cut leaves a write: the state before it
     bad = bytearray(base)
     damage.break_checksum(bad, newest)
     yield "the newest entry", bad, 0, TORN_LINE, False
-    # nothing but its missing number shows it
+    # it says that the entries which the state before it needs are not needed any more
+    bad = bytearray(whole)
+    damage.cut_off(bad)
+    yield "the newest entry's second half", bad, 0, TORN_LINE, False
+    # empty space to fs/: its own bytes show it, and its missing number
     bad = bytearray(whole)
     damage.missing_newest(bad)
     yield "the newest entry's header", bad, 0, TORN_LINE, False
+    # its own bytes alone
+    bad = bytearray(whole)
+    damage.missing_last(bad)
+    yield "the last entry's header", bad, 0, TORN_LINE, False
 
 
 def state_before(a, base, names, others):
@@ -1133,9 +1143,8 @@ def check_journal(t, img, p, scratch):
                                 "journal: %s wrong: export: %s: exit %d, want %d and no file: %s"
                                 % (what, who, a.returncode, code, sorted(a.files)[:3]))
         for who, a in (("bcw.exe", w), ("native", n)):
-            damaged, torn = (re.search(x, a.stderr) is not None for x in (LOST_LINE % rb".*", TORN_LINE))
-            wanted = damaged == (code != 0) and torn == (line == TORN_LINE) and (
-                line is None or re.search(line, a.stderr) is not None)
+            said = [x for x in (LOST_LINE % rb".*", TORN_LINE, IN_USE_LINE) if re.search(x, a.stderr)]
+            wanted = said == [LOST_LINE % rb".*" if code else line] and re.search(line, a.stderr) is not None
             undamaged, before = answered(a) == answered(base), state_before(a, base, *left_out)
             good &= t.check(a.returncode == code and wanted and (undamaged if same else before),
                             "journal: %s wrong: %s: exit %d, want %d; answer %s: %s" % (
@@ -1175,12 +1184,14 @@ JOURNAL_END = 4 << 20  # past the first journal entries of a new 64 MiB image
 
 
 def check_early(t, p, scratch, images=5):
-    """Undamaged @images whose format was killed before their btrees were written: read, and no damage said."""
+    """Undamaged @images whose format was killed before their btrees were written: read, and nothing said but
+    that they were not shut down."""
     good, img = True, os.path.join(scratch, "early.img")
     for _ in range(images):
         early = format_early(p.oracle, img)
         w, n, _ = run_both(LIST, [img], img, p)
-        good &= t.check(all(a.returncode == 0 and b"\nbcw: " not in a.stderr for a in (w, n)),
+        good &= t.check(all(a.returncode == 0 and re.search(IN_USE_LINE, a.stderr)
+                            and b"\nbcw: " not in re.sub(IN_USE_LINE, b"", a.stderr) for a in (w, n)),
                         "killed early, %s in the journal alone: exit %d (native %d), want 0: %s"
                         % (", ".join(early), w.returncode, n.returncode, w.stderr[-300:]))
     print("%-14s %s" % ("killed-early", ok(good)))
@@ -2304,7 +2315,7 @@ def hostile_base(exe, imgs, scratch, timeout, key, exports=True):
 def torn_base(exe, img, scratch, timeout, key):
     """What bcw.exe answers to each command on a copy of the unclean image @img whose newest flushed journal entry is
     broken as a torn write is: a list of answers, None. None, None if that is no state that bcw reads with exit 0
-    and its note (docs/gaps.md, G7: "Torn, but exit 6"); or None, and what kind of failure was seen, or WRITTEN."""
+    and its note; or None, and what kind of failure was seen, or WRITTEN."""
     with open(img, "rb") as f:
         data = bytearray(f.read())
     try:

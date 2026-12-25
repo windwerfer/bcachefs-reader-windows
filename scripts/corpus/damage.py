@@ -407,15 +407,30 @@ def not_written_since(image, number):
 
 
 def missing_newest(image):
-    """@image, a bytearray of an unclean image, without its newest flushed entry: that one has no header any more. If
-    none follows it to show the gap, it is made the next one instead, never flushed: its own number is missing."""
+    """@image, a bytearray of an unclean image, without its newest flushed entry: that one has no header any more. What
+    follows it shows the gap, if anything does."""
+    _, newest = last_two_flushed(entries(image))
+    break_header(image, newest)
+
+
+def cut_off(image):
+    """@image, a bytearray of an unclean image, as a write cut off halfway leaves it: the newest flushed entry says that
+    no entry before it is needed, and its second half never came to the disk."""
+    _, newest = last_two_flushed(entries(image))
+    flushed(image, newest, newest.seq)
+    half = newest.at + max(START, (newest.end - newest.at) // 2)
+    image[half:newest.end] = bytes(newest.end - half)
+    if newest.seq in {e.seq for e in entries(image)}:
+        raise ValueError("journal entry %d ends in zeroes" % newest.seq)
+
+
+def missing_last(image):
+    """missing_newest() of an @image in which nothing is after that entry: only its place shows it."""
     found = entries(image)
     _, newest = last_two_flushed(found)
-    if found[-1].seq > newest.seq:
-        break_header(image, newest)
-    else:
-        struct.pack_into("<Q", image, newest.at + SEQ, newest.seq + 1)
-        unflushed(image, newest)
+    for entry in (e for e in found if e.seq > newest.seq):
+        image[entry.at:entry.end] = bytes(entry.end - entry.at)
+    missing_newest(image)
 
 
 def journal_will_do(image):

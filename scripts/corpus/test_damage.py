@@ -289,10 +289,28 @@ class Journal(unittest.TestCase):
             damage.drop_key(journal_image([(10, True, 10, plain), (11, True, 11, made(b"h", 7))]))
 
     def test_the_newest_flushed_entry_is_gone(self):
-        for last, want in ((14, [(12, True), (14, False)]), (13, [(12, True), (14, False)])):  # 13's number is missing
+        for last, want in ((14, [(12, True), (14, False)]), (13, [(12, True)])):
             image = journal_image([(n, n in (12, 13), n, b"") for n in range(10, last + 1)])
             damage.missing_newest(image)
             self.assertEqual([(e.seq, e.flush) for e in damage.entries(image) if e.seq > 11], want)
+
+    def test_the_newest_flushed_entry_is_cut_off(self):
+        image = journal_image([(n, n in (12, 13), 11, made(b"f", n)) for n in range(10, 15)])
+        newest = damage.entries(image)[-2]
+        damage.cut_off(image)
+        self.assertEqual([e.seq for e in damage.entries(image)], [10, 11, 12, 14])
+        self.assertEqual(struct.unpack_from("<Q", image, newest.at + damage.LAST_SEQ)[0], 13)
+        with self.assertRaisesRegex(ValueError, "entry 13 ends in zeroes"):
+            damage.cut_off(journal_image([(n, n in (12, 13), 11, b"") for n in range(10, 15)]))
+
+    def test_the_newest_flushed_entry_is_gone_and_was_the_last(self):
+        image = journal_image([(n, n in (12, 13), 11, LRU) for n in range(10, 15)])
+        newest, after = damage.entries(image)[-2:]
+        whole = bytes(image)
+        damage.missing_last(image)
+        self.assertEqual([e.seq for e in damage.entries(image)], [10, 11, 12])
+        self.assertEqual([i for i in range(newest.at, newest.end) if image[i] != whole[i]], [newest.at + damage.MAGIC])
+        self.assertFalse(any(image[after.at:after.end]))
 
     def test_a_journal_that_holds_too_little(self):
         def journal(seqs, flushes):
@@ -357,7 +375,9 @@ WHOLE, OLDER = b"f 0644 1 1.5 a\nf 0644 1 1.5 b\n", b"f 0644 1 1.5 a\n"
 DAMAGED = (b"bcw: the image is damaged: files may be missing or wrong. What was read is still there. (Damaged: journal entries: 1)\n"
            b"bcw: " + corpus.ADVICE + b"\n")
 REPAIRED = DAMAGED.replace(b"journal entries: 1", b"the journal or a btree root, see above")
-TORN = b"bcw: note: the last changes before a crash or power cut were incomplete and are left out.\n"
+TORN = (b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost; what was saved before "
+        b"them is not affected.\n")
+IN_USE = TORN.replace(b"were cut off and are lost", b"may be lost")
 
 
 def reply(code, out, err=b""):
@@ -375,7 +395,7 @@ def good_reader(args, imgs, key=b"", timeout=600, **places):
         return reply(0, OLDER, TORN)
     if any(not image[at + 8] for e in whole.values() for at, _, _, kind in damage.items(image, e.at + damage.START, e.end)):
         return reply(6, WHOLE, REPAIRED)
-    return reply(0, WHOLE) if set(range(whole[13].last_seq, 13)) <= set(whole) else reply(6, WHOLE, DAMAGED)
+    return reply(0, WHOLE, IN_USE) if set(range(whole[13].last_seq, 13)) <= set(whole) else reply(6, WHOLE, DAMAGED)
 
 
 class CheckJournal(unittest.TestCase):
@@ -389,7 +409,7 @@ class CheckJournal(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 good = corpus.check_journal(t, img, corpus.Programs(None, native, windows, False), d)
         self.assertEqual(out.getvalue(), "lost-journal   %s\n" % ("ok" if good else "FAIL"))
-        self.assertEqual(t.checks, 16)
+        self.assertEqual(t.checks, 20)
         return good, t.failures
 
     def test_a_reader_that_notices(self):
@@ -414,13 +434,15 @@ class CheckJournal(unittest.TestCase):
                 (damaged, reply(0, WHOLE, DAMAGED), "journal: a replayed entry wrong: %s: exit 0, want 6"),
                 (damaged, reply(6, WHOLE), "journal: a replayed entry wrong: %s: exit 6, want 6"),
                 (damaged, reply(6, OLDER, DAMAGED), "journal: a replayed entry wrong: %s: exit 6, want 6; answer of the"),
-                (torn, reply(0, OLDER), "journal: the newest entry%s wrong: %%s: exit 0, want 0; answer of the state"),
-                (torn, reply(0, b"", TORN), "journal: the newest entry%s wrong: %%s: exit 0, want 0; answer another"),
-                (torn, reply(0, WHOLE, TORN), "journal: the newest entry%s wrong: %%s: exit 0, want 0; answer as und"),
+                (torn, reply(0, OLDER), "journal: %s wrong: %%s: exit 0, want 0; answer of the state"),
+                (torn, reply(0, OLDER, IN_USE), "journal: %s wrong: %%s: exit 0, want 0; answer of the state"),
+                (torn, reply(0, b"", TORN), "journal: %s wrong: %%s: exit 0, want 0; answer another"),
+                (torn, reply(0, WHOLE, TORN), "journal: %s wrong: %%s: exit 0, want 0; answer as und"),
                 (torn, reply(0, OLDER.replace(b"1.5", b"1.6"), TORN),
-                 "journal: the newest entry%s wrong: %%s: exit 0, want 0; answer another"),
-                (torn, reply(6, OLDER, DAMAGED), "journal: the newest entry%s wrong: %%s: exit 6, want 0")):
-            wants = [want % what for what in ("", "'s header")] if was == torn else [want]
+                 "journal: %s wrong: %%s: exit 0, want 0; answer another"),
+                (torn, reply(6, OLDER, DAMAGED), "journal: %s wrong: %%s: exit 6, want 0")):
+            wants = [want % what for what in ("the newest entry", "the newest entry's second half",
+                                             "the newest entry's header", "the last entry's header")] if was == torn else [want]
             failures = self.flawed(was, now)
             self.assertEqual(len(failures), 2 * len(wants), failures)
             for f, start in zip(failures, [w % who for who in ("bcw.exe", "native") for w in wants]):
@@ -448,8 +470,8 @@ class CheckJournal(unittest.TestCase):
         self.assertFalse(before(OLDER.replace(b" a", b" d/a")))
 
     def test_an_alarm_on_an_undamaged_or_unused_entry_is_a_failure(self):
-        for answer in (reply(6, WHOLE, DAMAGED), reply(0, WHOLE, TORN)):
-            failures = self.flawed((0, b""), answer)
+        for answer in (reply(6, WHOLE, DAMAGED), reply(0, WHOLE, TORN), reply(0, WHOLE), reply(0, WHOLE, IN_USE + TORN)):
+            failures = self.flawed((0, IN_USE), answer)
             for what in ("nothing", "an entry not replayed"):
                 self.assertTrue(any(f.startswith("journal: %s wrong: bcw.exe" % what) for f in failures), failures)
 
@@ -515,9 +537,10 @@ class CheckEarly(unittest.TestCase):
         return good, t.failures
 
     def test_no_damage_may_be_said(self):
-        fine, alarm = reply(0, b"", b"log\n"), reply(6, b"", b"log\n" + DAMAGED)
+        fine, alarm = reply(0, b"", b"log\n" + IN_USE), reply(6, b"", b"log\n" + DAMAGED)
         self.assertEqual(self.check((fine, fine)), (True, []))
-        for answers in ((alarm, fine), (fine, alarm), (fine, reply(0, b"", b"log\n" + TORN))):
+        for answers in ((alarm, fine), (fine, alarm), (fine, reply(0, b"", b"log\n" + TORN)),
+                        (fine, reply(0, b"", b"log\n")), (fine, reply(0, b"", b"log\n" + IN_USE + DAMAGED))):
             good, failures = self.check(answers)
             self.assertFalse(good)
             self.assertTrue(failures[0].startswith("killed early, inodes in the journal alone: exit "), failures)

@@ -375,7 +375,8 @@ class HostileOne(unittest.TestCase):
         self.assertEqual(what, "list -R: no exit within 7s; last output: " + " | ".join("step %d" % i for i in range(2, 10)))
 
 
-NOTE = b"bcw: note: the last changes before a crash or power cut were incomplete and are left out\n"
+NOTE = (b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost; what was saved before "
+        b"them is not affected.\n")
 
 
 class TornWrite(unittest.TestCase):
@@ -430,10 +431,11 @@ class TornWrite(unittest.TestCase):
             self.assertEqual(self.shard(), ("clean", ""))
 
     def test_the_state_before_without_the_note_is_wrong(self):
-        self.variant = dict(files=(b"a",))
-        worst, bad = self.shard()
-        self.assertEqual(worst, "wrong")
-        self.assertIn("unclean/flip-01 wrong answer: list -R: 1 lines missing", bad)
+        for err in (b"", NOTE.replace(b"were cut off and are lost", b"may be lost")):
+            self.variant = dict(files=(b"a",), err=err)
+            worst, bad = self.shard()
+            self.assertEqual(worst, "wrong")
+            self.assertIn("unclean/flip-01 wrong answer: list -R: 1 lines missing", bad)
 
     def test_the_note_with_any_other_answer_is_wrong(self):
         for other in (dict(files=()), dict(files=(b"b",)), dict(files=(b"a", b"b", b"c")), dict(files=(b"a",), date=b"1.6"),
