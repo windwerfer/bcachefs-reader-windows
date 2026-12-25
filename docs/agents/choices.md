@@ -299,3 +299,5 @@ Entry shape:
   Reason: the plan's definition of clean; the whole answers to 2500 commands would be larger than the images. What differs can be made again on Linux from the list.
 - 2026-12-24, session kit: `hostile` flips the bits in one copy of the image too, and flips them back, as `check-hostile` does. Reason: one code for both;
   and a program that writes to a damaged image is now a finding there as well (sha256 after each row).
+- 2026-12-25, session kit: `check-hostile` wants the 640 variants of 20 rows itself, and a smaller list only with `--part`, for the tests. Reason: a bundle that was
+  cut short in both of its hostile files alike would else pass. STATE names the computer only by a hash.

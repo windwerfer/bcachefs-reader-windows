@@ -455,6 +455,19 @@ class TornWrite(unittest.TestCase):
         self.assertEqual((s["crash"], s["wrong"], s["torn"]), (1, 1, 0))
         self.assertTrue(s["bad"][0].startswith("unclean/torn list -R: exit 139"), s["bad"])
 
+    def test_a_write_to_the_torn_copy_is_a_finding(self):
+        real = self.read
+
+        def read(args, imgs, *rest, **kw):
+            if imgs[0].endswith("torn.img"):
+                with open(imgs[0], "ab") as f:
+                    f.write(b"!")
+            return real(args, imgs, *rest, **kw)
+        with mock.patch.object(corpus, "windows", lambda exe: read), \
+                contextlib.redirect_stdout(io.StringIO()):
+            s = corpus.hostile_shard("unclean", [self.img], "bcw.exe", self.dir.name, 7)
+        self.assertEqual((s["unchanged"], s["bad"][-1]), (False, "unclean: the reads changed the image"))
+
     def test_only_results_of_the_unclean_row_are_judged_again(self):
         old = " answers rescue strict all listed"
         self.assertTrue(corpus.shard_key("v1.40-plain", [self.img], self.img).endswith(old))
@@ -609,6 +622,16 @@ class CmdHostile(unittest.TestCase):
         self.hostile(healthy=True, state=state)
         self.assertEqual(len(self.calls), 132)
         self.assertEqual(corpus.load_shards(os.path.join(self.work, "none.jsonl")), {})
+        # and the next line did not go to the end of the one cut off
+        self.calls.clear()
+        self.hostile(healthy=True, state=state)
+        self.assertEqual(self.calls, [])
+
+    def test_a_damaged_line_of_the_state_is_no_result(self):
+        state = os.path.join(self.work, "s.jsonl")
+        with open(state, "wb") as f:
+            f.write(b'{"key": "a"}\n{"key": "b", "row": "\xff"}\n[1]\n{"row": "c"}\n\0\0\n{"key": "d"}\n')
+        self.assertEqual(sorted(corpus.load_shards(state)), ["a", "d"])
 
     def test_the_subset_runs_exactly_the_subset_rows(self):
         n = len(SUBSET)
@@ -685,8 +708,10 @@ class Main(unittest.TestCase):
             (["bundle", "W", "O", "N", "D", "F", ""], "cmd_bundle", ("W", "O", "N", "D", "F", ""), {}),
             (["check-bundle", "D", "E", "R"], "cmd_check_bundle", ("D", "E", "R"), {}),
             (["bundle", "--hostile", "W", "O", "N", "D", "F", "WR"], "cmd_bundle", ("W", "O", "N", "D", "F", "WR"), {"hostile": True}),
-            (["check-hostile", "D", "E", "R"], "cmd_check_hostile", ("D", "E", "R"), {}),
-            (["check-hostile", "D", "E", "R", "S"], "cmd_check_hostile", ("D", "E", "R", "S"), {}),
+            (["check-hostile", "D", "E", "R"], "cmd_check_hostile", ("D", "E", "R"), {"rerun": []}),
+            (["check-hostile", "D", "E", "R", "S"], "cmd_check_hostile", ("D", "E", "R", "S"), {"rerun": []}),
+            (["check-hostile", "D", "E", "R", "--rerun", "names", "--part", "--rerun", "a"], "cmd_check_hostile", ("D", "E", "R"),
+             {"rerun": ["names", "a"], "part": True}),
             (["hostile", "W", "E", "R"], "cmd_hostile", ("W", "E", "R"), {"rerun": []}),
             (["hostile", "W", "--rerun", "names", "E", "R", "S", "--rerun", "unclean"], "cmd_hostile",
              ("W", "E", "R", "S"), {"rerun": ["names", "unclean"]}),
@@ -703,7 +728,8 @@ class Main(unittest.TestCase):
     def test_anything_else_is_the_usage(self):
         for argv in ([], ["check", "W"], ["hostile", "W", "E", "R", "--rerun", "no-such-row"], ["bundle"],
                      ["bundle", "W", "O", "N", "D"], ["bundle", "--hostile", "W", "O", "N", "D", "F"],
-                     ["bundle", "--hostile", "W", "O", "N", "D", "F", ""], ["check-hostile", "D", "E"], ["gen", "names", "D"],
+                     ["bundle", "--hostile", "W", "O", "N", "D", "F", ""], ["check-hostile", "D", "E"],
+                     ["check-hostile", "D", "E", "R", "--rerun"], ["check-hostile", "D", "E", "R", "--subset"], ["gen", "names", "D"],
                      ["hostile", "--subset", "W", "E"]):
             code, out = self.main(argv)
             self.assertEqual(code, 2, argv)

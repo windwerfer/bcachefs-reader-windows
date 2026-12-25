@@ -318,7 +318,7 @@ scripts/port-tests.sh bundle WORK ORACLE DIR [WRITER]    # bti build --reuse: ta
                                                          # with WRITER lz4 and gzip); DIR is new
 scripts/port-tests.sh check-bundle DIR RESULTS
 scripts/port-tests.sh bundle --hostile WORK ORACLE DIR WRITER   # with the hostile part: 20 rows of 32 variants
-scripts/port-tests.sh check-hostile DIR RESULTS [STATE]         # goes on where it was stopped; what it counts:
+scripts/port-tests.sh check-hostile DIR RESULTS [ARGS]          # goes on where it was stopped; what it counts:
                                                                 # docs/contracts/test-images.md, "The hostile part"
 ```
 

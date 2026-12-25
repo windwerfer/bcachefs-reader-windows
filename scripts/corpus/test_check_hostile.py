@@ -11,10 +11,13 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import warnings
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -28,7 +31,7 @@ SIZE = 16 * BLOCK
 ROWS = ["v1.40-plain", "multi-2dev", "encrypted"]
 FLIP, CUT = "flip-07", "truncate-8191"
 CLEAN = {"variants": 96, "clean": 96, "different": 0, "wrong": 0, "crash": 0, "hang": 0, "rows": 3, "not_started": 0,
-         "listed": 96, "images_unchanged": 3}
+         "listed": 96, "images_unchanged": 3, "second_rows": 0, "second_clean": 0}
 
 
 def image(path):
@@ -109,7 +112,7 @@ class Bundled(unittest.TestCase):
         corpus.mutate(img, changed, how)
         return corpus.file_sha(changed), name
 
-    def check(self, reader, path=None, **kw):
+    def check(self, reader, path=None, part=True, **kw):
         """check-hostile's exit code, its counts and what it printed, @reader in the place of bcw.exe."""
         real = subprocess.run
 
@@ -117,7 +120,7 @@ class Bundled(unittest.TestCase):
             return mock.Mock(returncode=0) if cmd[0] == "wineserver" else real(cmd, *args, **kwargs)
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(corpus.subprocess, "run", run), \
                 mock.patch.object(corpus, "windows", lambda exe: exe if callable(exe) else reader):
-            code = corpus.cmd_check_hostile(path or self.path, self.exe, self.results, **kw)
+            code = corpus.cmd_check_hostile(path or self.path, self.exe, self.results, part=part, **kw)
         values = {}
         if os.path.exists(self.results):
             with open(self.results) as f:
@@ -131,7 +134,7 @@ class CheckHostile(Bundled):
         reader = FakeBcw()
         code, values, out = self.check(reader)
         self.assertEqual((code, values), (0, CLEAN), out)
-        self.assertIn("hostile: 96 of 96 variants clean and as on Linux\n", out)
+        self.assertIn("\nhostile: PASS: 96 of 96 variants clean and as on Linux\n", out)
         self.assertNotIn("BAD", out)
         # the flipped ones are one file, the truncated ones another; the second member is as it was built
         self.assertEqual({os.path.basename(i[0]) for i in reader.calls},
@@ -148,7 +151,7 @@ class CheckHostile(Bundled):
             code, values, out = self.check(FakeBcw({sha: flaw}), state=os.path.join(self.dir, kind))
             self.assertEqual((code, values), (1, CLEAN | {"clean": 95, kind: 1}), out)
             self.assertIn("BAD: encrypted/%s %s" % (name, said), out)
-            self.assertIn("hostile: 95 of 96 variants clean", out)
+            self.assertIn("\nhostile: FAIL: 95 of 96 variants clean", out)
 
     def test_an_answer_linux_gave_too_is_still_wrong(self):
         sha, name = self.sha_of("v1.40-plain", FLIP)
@@ -177,13 +180,95 @@ class CheckHostile(Bundled):
         self.assertEqual((code, values), (1, CLEAN | {"different": 1}))
         self.assertIn("BAD: encrypted/undamaged not as on Linux: export: other files (2, on Linux 2)\n", out)
 
-    def test_a_variant_linux_was_not_asked_is_no_pass(self):
-        linux = json.loads(json.dumps(self.linux))
-        del linux["encrypted"]["truncate-0"], linux["multi-2dev"]
-        corpus.write_bundle(self.dir + "/b", self.made, self.built, {}, ROWS[:1], self.changes, linux)
-        code, values, out = self.check(FakeBcw(), path=self.dir + "/b")
-        self.assertEqual((code, values["different"], values["clean"]), (1, 34, 63))
-        self.assertIn("BAD: encrypted/truncate-0 no answers of bcw on Linux\n", out)
+    def bundle(self, edit=None, changes=None, linux=None):
+        """A copy of the bundle in self.dir + "/b", @edit called with the path of its hostile.tsv."""
+        path = self.dir + "/b"
+        shutil.rmtree(path, ignore_errors=True)
+        corpus.write_bundle(path, self.made, self.built, {}, ROWS[:1], self.changes if changes is None else changes,
+                            self.linux if linux is None else linux)
+        if edit:
+            edit(os.path.join(path, corpus.CHANGES))
+        return path
+
+    def test_a_list_that_is_not_whole_is_refused(self):
+        no_row = {r: v for r, v in self.linux.items() if r != "encrypted"}
+        no_variant = self.linux | {"encrypted": {n: v for n, v in self.linux["encrypted"].items() if n != "truncate-0"}}
+        for made, said in (
+                (dict(changes=self.changes[:-4]), "have different variants of encrypted: flip-2"),
+                (dict(changes=self.changes[:-32]), "have different rows: encrypted"),
+                (dict(linux=no_row), "have different rows: encrypted"),
+                (dict(linux=no_variant), "have different variants of encrypted: truncate-0"),
+                (dict(changes=self.changes + self.changes[-1:]), "a variant of encrypted is listed twice")):
+            reader = FakeBcw()
+            code, values, out = self.check(reader, path=self.bundle(**made))
+            self.assertEqual((code, values, reader.calls), (1, {}, []), out)
+            self.assertIn("BAD: ", out)
+            self.assertIn(said, out)
+            self.assertTrue(out.endswith("\nhostile: FAIL: nothing was read\n"), out)
+        with mock.patch.object(corpus, "CHANGES_HEADER", ""):
+            path = self.bundle()
+        self.assertIn("its first line is not the header", self.check(FakeBcw(), path=path)[2])
+
+    def test_a_list_changed_after_the_bundle_was_made_is_refused(self):
+        def shorter(path):
+            with open(path) as f:
+                lines = f.readlines()
+            with open(path, "w") as f:
+                f.writelines(lines[:-1])
+        for edit in (shorter, os.remove, lambda path: os.remove(path.replace(corpus.CHANGES, corpus.LINUX))):
+            code, values, out = self.check(FakeBcw(), path=self.bundle(edit))
+            self.assertEqual((code, values), (1, {}), out)
+            self.assertIn("is missing, changed, or of a bundle made before", out)
+
+    def test_fewer_than_the_640_are_no_pass(self):
+        code, values, out = self.check(FakeBcw(), part=False)
+        self.assertEqual((code, values), (1, CLEAN))
+        self.assertIn("BAD: the list has 3 rows and 96 variants, not 20 and 640\n", out)
+        self.assertTrue(out.endswith("\nhostile: FAIL: 96 of 96 variants clean and as on Linux\n"), out)
+        with mock.patch.object(corpus, "HOSTILE_WHOLE", (3, 96)):
+            self.assertEqual(self.check(FakeBcw(), part=False)[0], 0)
+
+    def test_a_state_of_another_computer_does_not_count(self):
+        self.check(FakeBcw())
+        for name, value in (("where", "on another Windows"), ("node", "another-pc")):
+            reader = FakeBcw()
+            with mock.patch.object(corpus.platform if name == "node" else corpus, name, lambda value=value: value):
+                code, _, out = self.check(reader)
+            self.assertEqual((code, bool(reader.calls)), (0, True))
+            self.assertIn("hostile: 0 of 3 rows taken from", out)
+        self.assertIn("hostile: 3 of 3 rows taken from", self.check(FakeBcw())[2])
+        with open(self.results + ".jsonl") as f:
+            self.assertNotIn(corpus.platform.node(), f.read())
+
+    def test_a_second_run_is_said_beside_the_finding(self):
+        sha, name = self.sha_of("encrypted", FLIP)
+        first = self.check(FakeBcw({sha: hang}))
+        self.assertIn("hostile: to read encrypted a second time, beside this result: --rerun encrypted\n", first[2])
+        reader = FakeBcw()
+        code, values, out = self.check(reader, rerun=["encrypted", "v1.40-plain"])
+        self.assertEqual((code, values), (1, first[1] | {"second_rows": 1, "second_clean": 1}))
+        self.assertEqual({os.path.basename(i[0]) for i in reader.calls}, {"v.img", "cut.img", "encrypted.img"})
+        self.assertIn("BAD: encrypted/%s list -R: no exit within" % name, out)
+        self.assertIn("SECOND RUN: encrypted: 32 of 32 variants clean\n", out)
+        self.assertTrue(out.endswith("\nhostile: FAIL, but clean in a second run: 95 of 96 variants clean and as on Linux\n"), out)
+        # it is not read a third time, and it is said without being asked for again
+        reader.calls.clear()
+        self.assertEqual(self.check(reader)[:2], (code, values))
+        self.assertEqual(self.check(reader, rerun=["encrypted"])[:2], (code, values))
+        self.assertEqual(reader.calls, [])
+
+    def test_a_second_run_that_finds_something_too(self):
+        sha, name = self.sha_of("encrypted", FLIP)
+        self.check(FakeBcw({sha: hang}))
+        code, values, out = self.check(FakeBcw({sha: crash}), rerun=["encrypted"])
+        self.assertEqual((code, values["hang"], values["crash"], values["second_clean"]), (1, 1, 0, 0))
+        self.assertIn("SECOND RUN: BAD: encrypted/%s list -R: exit 3221225477" % name, out)
+        self.assertTrue(out.endswith("\nhostile: FAIL: 95 of 96 variants clean and as on Linux\n"), out)
+
+    def test_a_row_that_is_not_there_cannot_run_again(self):
+        code, _, out = self.check(FakeBcw(), rerun=["no-such"])
+        self.assertEqual(code, 1)
+        self.assertIn("BAD: --rerun no-such: no such row\n", out)
 
     def test_a_program_that_writes_to_the_image_is_found(self):
         def writes(args, timeout):
@@ -193,6 +278,17 @@ class CheckHostile(Bundled):
             return answer(args)
         sha, _ = self.sha_of("encrypted", "flip-23")
         reader = FakeBcw({sha: writes})
+        code, values, out = self.check(reader)
+        self.assertEqual((code, values), (1, CLEAN | {"images_unchanged": 2}))
+        self.assertIn("BAD: encrypted: the reads changed the image\n", out)
+        self.assertTrue(out.endswith("\nhostile: FAIL: 96 of 96 variants clean and as on Linux\n"), out)
+
+    def test_a_write_to_a_truncated_copy_is_found(self):
+        def writes(args, timeout):
+            with open(reader.calls[-1][0], "r+b") as f:
+                f.write(b"!")
+            return corpus.Answer(corpus.Exit.OPEN, b"", b"", "", {})
+        reader = FakeBcw({self.sha_of("encrypted", CUT)[0]: writes})
         code, values, out = self.check(reader)
         self.assertEqual((code, values), (1, CLEAN | {"images_unchanged": 2}))
         self.assertIn("BAD: encrypted: the reads changed the image\n", out)
@@ -328,9 +424,45 @@ class Processes(unittest.TestCase):
         with self.assertRaises(corpus.NotStarted):
             corpus.run(["/none/bcw.exe"])
         for code in corpus.NO_START:
-            with mock.patch.object(corpus.subprocess, "run", return_value=mock.Mock(returncode=code)), \
+            with mock.patch.object(corpus, "run_limited", return_value=mock.Mock(returncode=code)), \
                     self.assertRaisesRegex(corpus.NotStarted, "DLL"):
                 corpus.run(["bcw.exe"])
+
+    def test_output_held_open_by_a_child_does_not_block(self):
+        child = "import subprocess, sys; subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(30)']); " + STEPS
+        began = time.monotonic()
+        with mock.patch.object(corpus, "LEFT_OVER", 1), mock.patch.object(corpus, "ON_WINDOWS", True), \
+                warnings.catch_warnings(action="ignore"):
+            said = self.ask(child, timeout=3)[1][1]
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertIn("step 1", said)
+        self.assertIn("a program it left behind still held its output open", said)
+
+    def test_what_cannot_be_removed_stops_the_question(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "out"))
+            tries, real = [], shutil.rmtree
+
+            def locked(path, *args, **kw):
+                tries.append(path)
+                if len(tries) < 3:
+                    raise PermissionError(13, "in use")
+                real(path)
+            with mock.patch.object(corpus.shutil, "rmtree", locked):
+                corpus.remove_tree(os.path.join(d, "out"), waits=(0, 0))
+                self.assertFalse(os.path.exists(os.path.join(d, "out")))
+                corpus.remove_tree(os.path.join(d, "none"), waits=())
+                os.mkdir(os.path.join(d, "out"))
+                tries.clear()
+                with self.assertRaisesRegex(RuntimeError, "cannot remove .*in use"):
+                    corpus.remove_tree(os.path.join(d, "out"), waits=(0,))
+
+    def test_every_finding_can_be_printed(self):
+        out = io.BytesIO()
+        stream = io.TextIOWrapper(out, encoding="cp1252")
+        corpus.printable(stream)
+        print("BAD: \ufffd \u4e2d", file=stream, flush=True)
+        self.assertEqual(out.getvalue(), b"BAD: \\ufffd \\u4e2d" + os.linesep.encode())
 
     def test_windows_shows_no_dialog_for_a_crash(self):
         ctypes = mock.Mock()

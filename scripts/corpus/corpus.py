@@ -32,11 +32,13 @@ manifest.py (schema v1) is imported, to read manifests.
         check on those images, with the recorded answers: EXE is the only program that runs, so this works
         on Windows (bti/ and manifests/ of the pinned checkout, and expect/, copied beside this file).
         Passphrases are not typed at a terminal.
-  corpus.py check-hostile DIR EXE RESULTS [STATE]
+  corpus.py check-hostile DIR EXE RESULTS [STATE] [--rerun ROW]... [--part]
         the hostile run (below) on the images of such a bundle, also on Windows: the bits are flipped in one
         copy of each image and flipped back. Judged as there; and each answer must be the one NATIVE gave,
-        else it is "different". Resumable as there (default STATE: RESULTS.jsonl). If EXE cannot be
-        started, the run stops there.
+        else it is "different". Resumable as there, on the same computer (default STATE: RESULTS.jsonl). If EXE
+        cannot be started, the run stops there. --rerun ROW reads a row with a finding a second time; the finding
+        stays, and what the second run found is said beside it. The bundle must have all 640 variants of 20 rows;
+        --part (for tests) takes one with fewer.
   corpus.py hostile [--subset] WORK EXE RESULTS [STATE] [--rerun ROW]...
         `bti mutate`'s truncated and bit-flipped copies of every image row check built, read by list -R,
         export and subvolumes: each must end in a clean exit code (0 or bcw's error codes), never a
@@ -95,6 +97,8 @@ MANIFESTS = os.path.join(HERE if COPIED else CHECKOUT, "manifests")
 EXPECT = os.path.join(HERE, "expect")  # bcw's goldens: ROW.subvolumes
 INDEX = "index.json"  # what `bti build` made (its docs/format.md)
 CHANGES, LINUX = "hostile.tsv", "hostile.json"  # a bundle's hostile part: the variants, and what bcw on Linux made of each
+CHANGES_HEADER = "# row\tvariant\thow\tsize in bytes, or the numbers of the bits to flip\n"
+HOSTILE_WHOLE = (20, 640)  # rows and variants of the whole hostile run; W7 stands for no fewer
 FULL, SUBSET, BUNDLE = "windi-full", "windi-subset", "windi-bundle"  # bti's profiles of our rows
 # What the bundle has besides bti's profile: the older on-disk versions (W1), and the codecs only the writer makes (W5)
 BUNDLE_OLD = ("v1.0-empty", "v1.1-empty", "v1.9-empty", "v1.24-empty", "v1.33-empty")
@@ -340,7 +344,7 @@ def run(cmd, timeout=600, secret=b""):
     one stdin is an empty pipe, so they refuse at once: on /dev/null upstream asks
     systemd-ask-password instead, and may wait for it."""
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, input=secret)
+        r = run_limited(cmd, timeout, secret)
     except OSError as e:
         raise NotStarted("%s: %s" % (cmd[0], e)) from e
     if r.returncode in NO_START:
@@ -355,6 +359,44 @@ NO_START = {0xC0000135: "a DLL is missing", 0xC0000139: "a function is missing i
 
 class NotStarted(OSError):
     """A program that could not be started (missing, blocked by an antivirus program), so it answered nothing."""
+
+
+LEFT_OVER = 10  # seconds a killed program's output may stay open: another program it started can hold it for ever
+
+
+def run_limited(cmd, timeout, secret):
+    """subprocess.run with its output captured, but on Windows that waits without a limit for the output of a program
+    it killed. The TimeoutExpired says so if the output stayed open."""
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = p.communicate(secret, timeout)
+    except subprocess.TimeoutExpired as e:
+        p.kill()
+        try:
+            out, err = p.communicate(timeout=LEFT_OVER)
+        except subprocess.TimeoutExpired as left:
+            out, err = left.stdout, (left.stderr or e.stderr or b"") + (
+                b"\n(killed, but a program it left behind still held its output open %d s later)" % LEFT_OVER)
+        raise subprocess.TimeoutExpired(cmd, timeout, out, err) from None
+    except BaseException:
+        p.kill()
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def remove_tree(path, waits=(0.2, 0.5, 1, 2, 5)):
+    """The directory @path gone, or an error: on Windows a file that another program still has open cannot be removed,
+    and what stays would be taken for the next answer."""
+    for wait in (*waits, None):
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError as e:
+            if not os.path.lexists(path):
+                return
+            if wait is None:
+                raise RuntimeError("cannot remove %s, does another program use it? %s" % (path, e)) from e
+        time.sleep(wait)
 
 
 def readable(exe):
@@ -407,7 +449,7 @@ class Program:
         """The answer to @args, the passphrase line @key on stdin; OUT is removed first."""
         out = long_path(places["out"]) if places.get("out") else None
         if out:
-            shutil.rmtree(out, ignore_errors=True)
+            remove_tree(out)
         r = run(self.command(args, imgs, **places), timeout, key)
         a = Answer(r.returncode, r.stdout, r.stderr, sha(r.stdout), file_shas(out) if out else {})
         for name in (f for f in a.files if is_list(a, f)):
@@ -1581,20 +1623,40 @@ class Bundle(Images):
         self.only(content["order"])
         self.path, self.work = path, work
         self.images, self.answers = content["images"], content["answers"]
+        self.hostile_shas = content.get("hostile", {})
 
     def hostile(self):
         """row -> its variants as variants() gives them, and row -> what bcw on Linux made of each; both empty for a
-        bundle without a hostile part."""
-        changes = {}
-        try:
-            with open(os.path.join(self.path, CHANGES), encoding="ascii") as f:
-                for line in f.read().splitlines()[1:]:
-                    row, change = line.split("\t", 1)
-                    changes.setdefault(row, []).append(variant(change))
-            with open(os.path.join(self.path, LINUX), encoding="ascii") as f:
-                return changes, json.load(f)
-        except FileNotFoundError:
+        bundle without a hostile part. RuntimeError if the two files are not those of the bundle, or do not go together."""
+        texts = {}
+        for name in (CHANGES, LINUX):
+            try:
+                with open(os.path.join(self.path, name), "rb") as f:
+                    texts[name] = f.read()
+            except FileNotFoundError:
+                continue
+        if not texts and not self.hostile_shas:
             return {}, {}
+        for name in (CHANGES, LINUX):
+            if name not in texts or sha(texts[name]) != self.hostile_shas.get(name):
+                raise RuntimeError("%s is missing, changed, or of a bundle made before 2026-12-25" % name)
+        header, *lines = texts[CHANGES].decode("ascii").splitlines(keepends=True) or [""]
+        if header != CHANGES_HEADER:
+            raise RuntimeError("%s: its first line is not the header" % CHANGES)
+        changes, linux = {}, json.loads(texts[LINUX])
+        for line in lines:
+            row, change = line.rstrip("\n").split("\t", 1)
+            changes.setdefault(row, []).append(variant(change))
+        if set(changes) != set(linux):
+            raise RuntimeError("%s and %s have different rows: %s" % (CHANGES, LINUX, " ".join(sorted(set(changes) ^ set(linux)))))
+        for row, listed in changes.items():
+            names = [name for name, _ in listed]
+            if len(set(names)) != len(names):
+                raise RuntimeError("%s: a variant of %s is listed twice" % (CHANGES, row))
+            other = set(names) ^ (set(linux[row]) - {"undamaged", "torn"})
+            if other:
+                raise RuntimeError("%s and %s have different variants of %s: %s" % (CHANGES, LINUX, row, " ".join(sorted(other))))
+        return changes, linux
 
     def unpack(self, img):
         name = os.path.basename(img)
@@ -1630,13 +1692,15 @@ def write_bundle(path, work, built, answers, order, changes=(), linux=None):
     bti_out("pack", "--from", work, "--out", path, *[a for n in names for a in ("--row", n)])
     packed = read_index(path)
     images = {i["name"]: i["sha256"] for e in packed["rows"].values() for i in e["images"]}
-    with open(os.path.join(path, "bundle.json"), "w") as f:
-        json.dump({"images": images, "answers": answers, "order": order}, f, indent=1)
+    content = {"images": images, "answers": answers, "order": order}
     if changes:
         with open(os.path.join(path, CHANGES), "w", encoding="ascii", newline="\n") as f:
-            f.write("# row\tvariant\thow\tsize in bytes, or the numbers of the bits to flip\n" + "".join(changes))
+            f.write(CHANGES_HEADER + "".join(changes))
         with open(os.path.join(path, LINUX), "w", encoding="ascii", newline="\n") as f:
             json.dump(linux, f, indent=1)
+        content["hostile"] = {name: file_sha(os.path.join(path, name)) for name in (CHANGES, LINUX)}
+    with open(os.path.join(path, "bundle.json"), "w") as f:
+        json.dump(content, f, indent=1)
 
 
 # what stops one row or refusal, and fails it, but not the run
@@ -1801,7 +1865,8 @@ def cmd_check_bundle(path, exe, results):
 
 
 def check_bundle(t, path, exe, results):
-    with tempfile.TemporaryDirectory() as work:
+    no_crash_dialog()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         bundle = Bundle(path, work)
         p = Programs(Recorded("oracle", bundle.answers), Recorded("native", bundle.answers), windows(exe), False)
         counts = check_images(t, bundle, p, work, blocked_ok=False)
@@ -1813,6 +1878,11 @@ def check_bundle(t, path, exe, results):
 def where():
     """Where bcw.exe runs."""
     return "on " + platform.platform() if ON_WINDOWS else "under Wine"
+
+
+def here():
+    """This computer and how bcw.exe runs on it, as a hash: STATE may be sent on, a computer's name need not be."""
+    return sha(("%s, %s" % (where(), platform.node())).encode())[:16]
 
 
 def ok(b):
@@ -1859,6 +1929,7 @@ class WorkingCopy:
     every flipped bit."""
     def __init__(self, img, scratch):
         self.img, self.path, self.cut = img, os.path.join(scratch, "v.img"), os.path.join(scratch, "cut.img")
+        self.written = False  # whether the reads changed a truncated copy
         shutil.copyfile(img, self.path)
 
     @contextlib.contextmanager
@@ -1866,7 +1937,9 @@ class WorkingCopy:
         """The path of the image as the variant @how has it."""
         if how[0] == "truncate":
             mutate(self.img, self.cut, how)
+            before = file_sha(self.cut)
             yield self.cut
+            self.written |= file_sha(self.cut) != before
             return
         flip(self.path, how[1])
         try:
@@ -1878,6 +1951,7 @@ class WorkingCopy:
 HOSTILE = (LIST, EXPORT, RESCUE, SUBVOLUMES)
 KINDS = ("clean", "wrong", "crash", "hang")  # how a hostile variant ends, the worst last
 DIFFERENT = "different"  # what else it can be beside bcw on Linux's answers: clean, but not the same as there
+WRITTEN = "written"  # not a kind of a variant: the reads changed the image, which is a finding of the row
 TORN = "clean (torn write)"  # a clean one that ends as torn_base() says; counted as clean, and by itself
 
 
@@ -1914,7 +1988,7 @@ def hostile_base(exe, imgs, scratch, timeout, key, exports=True):
 def torn_base(exe, img, scratch, timeout, key):
     """What bcw.exe answers to each command on a copy of the unclean image @img whose newest flushed journal entry is
     broken as a torn write is: a list of answers, None. None, None if that is no state that bcw reads with exit 0
-    and its note (docs/gaps.md, G7: "Torn, but exit 6"); or None, and what kind of failure was seen."""
+    and its note (docs/gaps.md, G7: "Torn, but exit 6"); or None, and what kind of failure was seen, or WRITTEN."""
     with open(img, "rb") as f:
         data = bytearray(f.read())
     try:
@@ -1926,6 +2000,14 @@ def torn_base(exe, img, scratch, timeout, key):
     copy = os.path.join(scratch, "torn.img")
     with open(copy, "wb") as f:
         f.write(data)
+    answers, failure = torn_answers(exe, copy, scratch, timeout, key)
+    if not failure and file_sha(copy) != sha(data):
+        return None, (WRITTEN, None)
+    return answers, failure
+
+
+def torn_answers(exe, copy, scratch, timeout, key):
+    """torn_base()'s answers on its @copy."""
     answers = []
     for cmd in HOSTILE:
         a, failure = hostile_ask(exe, cmd, [copy], scratch, timeout, key)
@@ -2033,13 +2115,14 @@ def shard_key(row, imgs, exe):
 def load_shards(state):
     done = {}
     try:
-        with open(state) as f:
+        with open(state, encoding="ascii", errors="replace") as f:
             for line in f:
                 try:
-                    s = json.loads(line)
+                    s = json.loads(line) if "\ufffd" not in line else None
                 except ValueError:
-                    continue  # a line cut off by a stop: that shard runs again
-                done[s["key"]] = s
+                    continue  # a line cut off by a stop, or damaged: that shard runs again
+                if isinstance(s, dict) and "key" in s:
+                    done[s["key"]] = s
     except FileNotFoundError:
         pass
     return done
@@ -2063,10 +2146,11 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
         s["bad"].append("%s/undamaged %s" % (row, failure[1]))
         return s
     compared("undamaged")
-    torn = None
+    torn, written = None, False
     if SPECS[row]["unclean"]:
         torn, failure = torn_base(exe, imgs[0], scratch, timeout, secret(row))
-        if failure:  # a finding of its own; the variants are judged without it
+        written = failure == (WRITTEN, None)
+        if failure and not written:  # a finding of its own; the variants are judged without it
             s[failure[0]] += 1
             s["bad"].append("%s/torn %s" % (row, failure[1]))
             beside("torn")
@@ -2087,15 +2171,19 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
         s["torn"] += worst == TORN
         s["clean" if worst == TORN else worst] += 1
         print("%-14s %-22s %s" % (row, name, worst), flush=True)
-    s["unchanged"] = [file_sha(i) for i in [*imgs, copy.path]] == [*before, before[0]]
+    s["unchanged"] = not written and not copy.written and [file_sha(i) for i in [*imgs, copy.path]] == [*before, before[0]]
     if not s["unchanged"]:
         s["bad"].append("%s: the reads changed the image" % row)
     return s
 
 
 def save_shard(state, s):
-    with open(state, "a") as f:
-        f.write(json.dumps(s) + "\n")
+    with open(state, "a+b") as f:
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":  # a line cut off by a stop
+                f.write(b"\n")
+        f.write(json.dumps(s).encode("ascii") + b"\n")
 
 
 def hostile_totals(shards, kinds):
@@ -2165,37 +2253,59 @@ def cmd_hostile(work, exe, results, state=None, rerun=(), timeout=120, subset=Fa
     return hostile_report(shards, counts, KINDS)
 
 
-def cmd_check_hostile(path, exe, results, state=None, timeout=120):
+def cmd_check_hostile(path, exe, results, state=None, timeout=120, rerun=(), part=False):
     """The hostile part of the bundle @path read by @exe. One row at a time is unpacked; each finished one is appended to
     @state, so that a stop loses one row. A row that could not be checked, or was not reached, is a finding and is not
-    in @state."""
+    in @state. A row of @rerun with a finding is read once more: that is said beside the finding, which stays."""
     state = state or results + ".jsonl"
-    done, shards, bad, not_started = load_shards(state), [], [], 0
+    done, shards, second, bad, not_started, earlier = load_shards(state), [], [], [], 0, 0
     kinds = (*KINDS[:1], DIFFERENT, *KINDS[1:])
     no_crash_dialog()
+    if os.path.exists(results):
+        os.remove(results)  # an older run's
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         bundle = Bundle(path, work)
-        changes, linux = bundle.hostile()
-        if not changes:
-            print("check-hostile: %s has no hostile part (corpus.py bundle --hostile)" % path)
+        try:
+            changes, linux = bundle.hostile()
+        except (RuntimeError, ValueError) as e:
+            print("BAD: %s\nhostile: FAIL: nothing was read" % e)
             return 1
-        for row, listed in changes.items():
+        if not changes:
+            print("check-hostile: %s has no hostile part (corpus.py bundle --hostile)\nhostile: FAIL: nothing was read" % path)
+            return 1
+        listed = sum(len(c) for c in changes.values())
+        if not part and (len(changes), listed) != HOSTILE_WHOLE:
+            bad.append("the list has %d rows and %d variants, not %d and %d" % (len(changes), listed, *HOSTILE_WHOLE))
+        bad += ["--rerun %s: no such row" % row for row in rerun if row not in changes]
+
+        def read(row, imgs, scratch, key):
+            """@row's shard, now in @state too."""
+            heard = Heard(windows(exe))
+            done[key] = dict(hostile_shard(
+                row, imgs, heard, scratch, timeout, changes[row],
+                lambda name: unlike(heard.take(), linux[row].get(name))), key=key)
+            save_shard(state, done[key])
+
+        for row in changes:
             scratch = os.path.join(work, "scratch")
             os.makedirs(scratch, exist_ok=True)
             try:
                 readable(exe)
                 imgs = bundle.row(row)[0]
-                there = json.dumps([listed, linux.get(row)]).encode()
-                key = "%s linux %s" % (shard_key(row, imgs, exe), sha(there)[:16])
+                there = json.dumps([changes[row], linux[row]]).encode()
+                key = "%s linux %s on %s" % (shard_key(row, imgs, exe), sha(there)[:16], here())
                 if key in done:
-                    print("%-14s done earlier (%s)" % (row, state))
+                    earlier += 1
+                    print("%-14s done earlier (%s)" % (row, state), flush=True)
                 else:
-                    heard = Heard(windows(exe))
-                    done[key] = dict(hostile_shard(
-                        row, imgs, heard, scratch, timeout, listed,
-                        lambda name, row=row, heard=heard: unlike(heard.take(), linux.get(row, {}).get(name))), key=key)
-                    save_shard(state, done[key])
+                    read(row, imgs, scratch, key)
                 shards.append(done[key])
+                again = key + ", second run"
+                if row in rerun and done[key]["bad"] and again not in done:
+                    print("%-14s second run" % row, flush=True)
+                    read(row, imgs, scratch, again)
+                if again in done:
+                    second.append(done[again])
             except NotStarted as e:
                 not_started = 1
                 bad.append("%s: could not start, so nothing more was tried: %s" % (row, e))
@@ -2205,15 +2315,34 @@ def cmd_check_hostile(path, exe, results, state=None, timeout=120):
             finally:
                 for d in (scratch, os.path.join(work, row)):
                     shutil.rmtree(long_path(d), ignore_errors=True)
-    listed = sum(len(c) for c in changes.values())
+    clean_now = [s["row"] for s in second if not s["bad"] and s["clean"] == len(changes[s["row"]])]
     counts = hostile_totals(shards, kinds) | {
         "hostile_not_started": not_started, "hostile_listed": listed,
-        "hostile_images_unchanged": sum(s.get("unchanged", False) for s in shards)}
+        "hostile_images_unchanged": sum(s.get("unchanged", False) for s in shards),
+        "hostile_second_rows": len(second), "hostile_second_clean": len(clean_now)}
     write_results(results, counts, "check-hostile: bcw.exe %s on the bundle's truncated and bit-flipped images, vs the "
                                    "undamaged ones and bcw on Linux" % where())
+    print("hostile: %d of %d rows taken from %s, read earlier on this computer" % (earlier, len(shards), state))
     code = hostile_report(shards, counts, kinds, bad)
-    print("hostile: %d of %d variants clean and as on Linux" % (counts["hostile_clean"], listed))
-    return code if counts["hostile_clean"] == listed else 1
+    found = [s["row"] for s in shards if s["bad"]]
+    for row in found:
+        if row not in [s["row"] for s in second]:
+            print("hostile: to read %s a second time, beside this result: --rerun %s" % (row, row))
+    for s in second:
+        print("SECOND RUN: %s: %d of %d variants clean" % (s["row"], s["clean"], len(changes[s["row"]])))
+        for b in s["bad"]:
+            print("SECOND RUN: BAD:", b)
+    code = code if counts["hostile_clean"] == listed else 1
+    print("hostile: %s: %d of %d variants clean and as on Linux" % (
+        "PASS" if code == 0 else "FAIL, but clean in a second run" if found and not bad and clean_now == found else "FAIL",
+        counts["hostile_clean"], listed))
+    return code
+
+
+def printable(stream):
+    """@stream, a character that its encoding lacks printed as \\xHH: on Windows output to a file may be cp1252, and an
+    error in the middle of the findings would hide the rest."""
+    stream.reconfigure(errors="backslashreplace")
 
 
 def main(argv):
@@ -2227,20 +2356,22 @@ def main(argv):
         return cmd_bundle(*argv[1:])
     if argv[:1] == ["check-bundle"] and len(argv) == 4:
         return cmd_check_bundle(*argv[1:])
-    if argv[:1] == ["check-hostile"] and len(argv) in (4, 5):
-        return cmd_check_hostile(*argv[1:])
-    if argv[:1] == ["hostile"]:
-        rest, rerun, kw, args = [], [], {}, iter(argv)
+    if argv[:1] in (["hostile"], ["check-hostile"]):
+        flag, flags, rest, args = {"hostile": "subset", "check-hostile": "part"}[argv[0]], {}, [], iter(argv)
+        rerun = []
         for a in args:
-            if a == "--subset":
-                kw["subset"] = True
+            if a == "--" + flag:
+                flags[flag] = True
             else:
                 (rerun if a == "--rerun" else rest).append(next(args, "") if a == "--rerun" else a)
-        if len(rest) in (4, 5) and all(r in dict(profile_rows(FULL)) for r in rerun):
-            return cmd_hostile(*rest[1:], rerun=rerun, **kw)
+        cmd = cmd_hostile if argv[0] == "hostile" else cmd_check_hostile
+        if len(rest) in (4, 5) and not any(a.startswith("--") for a in rest) and all(rerun):
+            if argv[0] == "check-hostile" or all(r in dict(profile_rows(FULL)) for r in rerun):
+                return cmd(*rest[1:], rerun=rerun, **flags)
     print(__doc__)
     return 2
 
 
 if __name__ == "__main__":
+    printable(sys.stdout)
     sys.exit(main(sys.argv[1:]))

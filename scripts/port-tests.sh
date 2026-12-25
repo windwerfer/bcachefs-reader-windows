@@ -22,7 +22,7 @@
 #                                                    --hostile (needs WRITER): with the hostile part
 #        scripts/port-tests.sh check-bundle DIR RESULTS    build bcw.exe, then corpus.py check-bundle;
 #                                                    in Git Bash on Windows, or under Wine
-#        scripts/port-tests.sh check-hostile DIR RESULTS [STATE]
+#        scripts/port-tests.sh check-hostile DIR RESULTS [STATE] [--rerun ROW]...
 #                                                    the same with corpus.py check-hostile
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -112,7 +112,7 @@ case "$mode" in
     "$PYTHON" -I "$CORPUS" check-bundle "$1" "$BCW_TARGET/$WINDOWS/release/bcw.exe" "$2"
     ;;
   check-hostile)
-    [[ $# -eq 2 || $# -eq 3 ]] || usage
+    [[ $# -ge 2 ]] || usage
     (cd "$ROOT/crates/bcw" && cargo build --locked --release --target "$WINDOWS")
     use_corpus
     "$PYTHON" -I "$CORPUS" check-hostile "$1" "$BCW_TARGET/$WINDOWS/release/bcw.exe" "${@:2}"
