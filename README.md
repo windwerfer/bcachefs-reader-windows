@@ -20,7 +20,7 @@ Rust). The port adds a Windows OS layer, `os/windows_user`, next to
 Windows kernel driver.
 
 Today it is a command-line program, `bcw.exe`, that shows the superblock of a
-bcachefs image, lists its files and copies them out. It never writes to the
+bcachefs image, lists its files, checks them and copies them out. It never writes to the
 filesystem it reads.
 
 ## Status
@@ -87,7 +87,14 @@ This reader is experimental. Do not rely on it as your only way to your data.
    where it says "up to", what was read may be old or at a wrong place too. One that cannot be verified is called
    `photo.unverified.jpg`, so that it still opens. With `--rescue --all` the good files come too, for an empty folder.
 
-`bcw` writes at most 64 GiB, so that a damaged size cannot fill your disk. Files left out for that are counted apart; if their sizes in
+**To know whether a disk is whole, without copying anything:** `bcw check disk.img`. It reads every file and the part of the index that
+leads to it, which takes as long as reading all the data, and shows no progress meanwhile. If all is well it says "Check finished: no damage
+found in 1200 files." Otherwise it names what `export` would skip (the first 100 on the screen; all of it in a new file with
+`--list bad.txt`), ends with how many files are whole, damaged, and cannot be verified, and the exit code is 6. What it does not check:
+free space, second copies, the parts of the index that no file leads to, and symlinks. A file that is in several snapshots counts, and is
+read, once in each. In a file without checksums it cannot notice damage; it says how many of those there are.
+
+`bcw export` writes at most 64 GiB, so that a damaged size cannot fill your disk. Files left out for that are counted apart; if their sizes in
 the list look right, use `--no-limit`. With `--rescue` only the files it saves count.
 
 `bcw` never overwrites a file, so start with an empty folder. A place whose checksum is wrong counts as unreadable.

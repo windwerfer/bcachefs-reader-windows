@@ -318,7 +318,10 @@ impl Tree for TestTree {
         let range = range.start as usize..range.end as usize;
         let meets = |b: &Range<usize>| b.start < range.end && range.start < b.end;
         unless(node.bad.iter().any(meets), "reading file data")?;
-        Ok(node.data[range].to_vec())
+        // past its data it is a hole
+        let there = node.data.iter().skip(range.start).copied();
+        let zeroes = std::iter::repeat(0);
+        Ok(there.chain(zeroes).take(range.len()).collect())
     }
 
     fn cuts(&self, file: Inode<'_>, range: Range<u64>) -> Option<Vec<u64>> {

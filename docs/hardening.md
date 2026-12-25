@@ -1,6 +1,6 @@
 # Hostile images
 
-> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-24 · **Change:** minor (a repaired superblock; details of findings in the engine are kept outside until they are reported; panics only Windows has; an export's checks of a damaged file; `list` and `export` go on past what cannot be read; damage that `fs/` reads past ends with an error; the hostile run compares answers; a damaged btree root is an error or a recorded loss; a pointer to another btree node no longer loops for ever; fuzzing per target in CI) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
+> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-25 · **Change:** minor (`bcw check` has no output limit; a repaired superblock; details of findings in the engine are kept outside until they are reported; panics only Windows has; an export's checks of a damaged file; `list` and `export` go on past what cannot be read; damage that `fs/` reads past ends with an error; the hostile run compares answers; a damaged btree root is an error or a recorded loss; a pointer to another btree node no longer loops for ever; fuzzing per target in CI) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
 
 An image from the internet, a failing USB stick and a deliberately corrupted file are all
 untrusted input to a program that reads them as a filesystem. Parser
@@ -84,7 +84,7 @@ a hostile image from using that:
 | `export.rs` `in_pieces` | the size a damaged file claims | a file of which nothing was read gets no length; one that has no room is skipped, as its size may be the damage, and the export goes on. A wrong size that nothing else shows still ends it with a full disk | partly |
 | `origin.rs` `damaged` | the btree nodes behind each exported file | each node on the way to the file's own keys, held while it is looked at, at most 4 levels; for a large file as many leaves as its extents fill. A node that cannot be read counts as damaged | ok |
 | `rescue.rs` `salvage` | bad places in one file (`export --rescue`) | a piece of 1 MiB that fails is read again in parts, cut where its extents end: one read for each extent, or for each block of data without a checksum. Halving it instead read good data between many bad places up to eight times. Where the extents cannot be read either, a piece is read in 16 steps, and after 4 such pieces in a row without data in one read each. A file over the output limit is left out as without the flag | ok |
-| `export.rs` `to_rescue` | the size of a file that `--rescue` alone looks at to see whether it is good | good files do not count towards the output limit, so their size bounds nothing: only pieces with data are read, never holes. The disk written to gets no more than the limit. The time grows with the data the image's extents name, which shared extents can name many times | ok |
+| `judge.rs` `unreadable` | the size of a file that `--rescue` alone, or `check`, looks at to see whether it is good | no output limit bounds it: only the first piece and those with data are read, never other holes. The disk written to gets no more than the limit. The time grows with the data the image's extents name, which shared extents can name many times | ok |
 
 ## Fuzz targets (SAFE-4)
 

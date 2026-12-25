@@ -307,3 +307,11 @@ Entry shape:
   unit part (`units-all.ps1`) is.
 - 2026-12-25, session kit: after three crashes or hangs in a row the kit gives up that part (self-test, bundle's checks, row of images) with a FAIL. Reason: if a crash opens a
   window on the owner's PC, each would cost the whole limit; what fails three times in a row tells no more the fourth time.
+- 2026-12-25, session check: `bcw check` takes one `<image>` (several files of one filesystem joined as everywhere) and an optional path, like `export`. Reason: one
+  way to name an image in all commands; `--rescue`, `--all` and the output limit are about copying and are usage errors here.
+- 2026-12-25, session check: names Windows cannot hold (`export`: exit 7) and the output limit (exit 8, or a file left out) do not stop a check. Reason: they are the
+  target's, not the disk's; a healthy disk of 1 TB, or one with a file `a:b`, would otherwise never be checked. Holes are not read, so that a false size costs nothing.
+- 2026-12-25, session check: a check that finds nothing says "no damage found", not that the disk is healthy (`rescue-design.md`, section 3), and only counts symlinks and
+  special files, as `export` does not judge them either. `--list FILE` is the list of decision 2026-12-23, only on request; the file is made before the long read.
+- 2026-12-25, session check: `export` and `check` share `judge.rs`. It always reads the first piece of a file, also of one without data: only a read shows that the root
+  of `extents` is lost. `--rescue` alone skipped that for files over 1 MiB.

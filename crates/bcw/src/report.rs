@@ -39,7 +39,7 @@ pub struct Report<'a> {
     unsupported: u64,
     /// What is named, for a command that ends with a list.
     kept: Option<Kept>,
-    /// How an export ended, for its last words.
+    /// How an export or a check ended, for its last words.
     ending: Option<Ending>,
 }
 
@@ -212,6 +212,11 @@ impl<'a> Report<'a> {
         self.name("not supported", self.unsupported, path, why, UNSUPPORTED);
     }
 
+    /// An entry of such a kind that a check met: only counted.
+    pub fn not_checked(&mut self) {
+        self.unsupported += 1;
+    }
+
     fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display, group: usize) {
         let named = Named {
             what,
@@ -251,6 +256,31 @@ impl<'a> Report<'a> {
             write_list(&kept.text(stop.as_deref())).map_err(|e| e.msg)
         });
         self.ending = Some(Ending {
+            list,
+            stopped: stopped.map(shorten),
+            rescue,
+            ..self.numbers(good)
+        });
+    }
+
+    /// A check came to its end, with these @good files. @write_list gets the text of
+    /// the list, which can be empty, and gives its name, if one is wanted.
+    pub fn checked(
+        &mut self,
+        good: Good,
+        write_list: impl FnOnce(&str) -> Option<std::result::Result<String, String>>,
+    ) {
+        let kept = self.kept.take().unwrap_or_default();
+        self.ending = Some(Ending {
+            list: write_list(&kept.text(None)).filter(|l| l.is_err() || kept.any_lost()),
+            check: true,
+            ..self.numbers(good)
+        });
+    }
+
+    /// An ending with all that was counted.
+    fn numbers(&self, good: Good) -> Ending {
+        Ending {
             good,
             unsupported: self.unsupported,
             too_large: self.too_large,
@@ -260,10 +290,8 @@ impl<'a> Report<'a> {
             parts: self.parts,
             folders: self.folders,
             unwritten: self.unwritten,
-            list,
-            stopped: stopped.map(shorten),
-            rescue,
-        });
+            ..Ending::default()
+        }
     }
 
     /// Whether something of the image could not be read, or not be trusted.

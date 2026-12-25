@@ -3,11 +3,12 @@
 
 use crate::doubt::Verdict;
 use crate::ending::Good;
+use crate::judge::{Found, Judge, find, parent};
 use crate::lost::{Lost, saved_name};
 use crate::out::{Create, Nowhere, Out, free, gone, host_time, is_full, named, removed, written};
 use crate::report::Report;
 use crate::rescue::{Stepped, salvage};
-use crate::walk::{Entry, Listed, Tree, below, host_shown, kind, of, pieces, resolve, shown, walk};
+use crate::walk::{Entry, Listed, Tree, below, host_shown, pieces, shown};
 use crate::{advice, host, within_limit};
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::{Kind, join};
@@ -70,19 +71,11 @@ pub fn export(
     report: &mut Report<'_>,
 ) -> Result<()> {
     let max_output = how.max_output;
-    let (top, top_u) = resolve(img, path)?;
-    if kind(&top_u).map_err(|e| of(path, e))? != Kind::Dir {
-        return Err(Error::new(
-            Class::Usage,
-            format!("{}: not a directory", shown(path)),
-        ));
-    }
-    let mut plan = Vec::new();
-    report.keep();
-    let unread = walk(img, path, (top, top_u), true, report, &mut |e| {
-        plan.push(e.clone());
-        Ok(())
-    })?;
+    let Found {
+        top: (top, top_u),
+        entries: mut plan,
+        unread,
+    } = find(img, path, report)?;
     check_names(&plan)?;
     let all = plan.iter().map(|e| &e.path).chain(&unread);
     let names = all.map(|p| folded(p)).collect();
@@ -108,15 +101,13 @@ pub fn export(
     within_limit(&shown(path), total, max_output, &advice)?;
 
     std::fs::create_dir_all(dir).map_err(|e| host(host_shown(dir), &e))?;
-    let doubted = doubted_above(img, path, report);
+    let judge = Judge::new(img, path, report);
     let mut export = Export {
-        img,
+        judge,
         create,
-        at: path,
         dir,
         how,
         names,
-        doubted,
         files: Good::default(),
         room: max_output,
     };
@@ -142,26 +133,6 @@ fn past_limit(size: u64, room: u64, max: u64) -> String {
         true => format!("{size} bytes, more than the output limit of {max}"),
         false => format!("{size} bytes, more than the {room} left of the output limit of {max}"),
     }
-}
-
-/// The directory @path, as the first of an Export's @doubted, if the image
-/// cannot be trusted on where it is or what it holds.
-fn doubted_above(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> HashSet<Vec<u8>> {
-    let bad = |n: usize| resolve(img, &path[..n]).is_ok_and(|(dir, _)| img.doubtful_names(dir));
-    if !(0..=path.len()).any(bad) {
-        return HashSet::new();
-    }
-    report.unread_folder(&shown(path), DOUBTFUL_NAMES);
-    HashSet::from([Vec::new()])
-}
-
-const DOUBTFUL_NAMES: &str =
-    "what the image says of the names in it is damaged: some may be missing";
-
-/// The directory that holds @path.
-fn parent(path: &[u8]) -> &[u8] {
-    let end = path.iter().rposition(|&b| b == b'/');
-    &path[..end.unwrap_or(0)]
 }
 
 /// @text in a new file in @dir, under a name that none of @entries has, those the
@@ -260,15 +231,12 @@ enum Failed {
 }
 
 struct Export<'a> {
-    img: &'a dyn Tree,
+    judge: Judge<'a>,
     create: &'a Create<'a>,
-    at: &'a [Vec<u8>],
     dir: &'a Path,
     how: How,
     /// Every path found in the image, folded(), exported or not.
     names: HashSet<String>,
-    /// The directories whose names cannot be trusted, and all below them.
-    doubted: HashSet<Vec<u8>>,
     files: Good,
     /// What may still be written, if only files that are not good are saved.
     room: u64,
@@ -280,7 +248,7 @@ impl Export<'_> {
         let to = host_path(self.dir, &e.path)?;
         let written = match e.kind {
             Kind::Dir => {
-                self.names_of(e, report);
+                self.judge.names_of(e, report);
                 // else only what a file needs is made
                 match self.how.good() {
                     true => std::fs::create_dir(&to),
@@ -299,19 +267,19 @@ impl Export<'_> {
                 }
                 Err(Failed::Host(e)) => Err(e),
                 Err(Failed::TooLarge(why)) => {
-                    report.too_large(&below(self.at, &e.path), why);
+                    report.too_large(&below(self.judge.at, &e.path), why);
                     Ok(())
                 }
                 Err(Failed::Bad(verdict, kept, why)) => {
                     if kept {
                         self.room = self.room.saturating_sub(e.inode.bi_size);
                     }
-                    report.bad_file(&below(self.at, &e.path), verdict, kept, why);
+                    report.bad_file(&below(self.judge.at, &e.path), verdict, kept, why);
                     Ok(())
                 }
                 Err(Failed::Unnamed(why, part)) => {
                     report.unwritten(
-                        &below(self.at, &e.path),
+                        &below(self.judge.at, &e.path),
                         format_args!(
                             "all of it is in {}, which could not be renamed: {why}",
                             host_shown(&part)
@@ -321,19 +289,11 @@ impl Export<'_> {
                 }
             },
             k => {
-                // it can be a file, if its inode is damaged; not if its
-                // directory says the same of it
-                let mut lost = self.lost();
-                let sure = e.listed == Some(k);
-                if let Some(verdict) = self.suspect(e, &mut lost).filter(|_| !sure) {
-                    report.bad_file(&below(self.at, &e.path), verdict, false, lost.skipped());
-                    return Ok(());
-                }
-                if !self.how.good() {
+                if self.judge.hides_a_file(e, report) || !self.how.good() {
                     return Ok(());
                 }
                 report.unsupported(
-                    &below(self.at, &e.path),
+                    &below(self.judge.at, &e.path),
                     match k {
                         Kind::Symlink => "a symlink",
                         _ => "a special file",
@@ -351,44 +311,11 @@ impl Export<'_> {
                 Err(e)
             }
             Err(why) => {
-                report.unwritten(&below(self.at, &e.path), host(host_shown(&to), &why));
+                report.unwritten(&below(self.judge.at, &e.path), host(host_shown(&to), &why));
                 Ok(())
             }
             Ok(()) => Ok(()),
         }
-    }
-
-    /// Whether the names in directory @e can be trusted, for what is below it.
-    fn names_of(&mut self, e: &Entry, report: &mut Report<'_>) {
-        let above = self.doubted.contains(parent(&e.path));
-        // a file's inode can say that it is a directory: an empty one then
-        let file = || {
-            let empty = self.img.readdir(e.inum, &e.inode).0.is_empty();
-            empty && self.img.evidence((e.inum, &e.inode)).of_the_inode()
-        };
-        if !above && (self.img.doubtful_names(e.inum) || file()) {
-            report.unread_folder(&below(self.at, &e.path), DOUBTFUL_NAMES);
-        } else if !above {
-            return;
-        }
-        self.doubted.insert(e.path.clone());
-    }
-
-    /// For what there is against a file.
-    fn lost(&self) -> Lost {
-        Lost {
-            disk_missing: self.img.disk_missing(),
-            ..Lost::default()
-        }
-    }
-
-    /// Whether something but its reads is against @e; what to @lost.
-    fn suspect(&self, e: &Entry, lost: &mut Lost) -> Option<Verdict> {
-        lost.evidence = self.img.evidence((e.inum, &e.inode));
-        if self.doubted.contains(parent(&e.path)) {
-            lost.evidence.index.get_or_insert("names".into());
-        }
-        lost.verdict()
     }
 
     /// The file @e at @to. A small one is read first, and written at once under
@@ -403,17 +330,17 @@ impl Export<'_> {
         report: &mut Report<'_>,
     ) -> std::result::Result<bool, Failed> {
         let file = (e.inum, &e.inode);
-        if e.inode.bi_size <= self.img.piece() {
+        if e.inode.bi_size <= self.judge.img.piece() {
             let mut data = Vec::new();
-            let read = self.img.read_file(file, &mut |d| {
+            let read = self.judge.img.read_file(file, &mut |d| {
                 data.extend_from_slice(d);
                 Ok(())
             });
             let mut lost = Lost {
                 why: read.err(),
-                ..self.lost()
+                ..self.judge.lost()
             };
-            self.suspect(e, &mut lost);
+            self.judge.suspect(e, &mut lost);
             match lost.any() {
                 false if !self.how.good() => return Err(Failed::LeftOut),
                 false => {
@@ -428,7 +355,7 @@ impl Export<'_> {
             }
         }
         if !self.how.good() {
-            if !self.to_rescue(e) {
+            if !self.judge.to_rescue(e) {
                 return Err(Failed::LeftOut);
             }
             let size = e.inode.bi_size;
@@ -445,26 +372,6 @@ impl Export<'_> {
         }
     }
 
-    /// Whether @e is not known to be good. Read only if nothing else says so, and
-    /// only where it has data: its size may be any.
-    fn to_rescue(&self, e: &Entry) -> bool {
-        let suspect = || self.suspect(e, &mut self.lost()).is_some();
-        let (file, size) = ((e.inum, &e.inode), e.inode.bi_size);
-        let unreadable = || {
-            let mut from = 0;
-            while let Some(data) = self.img.data_from(file, from).filter(|&at| at < size) {
-                let start = data - data % self.img.piece();
-                from = size.min(start.saturating_add(self.img.piece()));
-                if self.img.read(file, start..from).is_err() {
-                    return true;
-                }
-            }
-            false
-        };
-        // again after the reads: they can meet more
-        suspect() || unreadable() || suspect()
-    }
-
     /// The file @e to @out, the new file at @at, which gets the name @to if
     /// nothing is missing.
     fn in_pieces(
@@ -475,7 +382,7 @@ impl Export<'_> {
         report: &mut Report<'_>,
     ) -> std::result::Result<bool, Failed> {
         let (size, at) = (e.inode.bi_size, &place.path);
-        let mut lost = self.lost();
+        let mut lost = self.judge.lost();
         let worthless = |lost: &Lost| match self.how.rescue {
             true => lost.why.is_some() && lost.unread == size,
             false => lost.any(),
@@ -491,7 +398,9 @@ impl Export<'_> {
         let f = match f {
             Ok(f) => f,
             Err(_) if worthless(&lost) => return Err(bad(&lost, |why| gone(at, why))),
-            Err(why) if is_full(&why) && (lost.any() || self.suspect(e, &mut lost).is_some()) => {
+            Err(why)
+                if is_full(&why) && (lost.any() || self.judge.suspect(e, &mut lost).is_some()) =>
+            {
                 let no_room = |lost: String| {
                     format!(
                         "{lost}; its size of {size} bytes may be wrong too, and has no room in \
@@ -523,7 +432,7 @@ impl Export<'_> {
         report: &mut Report<'_>,
     ) -> std::result::Result<bool, Failed> {
         let whole = |out: &mut dyn Out| {
-            let mut lost = self.lost();
+            let mut lost = self.judge.lost();
             self.copy(e, false, &mut lost, out).map(|()| lost)
         };
         let not_kept = |why: String| match self.how.rescue {
@@ -537,7 +446,7 @@ impl Export<'_> {
             return Err(bad(&lost, not_kept));
         }
         let out = (self.create)(to).map_err(Failed::Host)?;
-        let mut lost = self.lost();
+        let mut lost = self.judge.lost();
         let f = written(out, |out| {
             lost = whole(out)?;
             match lost.any() {
@@ -560,11 +469,11 @@ impl Export<'_> {
     fn copy(&self, e: &Entry, rescue: bool, lost: &mut Lost, out: &mut dyn Out) -> io::Result<()> {
         let file = (e.inum, &e.inode);
         let mut stepped = Stepped::default();
-        for range in pieces(e.inode.bi_size, self.img.piece()) {
-            match self.img.read(file, range.clone()) {
+        for range in pieces(e.inode.bi_size, self.judge.img.piece()) {
+            match self.judge.img.read(file, range.clone()) {
                 Ok(data) => out.write(&data)?,
                 Err(why) if rescue => {
-                    let (data, missing) = salvage(self.img, file, range, &mut stepped);
+                    let (data, missing) = salvage(self.judge.img, file, range, &mut stepped);
                     if missing != 0 {
                         lost.unread += missing;
                         lost.why.get_or_insert(why);
@@ -577,18 +486,18 @@ impl Export<'_> {
                 }
             }
         }
-        self.suspect(e, lost);
+        self.judge.suspect(e, lost);
         Ok(())
     }
 
     /// A file whose time cannot be set is whole all the same: it is said.
     fn set_time(&self, e: &Entry, f: &File, to: &Path, report: &mut Report<'_>) {
-        let (sec, nsec) = self.img.time(e.inode.bi_mtime);
+        let (sec, nsec) = self.judge.img.time(e.inode.bi_mtime);
         match host_time(sec, nsec) {
             Some(t) => {
                 if let Err(why) = f.set_modified(t) {
                     report.unwritten(
-                        &below(self.at, &e.path),
+                        &below(self.judge.at, &e.path),
                         format_args!("exported, but its time could not be set: {why}"),
                     );
                 }
@@ -676,6 +585,7 @@ mod tests {
     use super::*;
     use crate::damage::ADVICE;
     use crate::ended;
+    use crate::judge::DOUBTFUL_NAMES;
     use crate::out::create;
     use crate::test_tree::{PIECE, Scratch, TestTree, disk_with};
     use std::cell::RefCell;

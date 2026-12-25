@@ -18,6 +18,9 @@ Reads a bcachefs image file, read-only.
   bcw cat [limit] <image> <path>      a file's contents, to stdout
   bcw export [limit] [--rescue [--all]] <image> <dir> [path]
                                       the tree below path (default: all), into dir
+  bcw check [--list FILE] <image> [path]
+                                      read every file below path (default: all)
+                                      and say whether they are whole
   bcw subvolumes <image>              every subvolume and snapshot: ID, flags,
                                       the subvolume it was made from, the one
                                       it lives in, and its path
@@ -45,6 +48,14 @@ could not be read; one that cannot be verified is photo.unverified.jpg. The exit
 code stays 6. bcw repairs nothing: copy a dying disk with ddrescue first, then
 give bcw the copy.
 A large file that export was writing when it was killed is NAME.incomplete too.
+
+check tells what export would skip and copies nothing: it reads each file, and the
+part of the index that leads to it, and ends with how many are whole, damaged, or
+cannot be verified. It names those that are not whole as export does; --list FILE
+makes a new file with all of them (empty if there are none). All subvolumes and
+snapshots are read: a file that is in several counts, and is read, once in each. It
+does not check free space, second copies, what no file leads to, or symlinks. It
+writes nothing else, so names that Windows cannot hold and large files do not stop it.
 
 An encrypted filesystem's passphrase is asked for on the console, or read as one
 line from a pipe or file on stdin; --passphrase-file reads it from FILE.
@@ -92,6 +103,12 @@ pub enum Command {
         rescue: bool,
         all: bool,
     },
+    Check {
+        source: Source,
+        path: Vec<Vec<u8>>,
+        /// A new file for all that is named.
+        list: Option<PathBuf>,
+    },
     Subvolumes {
         source: Source,
     },
@@ -127,9 +144,13 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
     };
     let cmd = cmd.to_str().unwrap_or("");
     let limited = matches!(cmd, "cat" | "export");
-    let reads_image = matches!(cmd, "show-super" | "list" | "cat" | "export" | "subvolumes");
+    let reads_image = matches!(
+        cmd,
+        "show-super" | "list" | "cat" | "export" | "check" | "subvolumes"
+    );
     let (mut recursive, mut rescue, mut all) = (false, false, false);
-    let (mut max_output, mut passphrase_file) = (DEFAULT_MAX_OUTPUT, None);
+    let mut max_output = DEFAULT_MAX_OUTPUT;
+    let (mut passphrase_file, mut list) = (None, None);
     let mut args = rest.iter();
     let mut rest: Vec<&OsString> = Vec::new();
     while let Some(a) = args.next() {
@@ -149,6 +170,10 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
                     .next()
                     .ok_or_else(|| usage("--passphrase-file needs a file"))?;
                 passphrase_file = Some(PathBuf::from(file));
+            }
+            Some("--list") if cmd == "check" => {
+                let file = args.next().ok_or_else(|| usage("--list needs a file"))?;
+                list = Some(PathBuf::from(file));
             }
             Some(s) if s.starts_with('-') => return Err(usage(format!("unknown option {a:?}"))),
             _ => rest.push(a),
@@ -185,12 +210,16 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
             rescue,
             all,
         }),
+        ("check", 1 | 2) => Ok(Command::Check {
+            source: source(),
+            path: path(1)?,
+            list,
+        }),
         ("subvolumes", 1) => Ok(Command::Subvolumes { source: source() }),
         ("version" | "--version", 0) => Ok(Command::Version),
         ("help" | "--help" | "-h", _) => Ok(Command::Help),
-        ("show-super" | "list" | "cat" | "export" | "subvolumes" | "version", _) => {
-            Err(usage(format!("wrong number of arguments for {cmd}")))
-        }
+        ("version", _) => Err(usage("wrong number of arguments for version")),
+        _ if reads_image => Err(usage(format!("wrong number of arguments for {cmd}"))),
         _ => Err(usage(format!("unknown command {cmd:?}"))),
     }
 }
@@ -282,6 +311,22 @@ mod tests {
                 ..
             })
         ));
+        assert_eq!(
+            parsed(&["check", "a.img"]),
+            Ok(Command::Check {
+                source: image("a.img"),
+                path: vec![],
+                list: None
+            })
+        );
+        assert_eq!(
+            parsed(&["check", "a.img", "--list", "bad.txt", "/d"]),
+            Ok(Command::Check {
+                source: image("a.img"),
+                path: vec![b"d".to_vec()],
+                list: Some("bad.txt".into())
+            })
+        );
         let alone = parsed(&["export", "--all", "a.img", "out"]).unwrap_err();
         assert_eq!(alone.class, Class::Usage);
         assert!(alone.msg.starts_with("--all needs --rescue: "));
@@ -295,6 +340,7 @@ mod tests {
                 | Command::List { source, .. }
                 | Command::Cat { source, .. }
                 | Command::Export { source, .. }
+                | Command::Check { source, .. }
                 | Command::Subvolumes { source },
             ) => source.passphrase_file,
             _ => None,
@@ -304,6 +350,7 @@ mod tests {
             &["list", "a.img", "--passphrase-file", "p"],
             &["cat", "--passphrase-file", "p", "a.img", "f"],
             &["export", "a.img", "--passphrase-file", "p", "out"],
+            &["check", "--passphrase-file", "p", "a.img"],
             &["subvolumes", "--passphrase-file", "p", "a.img"],
         ] {
             assert_eq!(file(a), Some("p".into()), "{a:?}");
@@ -352,6 +399,12 @@ mod tests {
             &["cat", "--all", "a.img", "p"],
             &["cat", "a.img", "a/../b"],
             &["cat", "a.img", "bad\\q"],
+            &["check"],
+            &["check", "a.img", "d", "x"],
+            &["check", "a.img", "--list"],
+            &["check", "--rescue", "a.img"],
+            &["check", "--no-limit", "a.img"],
+            &["list", "--list", "f", "a.img"],
             &["version", "x"],
             &["subvolumes"],
             &["subvolumes", "a.img", "/x"],

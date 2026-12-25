@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0
-//! bcw, the winbcachefs image reader: `show-super`, `list`, `cat`, `export`
-//! and `subvolumes` on a bcachefs image file, read-only, through bcachefs's own
+//! bcw, the winbcachefs image reader: `show-super`, `list`, `cat`, `export`,
+//! `check` and `subvolumes` on a bcachefs image file, read-only, through bcachefs's own
 //! `fs/`. Every failure is an error with a stable exit code
 //! (`bcw_core::error::Class`), never a panic of ours.
 
+mod check;
 pub mod damage;
 mod doubt;
 mod ending;
 pub mod engine;
 mod export;
+mod judge;
 mod lost;
 mod origin;
 mod out;
@@ -24,6 +26,7 @@ use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::cli::{self, Command, Source};
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::{Entry, Kind};
+use check::check;
 use engine::Image;
 use export::{How, export};
 use out::create;
@@ -112,6 +115,9 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
                 all,
             };
             export(img, &create, &path, &dir, how, report)
+        }),
+        Command::Check { source, path, list } => reading(&source, err, |img, report| {
+            check(img, &create, &path, list.as_deref(), report)
         }),
         Command::Subvolumes { source } => reading(&source, err, |img, _| {
             for s in img.subvolumes()? {

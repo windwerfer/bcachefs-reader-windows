@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
-//! The last words of an export: short, with numbers instead of names. Each
+//! The last words of an export or a check: short, with numbers instead of names. Each
 //! entry was named when it was met, and is in the list.
 
 use crate::damage::{ADVICE, State, give_all};
 
-/// The good files of an export: those left out were not asked for.
+/// The good files of an export: those left out were not asked for. A check has
+/// only the first two, and copies none.
 #[derive(Default, Clone, Copy)]
 pub struct Good {
     pub copied: u64,
@@ -13,7 +14,7 @@ pub struct Good {
     pub left_out: u64,
 }
 
-/// What an export came to.
+/// What an export or a check came to.
 #[derive(Default)]
 pub struct Ending {
     pub good: Good,
@@ -38,6 +39,8 @@ pub struct Ending {
     /// Where it stopped early.
     pub stopped: Option<String>,
     pub rescue: bool,
+    /// It is a check's.
+    pub check: bool,
 }
 
 /// @n of something: @one, or @many.
@@ -48,6 +51,15 @@ fn count(n: u64, one: &str, many: &str) -> String {
 /// How many there are of a kind, and what one and what many are called.
 type Kind = (u64, &'static str, &'static str);
 
+/// A line in @text for each of @kinds that there are any of.
+fn lines(kinds: impl IntoIterator<Item = Kind>, text: &mut String) {
+    for (n, one, many) in kinds {
+        if n != 0 {
+            *text += &format!("\n  {}", count(n, one, many));
+        }
+    }
+}
+
 impl Ending {
     fn any_lost(&self) -> bool {
         self.damaged + self.unverified + self.folders + self.unwritten + self.too_large != 0
@@ -55,6 +67,9 @@ impl Ending {
 
     /// It in words, of an image in this @state. @why is what stopped it.
     pub fn text(&self, state: State, why: &str) -> String {
+        if self.check {
+            return self.of_a_check(state);
+        }
         let copied = count(self.good.copied, "file copied", "files copied");
         let mut text = match (&self.stopped, state) {
             (Some(path), _) => {
@@ -79,14 +94,7 @@ impl Ending {
         if !whole && self.good.copied != 0 {
             text += &format!("\n  {copied}");
         }
-        if self.good.unchecked != 0 {
-            text += "\n  ";
-            text += &count(
-                self.good.unchecked,
-                "file has no checksum, so damage in it cannot be noticed.",
-                "files have no checksums, so damage in them cannot be noticed.",
-            );
-        }
+        self.without_checksums(&mut text);
         let disk_missing = matches!(state, State::DiskMissing(..));
         self.lost(disk_missing, &mut text);
         if self.good.left_out != 0 {
@@ -114,13 +122,7 @@ impl Ending {
                 "symlinks or special files left out: not supported yet",
             );
         }
-        match &self.list {
-            Some(Ok(name)) => text += &format!("\n  (list: {name})"),
-            Some(Err(why)) => {
-                text += &format!("\n  (the list of them could not be written: {why})");
-            }
-            None => {}
-        }
+        self.where_the_list_is(&mut text);
         if disk_missing {
             text += &format!("\n{} Then export again into an empty folder.", give_all());
             return text;
@@ -145,6 +147,76 @@ impl Ending {
         text
     }
 
+    /// The words of a check. It read files and what leads to them, so it calls no
+    /// disk healthy.
+    fn of_a_check(&self, state: State) -> String {
+        let files = count(self.good.copied, "file", "files");
+        let mut text = match state {
+            State::Damaged => "Check finished: the image is damaged.".into(),
+            State::DiskMissing(given, disks) => format!(
+                "Check finished, but a disk of this file system is missing ({given} of {disks} \
+                 given)."
+            ),
+            State::Healthy if self.any_lost() => "Check finished: damage was found.".into(),
+            State::Healthy => format!("Check finished: no damage found in {files}."),
+        };
+        let bad = state != State::Healthy || self.any_lost();
+        if bad && self.good.copied != 0 {
+            text += &format!("\n  {files} whole");
+        }
+        self.without_checksums(&mut text);
+        let kinds = match state {
+            State::DiskMissing(..) => vec![(
+                self.damaged + self.unverified,
+                "file that cannot be read, or not be verified",
+                "files that cannot be read, or not be verified",
+            )],
+            _ => vec![
+                (self.damaged, "damaged file", "damaged files"),
+                (
+                    self.unverified,
+                    "file that cannot be verified: it is probably fine, but the index that leads \
+                     to it is damaged",
+                    "files that cannot be verified: they are probably fine, but the index that \
+                     leads to them is damaged",
+                ),
+            ],
+        };
+        let others = (
+            self.unsupported,
+            "symlink or special file was not checked",
+            "symlinks or special files were not checked",
+        );
+        let kinds = kinds.into_iter().chain(self.other_kinds());
+        lines(kinds.chain([others]), &mut text);
+        self.where_the_list_is(&mut text);
+        match state {
+            State::DiskMissing(..) => text += &format!("\n{} Then check again.", give_all()),
+            _ if bad => text += &format!("\n{ADVICE}"),
+            _ => {}
+        }
+        text
+    }
+
+    fn without_checksums(&self, text: &mut String) {
+        let kind = (
+            self.good.unchecked,
+            "file has no checksum, so damage in it cannot be noticed.",
+            "files have no checksums, so damage in them cannot be noticed.",
+        );
+        lines([kind], text);
+    }
+
+    fn where_the_list_is(&self, text: &mut String) {
+        match &self.list {
+            Some(Ok(name)) => *text += &format!("\n  (list: {name})"),
+            Some(Err(why)) => {
+                *text += &format!("\n  (the list of them could not be written: {why})");
+            }
+            None => {}
+        }
+    }
+
     /// A line for each kind of what is not there, or not known to be good. With a
     /// @disk_missing nobody can tell what is damaged and what is only there.
     fn lost(&self, disk_missing: bool, text: &mut String) {
@@ -152,11 +224,7 @@ impl Ending {
             true => self.without_a_disk(),
             false => self.damaged_kinds(),
         };
-        for (n, one, many) in kinds.into_iter().chain(self.other_kinds()) {
-            if n != 0 {
-                *text += &format!("\n  {}", count(n, one, many));
-            }
-        }
+        lines(kinds.into_iter().chain(self.other_kinds()), text);
     }
 
     fn without_a_disk(&self) -> Vec<Kind> {
@@ -518,6 +586,92 @@ mod tests {
              (the list of them could not be written: full)\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy."
+        );
+    }
+
+    #[test]
+    fn an_undamaged_disk_is_checked_in_one_line() {
+        let mut end = Ending {
+            good: copied(1200),
+            check: true,
+            ..Ending::default()
+        };
+        assert_eq!(
+            end.text(State::Healthy, ""),
+            "Check finished: no damage found in 1200 files."
+        );
+        (end.good.copied, end.good.unchecked, end.unsupported) = (1, 1, 2);
+        assert_eq!(
+            end.text(State::Healthy, ""),
+            "Check finished: no damage found in 1 file.\n  \
+             1 file has no checksum, so damage in it cannot be noticed.\n  \
+             2 symlinks or special files were not checked"
+        );
+    }
+
+    #[test]
+    fn r1_r3_a_check_ends_with_both_numbers_and_what_to_do() {
+        let mut end = Ending {
+            good: copied(1195),
+            damaged: 5,
+            unverified: 30000,
+            folders: 1,
+            check: true,
+            ..Ending::default()
+        };
+        const REST: &str = "\n  1195 files whole\n  \
+             5 damaged files\n  \
+             30000 files that cannot be verified: they are probably fine, but the index that \
+             leads to them is damaged\n  \
+             1 folder that may hold more files than were found\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy.";
+        for (state, first) in [
+            (State::Damaged, "Check finished: the image is damaged."),
+            (State::Healthy, "Check finished: damage was found."),
+        ] {
+            assert_eq!(end.text(state, ""), format!("{first}{REST}"));
+        }
+        end.list = listed();
+        assert!(
+            end.text(State::Damaged, "")
+                .contains("found\n  (list: bcw-skipped.txt)\nRescue")
+        );
+    }
+
+    #[test]
+    fn r1_a_check_of_a_damaged_image_says_so_though_every_file_is_whole() {
+        let end = Ending {
+            good: copied(2),
+            check: true,
+            ..Ending::default()
+        };
+        assert_eq!(
+            end.text(State::Damaged, ""),
+            "Check finished: the image is damaged.\n  2 files whole\n\
+             Rescue your files first, before you use or repair the disk on a Linux computer. \
+             Repair only a copy."
+        );
+    }
+
+    #[test]
+    fn a_check_without_a_disk_calls_no_file_damaged() {
+        let end = Ending {
+            good: copied(3),
+            damaged: 2,
+            unverified: 1,
+            check: true,
+            ..Ending::default()
+        };
+        let joined = if cfg!(windows) { ';' } else { ':' };
+        assert_eq!(
+            end.text(State::DiskMissing(1, 2), ""),
+            format!(
+                "Check finished, but a disk of this file system is missing (1 of 2 given).\n  \
+                 3 files whole\n  \
+                 3 files that cannot be read, or not be verified\n\
+                 Give all its image files together, joined by `{joined}`. Then check again."
+            )
         );
     }
 }

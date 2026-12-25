@@ -5,7 +5,7 @@
 [package]
 name = "bcw"
 version = "0.1.0"
-description = "winbcachefs image reader: show-super, list, cat and export on a bcachefs image file, read-only"
+description = "winbcachefs image reader: show-super, list, cat, export and check on a bcachefs image file, read-only"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-only"
