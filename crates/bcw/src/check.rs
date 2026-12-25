@@ -6,7 +6,7 @@ use crate::host;
 use crate::judge::{Judge, find};
 use crate::out::{Create, removed, written};
 use crate::report::Report;
-use crate::walk::{Entry, Tree, below, host_shown};
+use crate::walk::{Entry, Tree, below, host_shown, shown};
 use bcw_core::error::{Error, Result};
 use bcw_core::listing::Kind;
 use std::collections::HashMap;
@@ -48,7 +48,8 @@ pub fn check(
             _ => report.not_checked(),
         }
     }
-    report.checked(good, |text| {
+    let part = (!path.is_empty()).then(|| shown(path));
+    report.checked(good, part, |text| {
         let (at, out) = list?;
         Some(match written(out, |out| out.write(text.as_bytes())) {
             Ok(_) => Ok(host_shown(at)),
@@ -210,6 +211,21 @@ mod tests {
             assert!(said.starts_with("bcw: not read: /l: damaged: "), "{said}");
             assert!(!said.contains("symlink or special file,"), "{said}");
         }
+    }
+
+    #[test]
+    fn a_check_of_a_part_says_so() {
+        let img = TestTree::new().dir("d").file("d/a", b"1").file("b", b"2");
+        let at = [b"d".to_vec()];
+        let part = |img: &TestTree| ended(|report| check(img, &create, &at, None, report));
+        let said = "bcw: Check finished: no damage found in 1 file below /d.\n";
+        assert_eq!(part(&img), (0, said.into()));
+        let (code, said) = part(&img.file_cut("d/c", b"3", 0));
+        assert_eq!(code, 6);
+        assert!(
+            said.contains("damage was found.\n  only what is below /d was read\n  1 file whole\n"),
+            "{said}"
+        );
     }
 
     #[test]

@@ -41,6 +41,8 @@ pub struct Ending {
     pub rescue: bool,
     /// It is a check's, which alone counts the rest.
     pub check: bool,
+    /// The directory below which it read, if not all.
+    pub part: Option<String>,
     /// Directories whose path Windows cannot hold: not read.
     pub too_long: u64,
     /// Names of files that were read under another one.
@@ -162,9 +164,15 @@ impl Ending {
                  given)."
             ),
             State::Healthy if self.any_lost() => "Check finished: damage was found.".into(),
-            State::Healthy => format!("Check finished: no damage found in {files}."),
+            State::Healthy => match &self.part {
+                Some(part) => format!("Check finished: no damage found in {files} below {part}."),
+                None => format!("Check finished: no damage found in {files}."),
+            },
         };
         let bad = state != State::Healthy || self.any_lost();
+        if let Some(part) = self.part.as_ref().filter(|_| bad) {
+            text += &format!("\n  only what is below {part} was read");
+        }
         if bad && self.good.copied != 0 {
             text += &format!("\n  {files} whole");
         }

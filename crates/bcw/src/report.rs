@@ -296,16 +296,19 @@ impl<'a> Report<'a> {
         });
     }
 
-    /// A check came to its end, with these @good files. @write_list gets the text of
+    /// A check came to its end, of all or of what is below the directory @part, with
+    /// these @good files. @write_list gets the text of
     /// the list, which can be empty, and gives its name, if one is wanted.
     pub fn checked(
         &mut self,
         good: Good,
+        part: Option<String>,
         write_list: impl FnOnce(&str) -> Option<std::result::Result<String, String>>,
     ) {
         let kept = self.kept.take().unwrap_or_default();
         self.ending = Some(Ending {
             list: write_list(&kept.text(None)).filter(|l| l.is_err() || kept.any()),
+            part,
             ..self.numbers(good)
         });
     }
