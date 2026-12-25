@@ -130,6 +130,18 @@ case_refused() {
   run "$bad" "$work/7-space.log" -NeedGB 1000000
   want "$work/7-space.log" '^There are [0-9]+ GB free on the drive of .*Free some space and start again' '^RESULT: FAIL'
 
+  step "a second start while the first one runs: no result, neither shown nor written"
+  bad=$(copy second)
+  mkdir -p "$SCRATCH"
+  exec 9>"$SCRATCH/lock"
+  flock 9
+  run "$bad" "$work/7-second.log"
+  exec 9>&-
+  want "$work/7-second.log" '^The kit already runs in another window'
+  [[ $code -eq 1 ]] || fail "a second start ended with $code"
+  if grep -q '^RESULT' "$work/7-second.log" || compgen -G "$bad/bcw-result-*" >/dev/null; then fail "a second start said a result"; fi
+  rm -r "$SCRATCH"
+
   step "a program that cannot start; one that is gone"
   echo "not a program" >"$work/none.exe"
   bad=$(copy none)

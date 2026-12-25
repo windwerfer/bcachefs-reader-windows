@@ -488,9 +488,9 @@ try {
 $result = if (-not $Script:Failed.Count) { 'RESULT: PASS' }
 elseif ($Script:SecondClean) { "RESULT: FAIL, but clean in a second run ($($Script:Failed -join ', '))" }
 else { "RESULT: FAIL ($($Script:Failed -join ', '))" }
-Say ''
-Say $result
 if ($Out) {
+    Say ''
+    Say $result
     $places = @(, @($Here, 'KIT')) + @(, @($ScratchRoot, 'SCRATCH')) + @(, @("$env:USERPROFILE", 'USERPROFILE'))
     $text = Hide-Personal ($Script:Report -join "`r`n") $places @("$env:USERNAME", "$env:COMPUTERNAME")
     $head = "winbcachefs, the run of one kit. Finished $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')). Names of the user and the PC are left out."
