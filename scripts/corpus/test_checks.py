@@ -44,6 +44,23 @@ def answer(code, out=b"", err=b"", files=None, sha=None):
     return Answer(code, out, err, sha or corpus.sha(out), files or {})
 
 
+def checked(a, whole=None):
+    """What `bcw check` says where a plain export's answer is @a, with @whole files if not all those written."""
+    if whole is None:
+        whole = sum(not corpus.is_list(a, f) for f in a.files)
+    text = a.stderr
+    for old, new in ((rb"(?s)bcw: Export finished\. .*", b""), (rb"files? skipped", b"files"),
+                     (rb"(symlinks? or special files?) left out: .*", rb"\1 were not checked"),
+                     (rb"  \(list: .*\n", b""), (rb"\d+ files? copied", b"%d files whole" % whole),
+                     (rb"To save what can be read .*\n", b""), (rb"Export finished with errors", b"Check finished: damage was found"),
+                     (rb"Export finished, but the", b"Check finished: the")):
+        text = re.sub(old, new, text)
+    if a.returncode == 0:
+        text += b"\n" if text and not text.endswith(b"\n") else b""
+        text += b"bcw: Check finished: no damage found in %d files.\n" % whole
+    return answer(a.returncode, err=text)
+
+
 class World:
     """The images `bti build` left in @work (fakebti.build): each program answers as bcw or the oracle
     would; @flaw(who, args, imgs, answer) may change an answer."""
@@ -62,6 +79,12 @@ class World:
         return self.flaw(who, args, imgs, a) if self.flaw else a
 
     def reply(self, who, args, imgs, key, places):
+        if args == corpus.CHECK:
+            a = self.reply(who, corpus.EXPORT, imgs, key, places)
+            if a.returncode != Exit.NAME:
+                return checked(a)
+            m = corpus.read_manifest(os.path.join(self.work, self.images[imgs[0]], "manifest.tsv"))
+            return checked(answer(0), sum(e["kind"] == "f" for e in m.values()))
         what = self.images[imgs[0]]
         if what in corpus.REFUSALS:
             code, msg, _ = corpus.REFUSALS[what]
@@ -255,6 +278,14 @@ class CheckImages(unittest.TestCase):
         failure, = (f for f in t.failures if f.startswith("drop-subvol"))
         self.assertIn("drop-subvol: export: exit 6 (native 6), want 6; files unlike native's: [b'bcw-skipped.txt']; ", failure)
 
+    def test_a_check_that_misses_a_file_with_a_name_windows_cannot_hold(self):
+        def flaw(who, args, imgs, a):
+            if args == corpus.CHECK:
+                a.stderr = re.sub(rb"found in \d+", b"found in 1", a.stderr)
+            return a
+        failure, = self.flawed(flaw, hash_match=6)
+        self.assertRegex(failure, "^names: check: exit 0, want 0 and [0-9]+ files: ")
+
     def test_the_passphrase_in_an_answer(self):
         def flaw(who, args, imgs, a):
             if who == "native" and a.returncode == Exit.OPEN:
@@ -301,6 +332,58 @@ class CheckImages(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(corpus.report(t, {"images": 3}), 1)
         self.assertEqual(out.getvalue(), "images 3, checks 2, passes 1\nFAIL: broken\n")
+
+
+class CheckAgrees(unittest.TestCase):
+    """disagreement() between an export and `bcw check`."""
+    LINES = b"bcw: not read: /b: damaged: EIO\nbcw: not verified: /c: names"
+    BAD = answer(Exit.READ, files={b"a": "1", corpus.SKIPPED: "2"}, err=LINES + (
+        b"\nbcw: Export finished with errors.\n  1 file copied\n  1 damaged file skipped\n"
+        b"  1 file skipped that cannot be verified: it is probably fine\n"
+        b"  2 symlinks or special files left out: not supported yet\n  (list: bcw-skipped.txt)\nadvice\n"))
+    WHOLE = answer(0, files={b"a": "1", b"b": "2"}, err=b"bcw: Export finished. 2 files copied.\n")
+
+    def test_the_same_in_other_words(self):
+        for a in (self.BAD, self.WHOLE, answer(0, err=b"bcw: Export finished. 0 files copied.\n"),
+                  answer(Exit.OPEN, err=b"bcw: refused\n")):
+            self.assertEqual(corpus.disagreement(a, checked(a)), [])
+
+    def test_each_difference_is_told(self):
+        good, bad = checked(self.WHOLE), checked(self.BAD)
+        for a, c, what in (
+                (self.BAD, good, "exit 0, the export's 6"),
+                (self.WHOLE, answer(0), "it does not say how it ended"),
+                (self.WHOLE, checked(self.WHOLE, 1), "it counts [1, 0, "),
+                (self.WHOLE, answer(0, err=good.stderr, files={b"x": "1"}), "something was written"),
+                (self.BAD, answer(6, err=bad.stderr.replace(b"/b", b"/d")), "it says [b'bcw: not read: /d: damaged: EIO'], "),
+                (self.BAD, answer(6, err=bad.stderr.replace(b"1 damaged", b"2 damaged")), "it counts [1, 2, 1, "),
+                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 1], ")):
+            self.assertIn(what, "; ".join(corpus.disagreement(a, c)))
+
+    def test_what_only_the_target_refuses(self):
+        for code in (Exit.NAME, Exit.TOO_BIG):
+            for got, wrong in ((0, []), (Exit.READ, []), (Exit.OPEN, ["exit 4"])):
+                self.assertEqual(corpus.disagreement(answer(code), answer(got)), wrong)
+        # of a damaged image a file past the limit is left out, but checked
+        a = answer(6, files={b"a": "1"}, err=b"bcw: too large: /b: 9\nbcw: Export\n  1 file copied\n"
+                                              b"  1 file left out because of the output limit\n")
+        for words, wrong in ((b"  2 files whole\n", 0), (b"  1 file whole\n  1 damaged file\n", 0), (b"  1 file whole\n", 1)):
+            self.assertEqual(len(corpus.disagreement(a, answer(6, err=words))), wrong)
+
+    def test_it_is_asked_after_each_plain_export(self):
+        asked, t = [], corpus.Tally()
+
+        def program(args, imgs, key, timeout, **places):
+            asked.append((args, key))
+            return checked(self.WHOLE) if args == corpus.CHECK else self.WHOLE
+        p = corpus.Checked(program, t)
+        for args in (corpus.LIST, corpus.EXPORT, corpus.RESCUE):
+            self.assertIs(p(args, ["d/a.img"], b"key", out="out"), self.WHOLE)
+        self.assertEqual(asked, [(a, b"key") for a in (corpus.LIST, corpus.EXPORT, corpus.CHECK, corpus.RESCUE)])
+        self.assertEqual((t.checks, t.failures), (1, []))
+        corpus.Checked(lambda *a, **kw: self.BAD if a[0] == corpus.EXPORT else checked(self.WHOLE), t)(corpus.EXPORT, ["d/a.img"])
+        self.assertEqual(len(t.failures), 1)
+        self.assertTrue(t.failures[0].startswith("bcw check: a.img: exit 0, the export's 6; "))
 
 
 class CmdCheck(unittest.TestCase):

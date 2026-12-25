@@ -17,7 +17,8 @@ manifest.py (schema v1) is imported, to read manifests.
         answer must not end with exit 0; and copies with damaged files (v1.40-plain too): all but those must
         be given, and those named; with the unclean row, copies that replay several journal entries, one
         of them damaged, and filesystems whose format was killed early, which are not damaged; with FIXTURE,
-        a filesystem not shut down after a snapshot, which must read as Linux recovers it. bti's
+        a filesystem not shut down after a snapshot, which must read as Linux recovers it. After each
+        plain export by EXE, of whatever image or copy, `bcw check` must judge as it did. bti's
         self-checks of each image (index.json) count as checks. Every image must be unchanged by the reads.
         Write the counts to RESULTS (TOML). Exit 1 on any difference.
         WRITER (lib.sh build_writer) writes the rows the pure oracle cannot write; without it they are
@@ -194,6 +195,7 @@ REFUSALS = {
 DAMAGED_BASE = "snapshots"
 IMGS, OUT = "{imgs}", "{out}"
 LIST, EXPORT, SUBVOLUMES = ["list", "-R", IMGS], ["export", IMGS, OUT], ["subvolumes", IMGS]
+CHECK = ["check", IMGS]
 RESCUE = ["export", "--rescue", "--all", IMGS, OUT]
 RESCUE_ONLY = ["export", "--rescue", IMGS, OUT]  # what EXPORT skips
 DAMAGED = {
@@ -557,6 +559,71 @@ def windows(exe):
     return Program([exe], ";") if ON_WINDOWS else Wine(exe)
 
 
+# What is counted at the end of an export, and how a check says it
+COUNTED = [
+    (rb"damaged files? skipped", rb"damaged files?"),
+    (rb"files? skipped that cannot be verified: .*", rb"files? that cannot be verified: .*"),
+    (rb"files? skipped that cannot be read, or not be verified", rb"files? that cannot be read, or not be verified"),
+    (rb"folders? that may hold more files than were found",) * 2,
+    (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
+    (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files? w(?:as|ere) not checked"),
+]
+WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
+JUDGED = rb"(?m)^bcw: (?:not read|not verified|note|the image is) ?.*$"  # what both say in the same words
+
+
+def whole_files(a):
+    """How many files the check @a calls whole; 0 if it says nothing of that."""
+    m = re.search(WHOLE, a.stderr)
+    return int(m[1] or m[2]) if m else 0
+
+
+def disagreement(export, check):
+    """What the answer @check, `bcw check`'s, says otherwise than @export, that of a plain export of the same image. An
+    export also ends for the target's sake: a name Windows cannot hold, or the output limit."""
+    if export.returncode in (Exit.NAME, Exit.TOO_BIG):
+        return [] if check.returncode in (0, Exit.READ) else ["exit %d" % check.returncode]
+    wrong = []
+    if check.returncode != export.returncode:
+        wrong.append("exit %d, the export's %d" % (check.returncode, export.returncode))
+    if check.stdout or check.files:
+        wrong.append("something was written")
+    if check.returncode == 0 and re.search(WHOLE, check.stderr) is None:
+        wrong.append("it does not say how it ended")
+
+    def number(a, words):
+        m = re.search(rb"(?m)^  (\d+) %s\r?$" % words, a.stderr)
+        return int(m[1]) if m else 0
+    want = [sum(not is_list(export, f) for f in export.files), *(number(export, words) for words, _ in COUNTED)]
+    got = [whole_files(check), *(number(check, words) for _, words in COUNTED)]
+    large = number(export, rb"files? left out because of the output limit")
+    if large:  # the check has read them: they are of any kind
+        want, got = [sum(want[:4]) + large], [sum(got[:4])]
+    else:
+        said, says = (re.findall(JUDGED, a.stderr) for a in (export, check))
+        if said != says:
+            wrong.append("it says %s, the export %s" % (sorted(set(says) - set(said))[:3], sorted(set(said) - set(says))[:3]))
+    if want != got:
+        wrong.append("it counts %s, the export %s" % (got, want))
+    return wrong
+
+
+class Checked:
+    """@program, bcw; after each plain export that it is asked for, whatever the image, its `check` must agree."""
+    def __init__(self, program, t):
+        self.program, self.t = program, t
+
+    def command(self, *args, **places):
+        return self.program.command(*args, **places)
+
+    def __call__(self, args, imgs, key=b"", timeout=600, **places):
+        a = self.program(args, imgs, key, timeout, **places)
+        if args == EXPORT:
+            wrong = disagreement(a, self.program(CHECK, imgs, key, timeout))
+            self.t.check(not wrong, "bcw check: %s: %s" % (os.path.basename(imgs[0]), "; ".join(wrong)))
+        return a
+
+
 def programs(oracle, native, exe):
     return Programs(Program([oracle]), Program([native], ":"), windows(exe), True)
 
@@ -648,6 +715,9 @@ def check_data(t, row, imgs, m, listing, p, work):
         refused = t.check(we.returncode == Exit.NAME and not os.path.exists(out),
                           "%s: export should refuse with exit %d and write nothing: exit %d"
                           % (row, Exit.NAME, we.returncode))
+        wc = p.windows(CHECK, imgs, secret(row))
+        good &= t.check(wc.returncode == 0 and whole_files(wc) == len(files), "%s: check: exit %d, want 0 and %d files: %s"
+                        % (row, wc.returncode, len(files), wc.stderr[-300:]))
         for f in files:
             good &= cat_both(t, row, imgs, p, f, m[f]["sha256"])
         return good, refused
@@ -1840,6 +1910,7 @@ def cmd_check(work, oracle, native, exe, results, writer=None, fixture=None, pro
         print("%-14s BLOCKED: %s" % (row, why))
     t = Tally()
     p = programs(oracle, native, exe)
+    p = p._replace(windows=Checked(p.windows, t))
     counts = check_images(t, built, p, work)
     counts["lost_data"] = check_losses(t, built, p, work, fixture)
     counts["checks"], counts["passes"] = t.checks, t.passes

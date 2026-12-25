@@ -1,6 +1,6 @@
 # Test image contract
 
-> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-25 · **Change:** minor (`check-hostile` checks its list and says of a second run; before that: the bundle has every on-disk version and codec, and can carry the hostile run, `check-hostile`; before that: the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-25 · **Change:** minor (`bcw check` must judge as `export` does; before that: `check-hostile` checks its list and says of a second run; before that: the bundle has every on-disk version and codec, and can carry the hostile run, `check-hostile`; before that: the advice at the end of an export of a damaged image; before that: `hostile` and a torn newest journal entry; a filesystem not shut down after a snapshot; a superblock the open repairs; a link repaired; files without checksums, one of two images, and what is missing past 100 names; the new end of an export and its list; an inode that says something else than its extents; the codec samples made again by a script; damaged files: nothing without a flag, all but the damaged extents with `--rescue`; decision 2026-12-22) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft
 
 How corpus images are made, stored, pinned and compared. winbcachefs is
 judged against real bcachefs images and the **Linux build of the same engine as the oracle for the
@@ -103,6 +103,11 @@ shown, Wine and Linux alike, and leave the image unchanged:
 | `unknown-incompat`, `unknown-incompat-hi` | incompatible feature bit 62, bit 64 | exit 4, "incompatible feature bit 62" / "64" |
 | `clean-bit-cleared` | the clean flag cleared on a cleanly written image (its journal is empty, so the btree roots are gone) | exit 6, a read error; before 2026-12-06 this hung (recovery went read-write in memory and the allocator waited forever) |
 | `scrypt-huge` | the crypt field's N 2^40, on `encrypted` | exit 4, "scrypt parameters" |
+
+After each `export IMAGE DIR` that `check` asks `bcw.exe` for, of every image row, refusal and damaged copy, those below too, it asks for
+`bcw check IMAGE`: the same exit code, the same lines about the files that are not whole, as many whole files as the export wrote, and
+the same numbers of all other kinds. Two answers of an export are only the target's: a name Windows cannot hold (`names`: `bcw check` exits 0 and counts every
+file) and the output limit (a file left out for it is read, and may be whole or not). The bundle's checks do not ask this, but for `names`.
 
 Every row's image files are hashed before and after the reads: any change fails the run (W8,
 SAFE-1). Manifests of more than 500 entries are committed as their sha256 (`<row>.sha256`).
@@ -304,3 +309,4 @@ upstream SHA, our SHA. Wine results never count toward the WinFsp or device rows
 | 2026-12-24 | minor | The bundle also has the on-disk versions 1.0 to 1.33 and, with a corpus writer, lz4 and gzip; its Linux answers come from a release build (decision 2026-12-22: "W7 is `yes` when all 640 hostile variants pass on the real PC", point 3) |
 | 2026-12-24 | minor | The bundle can carry the hostile run: `hostile.tsv`, `hostile.json` and `check-hostile`, judged as `hostile` is and compared with bcw on Linux (same decision, and "W7 also asks that damage never looks like success") |
 | 2026-12-25 | minor | `check-hostile`: the list is checked against `hostile.json`, `bundle.json` and the number 640, results of another computer do not count, a write to a truncated or torn copy is found, `--rerun`, an end after three crashes or hangs in a row (AGENTS.md 1.5; the owner's rule that a first finding stays) |
+| 2026-12-25 | minor | `check` asks `bcw check` after each plain export, and it must judge as the export did (decision "2026-12-23: damaged files, the same on Windows, Android and macOS": `bcw check`; no promise changed) |
