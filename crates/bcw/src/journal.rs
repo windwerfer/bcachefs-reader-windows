@@ -2,30 +2,19 @@
 //! What the journal of an open filesystem says of how it was left.
 
 use crate::damage::devices_given;
+use crate::left::Left;
 use bcachefs_kernel::btree::journal_overlay::JournalPtr;
 use bcachefs_kernel::c;
 use bcachefs_kernel::errcode::BchError;
-use bcachefs_kernel::format::{CsumType, Jset};
-use bcachefs_kernel::fs::Fs;
+use bcachefs_kernel::format::{CsumType, Jset, SbFieldClean};
+use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::os::bio::{Bio, BioBox, BioSubmit, Buffer, IoBuf, io_buf};
-use bcachefs_kernel::sb::members::{DevIoRef, DevReadRefKind};
+use bcachefs_kernel::sb::members::{DevIoRef, DevReadRefKind, sb_member};
 use bcachefs_kernel::util::alloc::Flags;
 use bcachefs_kernel::util::vstructs::{Head, SelfSized, Unvalidated, cast_plain, cast_plain_mut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::offset_of;
 use std::ops::Range;
-
-/// How the last computer that wrote to a filesystem left it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Left {
-    #[default]
-    ShutDown,
-    /// Not shut down: what was not flushed is gone, and nothing says what it was.
-    InUse,
-    /// Besides, a flush is there that is newer than all that is replayed, and is
-    /// not whole: the state before it is what is read.
-    CutOff,
-}
 
 /// What replaying the journal in memory went by.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -65,8 +54,19 @@ impl Journal {
     }
 }
 
-/// The journal's part of @fs, just opened: a clean filesystem's isn't read.
+/// The journal's part of @fs, just opened.
 pub fn journal(fs: &Fs) -> Journal {
+    if fs.flags.get(FsFlag::clean_recovery) {
+        let left = if used_since_clean(fs) {
+            Left::InUse
+        } else {
+            Left::ShutDown
+        };
+        return Journal {
+            unverified: 0,
+            left,
+        };
+    }
     let Some(keys) = fs.journal_keys_get() else {
         return Journal::default();
     };
@@ -90,6 +90,34 @@ pub fn journal(fs: &Fs) -> Journal {
             .map(|ca| Search::new(fs, &ca, newest).all(&copies))
             .max()
             .unwrap_or(Newer::Nothing)
+    })
+}
+
+/// Whether something was written to @fs after its superblock was marked clean:
+/// the mark is taken away only some seconds after a mount, and a disk pulled out
+/// before has lost what was changed. `fs/` then reads the clean state, not the
+/// journal; the mark says where the journal goes on.
+fn used_since_clean(fs: &Fs) -> bool {
+    let sb = fs.sb_lock();
+    let Some(newest) = sb.sb().field::<SbFieldClean>().map(|c| c.journal_seq.get()) else {
+        return false;
+    };
+    fs.online_members().any(|ca| {
+        let Some(m) = sb_member(sb.sb(), ca.dev_idx.into()) else {
+            return false;
+        };
+        let buckets = ca.with_journal_ring(|r| r.buckets().to_vec());
+        let bucket = m.last_journal_bucket.get() as usize;
+        let at = (m.last_journal_bucket_offset.get() as usize) << 9;
+        let next = (bucket + 1) % buckets.len().max(1);
+        let mut search = Search::new(fs, &ca, newest);
+        [(bucket, at), (next, 0)].into_iter().any(|(bucket, at)| {
+            let Some(mut data) = buckets.get(bucket).and_then(|&b| read_bucket(&ca, b)) else {
+                return false;
+            };
+            let found = data.get_mut(at..).and_then(|place| search.entry(place));
+            found.is_some_and(|(says, _)| says.seq > newest)
+        })
     })
 }
 
@@ -166,14 +194,21 @@ impl<'a> Search<'a> {
         most
     }
 
-    /// What the entry at the start of @place is; None if there is none.
     fn at(&mut self, place: &mut [u8]) -> Option<Newer> {
+        let (says, newer) = self.entry(place)?;
+        let flushed = says.flush && says.seq > self.newest;
+        Some(if flushed { newer } else { Newer::Nothing })
+    }
+
+    /// The entry at the start of @place, and what it is if it is a newer flush;
+    /// None if there is none.
+    fn entry(&mut self, place: &mut [u8]) -> Option<(Says, Newer)> {
         let fs = self.fs;
         let right = |j: &Jset<Unvalidated>| {
             let kind = j.csum_type();
             kind != CsumType::none && kind.valid(fs) && j.checksum(fs) == j.csum
         };
-        let (says, newer) = match look(place, fs.jset_magic(), right) {
+        Some(match look(place, fs.jset_magic(), right) {
             Entry::Nothing => return None,
             Entry::Whole(says) => (says, Newer::Unread),
             Entry::Hidden(says) => (says, Newer::CutOff),
@@ -182,9 +217,7 @@ impl<'a> Search<'a> {
                 self.damaged += 1;
                 (was(place, right).unwrap_or(says), Newer::CutOff)
             }
-        };
-        let flushed = says.flush && says.seq > self.newest;
-        Some(if flushed { newer } else { Newer::Nothing })
+        })
     }
 }
 

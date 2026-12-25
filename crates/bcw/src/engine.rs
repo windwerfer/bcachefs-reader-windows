@@ -5,7 +5,7 @@
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices, without_a_device};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
-use crate::journal::Left;
+use crate::left::{LastUse, Left, last_mount};
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
 use crate::{host, origin, unlock};
@@ -187,9 +187,13 @@ impl Image {
         without_a_device(given, disks)
     }
 
-    /// How the last computer that wrote to it left it.
-    pub fn left(&self) -> Left {
-        self.watch.left()
+    /// How its last use ended, and when that began.
+    pub fn last_use(&self) -> LastUse {
+        let left = self.watch.left();
+        let mounted = (left != Left::ShutDown)
+            .then(|| last_mount(&self.devs, &read_only_opts()))
+            .flatten();
+        LastUse { left, mounted }
     }
 
     /// @r, a read's: whether it met damage noted.

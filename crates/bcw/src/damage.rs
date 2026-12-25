@@ -5,7 +5,8 @@
 //! state is read here, so that no command ends well with an answer that may be
 //! wrong.
 
-use crate::journal::{Journal, Left, journal};
+use crate::journal::{Journal, journal};
+use crate::left::Left;
 use bcachefs_kernel::format::{Btree, JsetEntryType, SbFieldExt};
 use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::journal::read::entry_type;

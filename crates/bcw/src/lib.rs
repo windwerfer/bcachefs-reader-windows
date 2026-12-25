@@ -12,6 +12,7 @@ pub mod engine;
 mod export;
 mod journal;
 mod judge;
+mod left;
 mod lost;
 mod origin;
 mod out;
@@ -31,7 +32,7 @@ use bcw_core::listing::{Entry, Kind};
 use check::check;
 use engine::Image;
 use export::{How, export};
-use journal::Left;
+use left::LastUse;
 use lost::Lost;
 use out::create;
 use report::Report;
@@ -92,7 +93,7 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         Command::ShowSuper { source } => {
             let img = Image::open_super(&source)?;
             write_out(out, img.super_text()?.as_bytes())?;
-            Report::new(err).end(Ok(()), img.missing_disk(), Left::ShutDown)
+            Report::new(err).end(Ok(()), img.missing_disk(), LastUse::default())
         }
         Command::List {
             source,
@@ -146,7 +147,7 @@ fn reading(
     let img = Image::open(source)?;
     let mut report = Report::new(err);
     let done = command(&img, &mut report);
-    report.end(done, img.damage(), img.left())
+    report.end(done, img.damage(), img.last_use())
 }
 
 fn entry(img: &dyn Tree, path: Vec<u8>, inum: SubvolInum, bi: &InodeUnpacked) -> Result<Entry> {
@@ -245,7 +246,7 @@ fn ended(command: impl FnOnce(&mut Report<'_>) -> Result<()>) -> (i32, String) {
     let mut err = Vec::new();
     let mut report = Report::new(&mut err);
     let done = command(&mut report);
-    let done = report.end(done, None, Left::ShutDown);
+    let done = report.end(done, None, LastUse::default());
     let code = exit_code(done, &mut err);
     (code, String::from_utf8_lossy(&err).into_owned())
 }
