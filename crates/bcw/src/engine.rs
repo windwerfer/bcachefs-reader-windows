@@ -5,6 +5,7 @@
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices, without_a_device};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
+use crate::journal::Left;
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
 use crate::{host, origin, unlock};
@@ -161,7 +162,7 @@ impl Image {
         };
         let fs = OpenFs::open(devs.iter().map(|d| d.as_c_str()), &mut opts, key.as_ref())
             .map_err(not_opened)?;
-        let watch = Watch::new(&fs, &devs, &read_only_opts());
+        let watch = Watch::new(&fs);
         Ok(Image {
             fs,
             devs,
@@ -186,9 +187,9 @@ impl Image {
         without_a_device(given, disks)
     }
 
-    /// Whether the journal's newest entry was left out, as after a power cut.
-    pub fn torn(&self) -> bool {
-        self.watch.torn()
+    /// How the last computer that wrote to it left it.
+    pub fn left(&self) -> Left {
+        self.watch.left()
     }
 
     /// @r, a read's: whether it met damage noted.

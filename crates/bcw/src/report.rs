@@ -5,6 +5,7 @@
 use crate::damage::{Damage, State};
 use crate::doubt::Verdict;
 use crate::ending::{Ending, Good};
+use crate::journal::Left;
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::names::shorten;
 use std::fmt::Display;
@@ -15,10 +16,21 @@ use std::io::Write;
 /// writes a line or more for each.
 const MAX_NAMED: u64 = 100;
 
-/// A power cut leaves the last write to the journal half done, and leaving it
-/// out is right; a damaged one looks the same, so it is said and no error.
-const TORN: &str = "note: the last changes before a crash or power cut were incomplete and are \
-                    left out; this is the state just before them.";
+/// What is said of a filesystem that was @left without a shutdown; no error, as
+/// it is no damage. What was saved up to when is not said: a program's changes
+/// can reach the journal long after it saved them. A time that can be relied on
+/// would replace the last sentence.
+fn not_removed_safely(left: Left) -> Option<String> {
+    let last = match left {
+        Left::ShutDown => return None,
+        Left::InUse => "may be lost",
+        Left::CutOff => "were cut off and are lost",
+    };
+    Some(format!(
+        "note: This disk was not removed safely. The last changes {last}; what was saved before \
+         them is not affected."
+    ))
+}
 
 /// The most bytes kept of what an export did not copy, for its list: a
 /// hostile image can have any number of long paths.
@@ -384,13 +396,13 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// The end of a command that came to @done on an image with @damage, or
-    /// whose newest changes were left out (@torn). All there is to say is said,
-    /// but for the last, which is its error; its class is that of @done, else
+    /// The end of a command that came to @done on an image with @damage, or that
+    /// was @left without a shutdown. All there is to say is said, but for the last,
+    /// which is its error; its class is that of @done, else
     /// of what was not written, else of what was not read.
-    pub fn end(&mut self, done: Result<()>, damage: Option<Damage>, torn: bool) -> Result<()> {
-        if damage.is_none() && torn {
-            self.say(TORN);
+    pub fn end(&mut self, done: Result<()>, damage: Option<Damage>, left: Left) -> Result<()> {
+        if let Some(note) = not_removed_safely(left).filter(|_| damage.is_none()) {
+            self.say(&note);
         }
         let state = damage.as_ref().map_or(State::Healthy, Damage::state);
         let class = match &done {
@@ -454,7 +466,7 @@ mod tests {
         let r = report.end(
             done,
             damage.then(|| Damage::of_btrees(&["snapshots"])),
-            false,
+            Left::ShutDown,
         );
         (r, String::from_utf8_lossy(&err).into_owned())
     }
@@ -494,7 +506,7 @@ mod tests {
             text = t.into();
             Ok("list".into())
         });
-        report.end(Ok(()), None, false).unwrap_err();
+        report.end(Ok(()), None, Left::ShutDown).unwrap_err();
         (text, String::from_utf8(err).unwrap())
     }
 
@@ -506,7 +518,7 @@ mod tests {
         report.unwritten("/f", "refused");
         report.ended(GOOD, false, None, |_| Ok("list".into()));
         let e = report
-            .end(Ok(()), Some(Damage::of_btrees(&["inodes"])), false)
+            .end(Ok(()), Some(Damage::of_btrees(&["inodes"])), Left::ShutDown)
             .unwrap_err();
         assert_eq!(e.class, Class::HostIo);
         assert_eq!(
@@ -620,7 +632,7 @@ mod tests {
         report.bad_file("/f", Verdict::Damaged, false, "EIO");
         report.ended(GOOD, false, None, |_| Ok("bcw-skipped.txt".into()));
         let e = report
-            .end(Ok(()), Some(Damage::of_a_missing_device()), false)
+            .end(Ok(()), Some(Damage::of_a_missing_device()), Left::ShutDown)
             .unwrap_err();
         assert_eq!(e.class, Class::Read);
         assert_eq!(e.msg.matches("is missing").count(), 1, "{}", e.msg);
@@ -629,20 +641,24 @@ mod tests {
     }
 
     #[test]
-    fn changes_left_out_as_after_a_power_cut_are_a_note() {
-        for (damage, torn, noted) in [
-            (false, true, true),
-            (false, false, false),
-            (true, true, false),
+    fn a_disk_not_removed_safely_is_a_note() {
+        const CUT: &str = "bcw: note: This disk was not removed safely. The last changes were cut \
+                           off and are lost; what was saved before them is not affected.\n";
+        const MAY: &str = "bcw: note: This disk was not removed safely. The last changes may be \
+                           lost; what was saved before them is not affected.\n";
+        for (left, note) in [
+            (Left::CutOff, CUT),
+            (Left::InUse, MAY),
+            (Left::ShutDown, ""),
         ] {
-            let mut err = Vec::new();
-            let damage = damage.then(|| Damage::of_btrees(&["inodes"]));
-            let good = damage.is_none();
-            let r = Report::new(&mut err).end(Ok(()), damage, torn);
-            assert_eq!(r.is_ok(), good);
-            let said = String::from_utf8(err).unwrap();
-            assert_eq!(said.starts_with("bcw: note: the last changes"), noted);
-            assert_eq!(said.lines().count(), usize::from(noted), "{said}");
+            for damaged in [false, true] {
+                let mut err = Vec::new();
+                let damage = damaged.then(|| Damage::of_btrees(&["inodes"]));
+                let r = Report::new(&mut err).end(Ok(()), damage, left);
+                assert_eq!(r.is_err(), damaged);
+                let said = String::from_utf8(err).unwrap();
+                assert_eq!(said, if damaged { "" } else { note });
+            }
         }
     }
 
@@ -652,7 +668,7 @@ mod tests {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
         met(&mut report);
-        let end = report.end(Ok(()), Some(Damage::of_a_missing_device()), false);
+        let end = report.end(Ok(()), Some(Damage::of_a_missing_device()), Left::ShutDown);
         (end.unwrap_err(), String::from_utf8(err).unwrap())
     }
 
@@ -702,7 +718,7 @@ mod tests {
                     Ok("list".into())
                 });
             }
-            let e = report.end(Ok(()), None, false).unwrap_err();
+            let e = report.end(Ok(()), None, Left::ShutDown).unwrap_err();
             assert_eq!(e.class, Class::Read);
             assert_eq!(err, b"bcw: not read: /d: too long\n");
             e.msg
@@ -722,7 +738,7 @@ mod tests {
         let mut report = Report::new(&mut err);
         let full = || Err(Error::new(Class::HostIo, "standard output: full"));
         assert_eq!(report.past_unread("/f", full(), false), full());
-        assert_eq!(report.end(Ok(()), None, false), Ok(()));
+        assert_eq!(report.end(Ok(()), None, Left::ShutDown), Ok(()));
         assert!(err.is_empty());
     }
 }

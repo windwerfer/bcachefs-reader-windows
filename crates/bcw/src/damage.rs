@@ -5,7 +5,7 @@
 //! state is read here, so that no command ends well with an answer that may be
 //! wrong.
 
-use crate::journal::{Journal, journal};
+use crate::journal::{Journal, Left, journal};
 use bcachefs_kernel::format::{Btree, JsetEntryType, SbFieldExt};
 use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::journal::read::entry_type;
@@ -104,15 +104,15 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Of @fs, just opened from @devs: before a read can add a repair of its own.
-    pub fn new(fs: &Fs, devs: &[CString], opts: &OptsGiven) -> Self {
+    /// Of @fs, just opened: before a read can add a repair of its own.
+    pub fn new(fs: &Fs) -> Self {
         // each btree that lost data is judged by itself, but a journal read
         // may have lost entries besides; a clean filesystem's isn't read
         let explained = fs.flags.get(FsFlag::clean_recovery)
             && (0..BTREES).any(|b| fs.btree_lost_data(Btree(b)));
         let watch = Watch {
             repaired: fs.flags.get(FsFlag::errors_fixed) && !explained,
-            journal: journal(fs, devs, opts),
+            journal: journal(fs),
             rootless: rootless(fs),
             unverified: Cell::new(0),
             checksums: Cell::new(checksum_errors(fs)),
@@ -153,9 +153,9 @@ impl Watch {
         self.rootless & bit(btree) != 0
     }
 
-    /// Whether the newest changes were left out, as after a power cut.
-    pub fn torn(&self) -> bool {
-        self.journal.torn
+    /// How the last computer that wrote to the filesystem left it.
+    pub fn left(&self) -> Left {
+        self.journal.left
     }
 
     fn look(&self, fs: &Fs) {
