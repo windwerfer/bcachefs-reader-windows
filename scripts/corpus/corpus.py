@@ -28,17 +28,18 @@ manifest.py (schema v1) is imported, to read manifests.
         lz4 and gzip rows too, the checks with NATIVE in EXE's place, then `bti pack` into DIR (new) and
         bundle.json beside it: the image hashes and every answer of ORACLE and NATIVE. --hostile (needs
         WRITER) adds the rows the hostile run has besides, the list of its changes, and what NATIVE made of each
-  corpus.py check-bundle DIR EXE RESULTS
+  corpus.py check-bundle DIR EXE RESULTS [--limit SECONDS]
         check on those images, with the recorded answers: EXE is the only program that runs, so this works
         on Windows (bti/ and manifests/ of the pinned checkout, and expect/, copied beside this file).
         Passphrases are not typed at a terminal.
-  corpus.py check-hostile DIR EXE RESULTS [STATE] [--rerun ROW]... [--part]
+  corpus.py check-hostile DIR EXE RESULTS [STATE] [--rerun ROW]... [--part] [--limit SECONDS]
         the hostile run (below) on the images of such a bundle, also on Windows: the bits are flipped in one
         copy of each image and flipped back. Judged as there; and each answer must be the one NATIVE gave,
         else it is "different". Resumable as there, on the same computer (default STATE: RESULTS.jsonl). If EXE
         cannot be started, the run stops there. --rerun ROW reads a row with a finding a second time; the finding
         stays, and what the second run found is said beside it. The bundle must have all 640 variants of 20 rows;
-        --part (for tests) takes one with fewer.
+        --part (for tests) takes one with fewer. Three crashes or hangs in a row end a row, three such rows the run.
+  --limit SECONDS, with check-bundle and check-hostile: the time one command has (else 600 at most, and 120).
   corpus.py hostile [--subset] WORK EXE RESULTS [STATE] [--rerun ROW]...
         `bti mutate`'s truncated and bit-flipped copies of every image row check built, read by list -R,
         export and subvolumes: each must end in a clean exit code (0 or bcw's error codes), never a
@@ -475,6 +476,36 @@ class Recorder:
             "returncode": a.returncode, "stdout": stdout, "stderr": a.stderr.decode("latin-1"), "sha": a.sha,
             "files": {esc(f): s for f, s in a.files.items()}}
         return a
+
+
+IN_A_ROW = 3  # crashes or hangs one after the other after which no more is tried: each may cost the whole time limit
+
+
+class Broken(Exception):
+    """A program that crashed or hung IN_A_ROW times in a row."""
+
+
+class Watched:
+    """@program with at most @limit seconds a command, given up as Broken when it only crashes or hangs."""
+    def __init__(self, program, limit):
+        self.program, self.limit, self.bad = program, limit, 0
+
+    def __call__(self, args, imgs, key=b"", timeout=600, **places):
+        try:
+            a = self.program(args, imgs, key, min(timeout, self.limit), **places)
+        except subprocess.TimeoutExpired:
+            self.failed(args, "no exit within %ds" % min(timeout, self.limit))
+            raise
+        if a.returncode in CLEAN_CODES:
+            self.bad = 0
+        else:
+            self.failed(args, "exit %d" % a.returncode)
+        return a
+
+    def failed(self, args, how):
+        self.bad += 1
+        if self.bad >= IN_A_ROW:
+            raise Broken("stopped after %d crashes or hangs in a row, the last: %s: %s" % (self.bad, asked(args), how))
 
 
 class Recorded:
@@ -1853,10 +1884,10 @@ def hostile_on_linux(work, built, rows, native, changes, recorded):
     return 1 if bad else 0
 
 
-def cmd_check_bundle(path, exe, results):
+def cmd_check_bundle(path, exe, results, limit=600):
     t = Tally()
     try:
-        code = check_bundle(t, path, exe, results)
+        code = check_bundle(t, path, exe, results, limit)
     except Exception as e:
         annotate(["check-bundle ended early: %s: %s" % (type(e).__name__, e), *t.failures])
         raise
@@ -1864,12 +1895,17 @@ def cmd_check_bundle(path, exe, results):
     return code
 
 
-def check_bundle(t, path, exe, results):
+def check_bundle(t, path, exe, results, limit=600):
     no_crash_dialog()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         bundle = Bundle(path, work)
-        p = Programs(Recorded("oracle", bundle.answers), Recorded("native", bundle.answers), windows(exe), False)
-        counts = check_images(t, bundle, p, work, blocked_ok=False)
+        p = Programs(Recorded("oracle", bundle.answers), Recorded("native", bundle.answers),
+                     Watched(windows(exe), limit), False)
+        try:
+            counts = check_images(t, bundle, p, work, blocked_ok=False)
+        except Broken as e:
+            t.check(False, str(e))
+            counts = {"images": 0, "checks": t.checks, "passes": t.passes}
     write_results(results, counts, "check-bundle: bcw.exe %s vs the generator and the recorded answers of bcw on "
                                    "Linux and the oracle" % where())
     return report(t, counts)
@@ -2156,11 +2192,12 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
             beside("torn")
         else:
             compared("torn")
-    copy = WorkingCopy(imgs[0], scratch)
+    copy, in_a_row = WorkingCopy(imgs[0], scratch), 0
     for name, how in variants(imgs[0], row) if changes is None else changes:
         with copy.changed(how) as v:  # the first member damaged; the others as built
             worst, what = hostile_one(exe, [v] + imgs[1:], scratch, timeout, secret(row), base, torn)
         s["variants"] += 1
+        in_a_row = in_a_row + 1 if worst in ("crash", "hang") else 0
         unlike_there = beside(name)
         if worst in ("clean", TORN) and unlike_there:
             worst, what = DIFFERENT, unlike_there
@@ -2171,6 +2208,9 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
         s["torn"] += worst == TORN
         s["clean" if worst == TORN else worst] += 1
         print("%-14s %-22s %s" % (row, name, worst), flush=True)
+        if in_a_row >= IN_A_ROW:
+            s["bad"].append("%s: stopped after %d crashes or hangs in a row; the rest of the row was not read" % (row, in_a_row))
+            break
     s["unchanged"] = not written and not copy.written and [file_sha(i) for i in [*imgs, copy.path]] == [*before, before[0]]
     if not s["unchanged"]:
         s["bad"].append("%s: the reads changed the image" % row)
@@ -2259,7 +2299,7 @@ def cmd_check_hostile(path, exe, results, state=None, timeout=120, rerun=(), par
     in @state. A row of @rerun with a finding is read once more: that is said beside the finding, which stays."""
     state = state or results + ".jsonl"
     done, shards, second, bad, not_started, earlier = load_shards(state), [], [], [], 0, 0
-    kinds = (*KINDS[:1], DIFFERENT, *KINDS[1:])
+    kinds, broken = (*KINDS[:1], DIFFERENT, *KINDS[1:]), 0
     no_crash_dialog()
     if os.path.exists(results):
         os.remove(results)  # an older run's
@@ -2306,6 +2346,10 @@ def cmd_check_hostile(path, exe, results, state=None, timeout=120, rerun=(), par
                     read(row, imgs, scratch, again)
                 if again in done:
                     second.append(done[again])
+                broken = broken + 1 if done[key]["crash"] + done[key]["hang"] and not done[key]["clean"] else 0
+                if broken >= IN_A_ROW and row != list(changes)[-1]:
+                    bad.append("stopped after %d rows in a row with nothing but crashes or hangs; the other rows were not read" % broken)
+                    break
             except NotStarted as e:
                 not_started = 1
                 bad.append("%s: could not start, so nothing more was tried: %s" % (row, e))
@@ -2354,8 +2398,16 @@ def main(argv):
         return cmd_bundle(*argv[2:], hostile=True)
     if argv[:1] == ["bundle"] and len(argv) in (6, 7) and "--hostile" not in argv:
         return cmd_bundle(*argv[1:])
+    limit = {}
+    if argv[:1] in (["check-bundle"], ["check-hostile"]) and "--limit" in argv:
+        i = argv.index("--limit")
+        if not argv[i + 1:] or not argv[i + 1].isdecimal():
+            argv = []
+        else:
+            limit, argv = int(argv[i + 1]), argv[:i] + argv[i + 2:]
+            limit = {"limit": limit} if argv[0] == "check-bundle" else {"timeout": limit}
     if argv[:1] == ["check-bundle"] and len(argv) == 4:
-        return cmd_check_bundle(*argv[1:])
+        return cmd_check_bundle(*argv[1:], **limit)
     if argv[:1] in (["hostile"], ["check-hostile"]):
         flag, flags, rest, args = {"hostile": "subset", "check-hostile": "part"}[argv[0]], {}, [], iter(argv)
         rerun = []
@@ -2367,7 +2419,7 @@ def main(argv):
         cmd = cmd_hostile if argv[0] == "hostile" else cmd_check_hostile
         if len(rest) in (4, 5) and not any(a.startswith("--") for a in rest) and all(rerun):
             if argv[0] == "check-hostile" or all(r in dict(profile_rows(FULL)) for r in rerun):
-                return cmd(*rest[1:], rerun=rerun, **flags)
+                return cmd(*rest[1:], rerun=rerun, **flags, **limit)
     print(__doc__)
     return 2
 

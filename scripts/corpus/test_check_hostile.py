@@ -265,6 +265,28 @@ class CheckHostile(Bundled):
         self.assertIn("SECOND RUN: BAD: encrypted/%s list -R: exit 3221225477" % name, out)
         self.assertTrue(out.endswith("\nhostile: FAIL: 95 of 96 variants clean and as on Linux\n"), out)
 
+    def test_three_crashes_or_hangs_in_a_row_stop_the_row(self):
+        names = ["flip-0%d" % n for n in (3, 4, 6, 7, 8, 9)]  # two in a row are not enough, the third of the next three is
+        reader = FakeBcw({self.sha_of("v1.40-plain", n)[0]: crash if i % 2 else hang for i, n in enumerate(names)})
+        code, values, out = self.check(reader)
+        self.assertEqual((code, values["crash"] + values["hang"], values["variants"]), (1, 5, 64 + 8 + 9), out)
+        self.assertIn("BAD: v1.40-plain: stopped after 3 crashes or hangs in a row; the rest of the row was not read\n", out)
+
+    def test_three_broken_rows_stop_the_run(self):
+        reader, calls = FakeBcw(), []
+
+        def broken(args, imgs, key=b"", timeout=600, **places):
+            calls.append(imgs)
+            return crash(args, timeout)
+        with mock.patch.object(corpus, "IN_A_ROW", 2):
+            code, values, out = self.check(broken)
+            self.assertEqual((code, values["crash"], values["rows"], len(calls)), (1, 2, 2, 2))
+            self.assertIn("BAD: stopped after 2 rows in a row with nothing but crashes or hangs", out)
+            # the second runs of those rows, and still not the third row
+            code, values, out = self.check(reader, rerun=ROWS[:2])
+        self.assertEqual((code, values["rows"], values["second_clean"]), (1, 2, 2))
+        self.assertTrue(out.splitlines()[-1].startswith("hostile: FAIL: "), out)
+
     def test_a_row_that_is_not_there_cannot_run_again(self):
         code, _, out = self.check(FakeBcw(), rerun=["no-such"])
         self.assertEqual(code, 1)
@@ -456,6 +478,24 @@ class Processes(unittest.TestCase):
                 tries.clear()
                 with self.assertRaisesRegex(RuntimeError, "cannot remove .*in use"):
                     corpus.remove_tree(os.path.join(d, "out"), waits=(0,))
+
+    def test_a_program_that_only_fails_is_given_up(self):
+        seen = []
+
+        def program(args, imgs, key=b"", timeout=600, **places):
+            seen.append(timeout)
+            return corpus.Answer(answers.pop(0), b"", b"", "", {})
+        answers = [0xC0000005, 0xC0000005, 0, 0xC0000005, 6, 0xC0000005, 0xC0000005, 0xC0000005]
+        watched = corpus.Watched(program, 7)
+        for _ in range(7):
+            watched(corpus.LIST, [])
+        with self.assertRaisesRegex(corpus.Broken, "3 crashes or hangs in a row, the last: list -R: exit 3221225477"):
+            watched(corpus.LIST, [], timeout=5)
+        self.assertEqual(seen, [7] * 7 + [5])
+        watched = corpus.Watched(lambda args, imgs, key, timeout: hang(args, timeout), 7)
+        for error in (subprocess.TimeoutExpired, subprocess.TimeoutExpired, corpus.Broken):
+            with self.assertRaises(error):
+                watched(corpus.LIST, [])
 
     def test_every_finding_can_be_printed(self):
         out = io.BytesIO()

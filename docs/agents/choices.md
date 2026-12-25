@@ -305,3 +305,5 @@ Entry shape:
   `%LOCALAPPDATA%\bcwkit` (short, not synchronised, gone at the end), its state is in the kit's folder, so that deleting the folder deletes all.
 - 2026-12-25, session kit: `check-run-all.sh` is not part of `cargo xtask verify`. Reason: it takes several times as long as the rest and needs the large bundle; its
   unit part (`units-all.ps1`) is.
+- 2026-12-25, session kit: after three crashes or hangs in a row the kit gives up that part (self-test, bundle's checks, row of images) with a FAIL. Reason: if a crash opens a
+  window on the owner's PC, each would cost the whole limit; what fails three times in a row tells no more the fourth time.

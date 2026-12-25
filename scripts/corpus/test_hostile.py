@@ -712,6 +712,8 @@ class Main(unittest.TestCase):
             (["check-hostile", "D", "E", "R", "S"], "cmd_check_hostile", ("D", "E", "R", "S"), {"rerun": []}),
             (["check-hostile", "D", "E", "R", "--rerun", "names", "--part", "--rerun", "a"], "cmd_check_hostile", ("D", "E", "R"),
              {"rerun": ["names", "a"], "part": True}),
+            (["check-hostile", "D", "E", "R", "--limit", "5"], "cmd_check_hostile", ("D", "E", "R"), {"rerun": [], "timeout": 5}),
+            (["check-bundle", "D", "E", "R", "--limit", "5"], "cmd_check_bundle", ("D", "E", "R"), {"limit": 5}),
             (["hostile", "W", "E", "R"], "cmd_hostile", ("W", "E", "R"), {"rerun": []}),
             (["hostile", "W", "--rerun", "names", "E", "R", "S", "--rerun", "unclean"], "cmd_hostile",
              ("W", "E", "R", "S"), {"rerun": ["names", "unclean"]}),
@@ -729,7 +731,8 @@ class Main(unittest.TestCase):
         for argv in ([], ["check", "W"], ["hostile", "W", "E", "R", "--rerun", "no-such-row"], ["bundle"],
                      ["bundle", "W", "O", "N", "D"], ["bundle", "--hostile", "W", "O", "N", "D", "F"],
                      ["bundle", "--hostile", "W", "O", "N", "D", "F", ""], ["check-hostile", "D", "E"],
-                     ["check-hostile", "D", "E", "R", "--rerun"], ["check-hostile", "D", "E", "R", "--subset"], ["gen", "names", "D"],
+                     ["check-hostile", "D", "E", "R", "--rerun"],
+                     ["check-bundle", "D", "E", "R", "--limit"], ["check-hostile", "D", "E", "R", "--limit", "x"], ["check-hostile", "D", "E", "R", "--subset"], ["gen", "names", "D"],
                      ["hostile", "--subset", "W", "E"]):
             code, out = self.main(argv)
             self.assertEqual(code, 2, argv)

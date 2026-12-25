@@ -10,7 +10,7 @@
   disk, a partition or a volume. A disk needs an administrator's PowerShell; an image file does not.
 
 .EXAMPLE
-  .\test-real.ps1 -SelfTest
+  .\test-real.ps1 -SelfTest                         (each command of bcw.exe has 120 s, or -LimitSeconds)
   .\test-real.ps1                                   (lists the disks and asks which)
   .\test-real.ps1 -Disk 2 -Partition 1 -Manifest .\ssd.tsv
   .\test-real.ps1 -Disk 2 -Partition 2,3 -Manifest .\two.tsv   (one filesystem on two partitions)
@@ -24,7 +24,8 @@ param(
     [string[]]$Image,
     [string]$Manifest,
     [switch]$Encrypted,
-    [string]$Out
+    [string]$Out,
+    [int]$LimitSeconds = 120
 )
 
 Set-StrictMode -Version 2
@@ -36,6 +37,8 @@ $Report = New-Object System.Collections.Generic.List[string]
 $Results = New-Object System.Collections.Generic.List[object]
 $DiffsShown = 30
 $Script:Passphrase = $null
+$InARow = 3         # crashes or hangs one after the other that end the self-test: each may cost the whole limit
+$Script:Broken = 0  # how many there are now
 
 function Say([string]$line) {
     Write-Host $line
@@ -93,6 +96,7 @@ function Invoke-Bcw([string[]]$Arguments, [switch]$Hash) {
         # bcw did not read it: it never asked
     }
     $stdout = $p.StandardOutput.BaseStream
+    if ($SelfTest) { return Wait-Limited $p $stdout $err $Hash }
     if ($Hash) {
         $sha = [System.Security.Cryptography.SHA256]::Create()
         $data = ($sha.ComputeHash($stdout) | ForEach-Object { $_.ToString('x2') }) -join ''
@@ -103,6 +107,30 @@ function Invoke-Bcw([string[]]$Arguments, [switch]$Hash) {
     }
     $p.WaitForExit()
     return [pscustomobject]@{ Code = $p.ExitCode; Out = $data; Err = $err.Result }
+}
+
+# The same for the small images of the self-test, where a command that takes longer than $LimitSeconds hangs, or its
+# crash shows a window: it is ended, with the code -1. $InARow of these or crashes in a row end the self-test.
+function Wait-Limited($p, $stdout, $err, [bool]$hash) {
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $ms = New-Object System.IO.MemoryStream
+    $copy = $stdout.CopyToAsync($ms)
+    $ended = $copy.Wait(1000 * $LimitSeconds) -and
+        $p.WaitForExit([int][math]::Max(1000, 1000 * $LimitSeconds - $watch.ElapsedMilliseconds)) -and $err.Wait(10000)
+    [byte[]]$data = New-Object byte[] 0
+    if ($ended) {
+        $code, $text = $p.ExitCode, $err.Result
+        $data = $ms.ToArray()
+    } else {
+        try { $p.Kill() } catch [System.InvalidOperationException] { }  # it has just ended
+        $code, $text = -1, "no exit within $LimitSeconds s, so it was ended"
+    }
+    # bcw's own exit codes are small; Windows' for a crash are 0xC0000005 and such, negative here
+    if ($code -lt 0 -or $code -gt 255) { $Script:Broken++ } else { $Script:Broken = 0 }
+    if ($Script:Broken -ge $InARow) { throw "stopped after $InARow crashes or hangs of bcw.exe in a row, the last: exit $code, $(Last-Lines $text 2)" }
+    $out = $data
+    if ($hash) { $out = ([System.Security.Cryptography.SHA256]::Create().ComputeHash($data) | ForEach-Object { $_.ToString('x2') }) -join '' }
+    return [pscustomobject]@{ Code = $code; Out = $out; Err = $text }
 }
 
 function Last-Lines([string]$text, [int]$n) {

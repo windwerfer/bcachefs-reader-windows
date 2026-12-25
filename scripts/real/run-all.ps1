@@ -24,11 +24,14 @@
   A step that shows no sign of life for so long is ended and counts as a hang.
 .PARAMETER NeedGB
   How much free space the checks ask for.
+.PARAMETER LimitSeconds
+  How long one command of bcw.exe may take; then it is ended and counts as a hang. After three crashes or hangs in a
+  row nothing more is tried with that part.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\run-all.ps1
 #>
-param([double]$QuietMinutes = 30, [int]$NeedGB = 4)
+param([double]$QuietMinutes = 30, [int]$NeedGB = 4, [int]$LimitSeconds = 120)
 
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
@@ -388,7 +391,7 @@ try {
         param($clock)
         $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         Invoke-Program $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Here 'test-real.ps1'),
-            '-SelfTest', '-Out', $selfOut) (Join-Path $State 'selftest') $limit {
+            '-SelfTest', '-LimitSeconds', "$LimitSeconds", '-Out', $selfOut) (Join-Path $State 'selftest') $limit {
             param($line)
             if ($line -match '^== self-test (\S+)') { Say "  $($Matches[1])"; $true }
         } $clock
@@ -404,7 +407,7 @@ try {
         param($clock)
         if (Test-Path -LiteralPath $bundleCounts) { Remove-Item -LiteralPath $bundleCounts }
         $Script:Count = 0
-        Invoke-Program $Python @('-I', '-u', $Corpus, 'check-bundle', $Bundle, $Bcw, $bundleCounts) (Join-Path $State 'bundle') $limit {
+        Invoke-Program $Python @('-I', '-u', $Corpus, 'check-bundle', $Bundle, $Bcw, $bundleCounts, '--limit', "$LimitSeconds") (Join-Path $State 'bundle') $limit {
             param($line)
             if ($line -match '^(\S+)\s+(list|refus|read|damaged|ok)') { $Script:Count++; Say "  $($Script:Count) read: $($Matches[1])"; $true }
         } $clock
@@ -423,7 +426,8 @@ try {
     foreach ($n in $rows.Values) { $total += $n }
     $hostileCounts = Join-Path $State 'hostile.toml'
     $hostileOut = Join-Path $State 'hostile.out'
-    $hostileArguments = @('-I', '-u', $Corpus, 'check-hostile', $Bundle, $Bcw, $hostileCounts, (Join-Path $State 'hostile.jsonl'))
+    $hostileArguments = @('-I', '-u', $Corpus, 'check-hostile', $Bundle, $Bcw, $hostileCounts, (Join-Path $State 'hostile.jsonl'),
+        '--limit', "$LimitSeconds")
     $hostileLine = {
         param($line)
         if ($line -match '^(\S+)\s+(truncate|flip)-\S+\s+\S') {

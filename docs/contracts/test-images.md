@@ -170,13 +170,15 @@ disks, not a mount.
 **The hostile part.** `corpus.py bundle --hostile ... WRITER` also packs the image rows that only `hostile` reads (`big-dir`,
 `encrypted-zstd`, `encrypted-big-dir`, `snapshots-deep`; `check-bundle` leaves them out) and the two `hostile` files. No damaged image is packed:
 the 640 are made again from the 20 base images. bcw on Linux must end clean on each, else no bundle is written.
-`corpus.py check-hostile DIR EXE RESULTS [STATE] [--rerun ROW]... [--part]` then runs `hostile` with them, by the same code and rules as [above](#the-corpus-today-2026-12-21):
+`corpus.py check-hostile DIR EXE RESULTS [STATE] [--rerun ROW]... [--part] [--limit SECONDS]` then runs `hostile` with them, by the same code and rules as [above](#the-corpus-today-2026-12-21):
 
 - One row at a time is unpacked. Its bits are flipped in one copy of the image and flipped back; a truncated image is a new copy. After the row
   that copy and the base images must have the sha256 they had before, and each truncated copy and `unclean`'s torn one after their reads (`hostile_images_unchanged`).
 - The list is refused, and nothing read, unless both files are those of `bundle.json`, have the header, and name the same rows and the same variants, each once.
 - A variant counts once, as the worst of: `clean`; `different`, clean by itself but another exit code, output or files than bcw on Linux gave;
   `wrong`, also if Linux gave the same; `crash`; `hang`. The messages are not compared with Linux's.
+- Three crashes or hangs in a row end the row, as each may cost the whole time limit, and three rows in a row with nothing else end the run: a finding, said as
+  such. `check-bundle` ends after three in a row too. `--limit SECONDS` is the time of one command in both.
 - `hostile_not_started = 1`: `bcw.exe` could not be started (missing, blocked), and the run stopped there. That is no crash.
 - A finished row is in STATE (default `RESULTS.jsonl`), and a run started again goes on after it; it counts only for the same images, list, Linux answers,
   `bcw.exe`, computer and system (Wine or Windows). How many rows came from STATE is printed. A row that was stopped begins again. A row with a finding stays one.
@@ -301,4 +303,4 @@ upstream SHA, our SHA. Wine results never count toward the WinFsp or device rows
 | 2026-12-24 | minor | Where the image is damaged `check` wants the advice "Rescue your files first ... Repair only a copy." exactly once, in an export as part of its end, and never when only a disk is missing (owner's rules of 2026-12-23, `reader-behaviour.md` in bcachefs-shared; it replaces "Keep the original image unchanged") |
 | 2026-12-24 | minor | The bundle also has the on-disk versions 1.0 to 1.33 and, with a corpus writer, lz4 and gzip; its Linux answers come from a release build (decision 2026-12-22: "W7 is `yes` when all 640 hostile variants pass on the real PC", point 3) |
 | 2026-12-24 | minor | The bundle can carry the hostile run: `hostile.tsv`, `hostile.json` and `check-hostile`, judged as `hostile` is and compared with bcw on Linux (same decision, and "W7 also asks that damage never looks like success") |
-| 2026-12-25 | minor | `check-hostile`: the list is checked against `hostile.json`, `bundle.json` and the number 640, results of another computer do not count, a write to a truncated or torn copy is found, `--rerun` (AGENTS.md 1.5; the owner's rule that a first finding stays) |
+| 2026-12-25 | minor | `check-hostile`: the list is checked against `hostile.json`, `bundle.json` and the number 640, results of another computer do not count, a write to a truncated or torn copy is found, `--rerun`, an end after three crashes or hangs in a row (AGENTS.md 1.5; the owner's rule that a first finding stays) |

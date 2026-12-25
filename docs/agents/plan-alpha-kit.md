@@ -55,7 +55,9 @@ the script asks for 4 GB.
 **Only the VM (B4) can show,** as Wine and PowerShell for Linux do not have it:
 
 - `run-all.ps1` in Windows PowerShell 5.1: the exit codes of `Start-Process`, Ctrl+C and a closed window, the second start after each.
-- No window after a crash, also in the self-test, which gets the error mode from `run-all.ps1` (`harness/fake.c`, put into the kit by `harness/part.py program`).
+- No window and no waiting `WerFault.exe` after a crash, also in the self-test, which gets the error mode from `run-all.ps1` through a second PowerShell
+  (`harness/fake.c`, put into the kit by `harness/part.py program`). If one waits all the same, the limit of 120 s a command ends it, and three crashes
+  or hangs in a row end the part. That a child takes over the error mode is Windows' promise; Wine is no evidence for it.
 - After a hang: `taskkill /T` ends all that ran; `corpus.py` does not wait for output that a leftover program holds open; a file still open in
   the scratch folder is removed after some tries or stops the row with a clear message.
 - `snapshots-deep` and every path of more than 260 characters, written by `bcw.exe`, read by Python and removed by `rd`.

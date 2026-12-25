@@ -51,6 +51,9 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. What 
 - **Wine 10.0 (Debian) dies at the start when `TMPDIR` is set,** to anything, even `/tmp` or nothing: `free(): invalid
   pointer` or `double free or corruption`, exit 134, for `wine cmd /c ver` as for `bcw.exe`, in a new prefix too
   (2026-12-24). It is Wine, not `bcw`. Run Wine without it (`env -u TMPDIR`); `TEMP` and `TMP` do no harm.
+- **A program that crashes under Wine may never end without a screen:** Wine starts `winedbg`, which waits; one such crash held the heavy lock for 48 minutes.
+  A test that crashes on purpose sets `WINEDLLOVERRIDES=winedbg.exe=d` and has a time limit (2026-12-25).
+- **Wine gives a program the `TEMP` of its own registry,** not the one of the shell; `wine cmd /c "set TEMP=...&&PROGRAM"` changes it.
 
 ## Real devices
 

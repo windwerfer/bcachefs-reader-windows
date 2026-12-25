@@ -176,7 +176,9 @@ the PC is `GUIDE.txt` and `ANLEITUNG.txt` ([English](../scripts/real/GUIDE.txt),
   unless the disk was full, `bcw.exe` no longer starts, or an image could not be read: then the next start does it again.
 - Rows of damaged images with a finding are read a second time (`check-hostile --rerun`). The finding stays; if the second run is clean the
   last line is `RESULT: FAIL, but clean in a second run`.
-- A PC that slept is noticed (a second that lasts more than 90) and noted in the result. A step without a new line for 30 minutes counts as a hang.
+- A PC that slept is noticed (a second that lasts more than 90) and noted in the result. One command of `bcw.exe` has 120 s;
+  three crashes or hangs in a row end the self-test, the bundle's checks or a row of images, as a crash that opens a window would cost the limit each time.
+  Behind that, a step without a new line for 30 minutes counts as a hang.
 - The user's name, the PC's name and the folders are replaced in the result. The logs in `state-*` are as the programs wrote them.
 
 ## How the kit is tested here
