@@ -159,3 +159,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-25 check: with a path the end says that only what is below it was read.
 - 2026-12-25 check, list: a missing disk is said though nothing was unread, exit 0; `corpus.py check` tries it on a filesystem with two copies of everything.
 - 2026-12-25 check, export: a file whose size was cut is damaged also on an image without other damage; before, exit 0 and a shorter file under its own name.
+- 2026-12-25 check: nothing is said of an index without checksums: that all of it has none cannot be known for certain from what the engine keeps (gaps, G7).
