@@ -414,6 +414,16 @@ function Test-Source([string]$name, [string]$source, [string]$want, [string]$kee
 if (-not (Test-Path -LiteralPath $Bcw)) { throw "bcw.exe is not next to this script ($Here)" }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if (-not $Out) { $Out = Join-Path (Get-Location) "bcw-result-$stamp.txt" }
+if ($SelfTest) {
+    # Windows shows no window when bcw.exe crashes, and neither collects nor sends a report of it (SetErrorMode as in
+    # run-all.ps1, whose mode a PowerShell started by it does not keep).
+    try {
+        $mode = Add-Type -PassThru -Namespace BcwReal -Name Mode -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+        [void]$mode::SetErrorMode([uint32]32771)
+    } catch {
+        Write-Host "note: a crash may show a window: $($_.Exception.Message)"
+    }
+}
 $os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
 $version = Invoke-Bcw @('version')
