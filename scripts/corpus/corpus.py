@@ -57,6 +57,7 @@ they are reproducible without stored images (the unclean row excepted: where the
 row is judged against the Linux build, not the generator).
 """
 
+import concurrent.futures
 import contextlib
 import dataclasses
 import enum
@@ -573,10 +574,13 @@ def file_sha(path):
 
 
 def file_shas(d):
-    """path (bytes, "/" between its parts) -> sha256 of every file under @d."""
+    """path (bytes, "/" between its parts) -> sha256 of every file under @d. Four at a time: Windows Defender looks at each
+    file when it is opened, which takes most of the time of a row with thousands."""
     root = os.fsencode(d)
     paths = [os.path.join(top, f) for top, _, names in os.walk(root) for f in names]
-    return {os.path.relpath(f, root).replace(os.fsencode(os.sep), b"/"): file_sha(f) for f in paths}
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        shas = pool.map(file_sha, paths)
+        return {os.path.relpath(f, root).replace(os.fsencode(os.sep), b"/"): s for f, s in zip(paths, shas)}
 
 
 def same_entry(want, got):
