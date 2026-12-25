@@ -6,14 +6,15 @@ use crate::host;
 use crate::judge::{Judge, find};
 use crate::out::{Create, removed, written};
 use crate::report::Report;
-use crate::walk::{Tree, below, host_shown};
-use bcw_core::error::Result;
+use crate::walk::{Entry, Tree, below, host_shown};
+use bcw_core::error::{Error, Result};
 use bcw_core::listing::Kind;
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Reads the tree below @path and says in @report what an export would, but for
-/// what is only the target's: names that Windows cannot hold, and the output
-/// limit. The new file @list, if one is wanted, gets all that is named; it is
+/// what is only the target's: names and paths that Windows cannot hold, and the
+/// output limit. The new file @list, if one is wanted, gets all that is named; it is
 /// made before the files are read, so that no long check ends without one.
 pub fn check(
     img: &dyn Tree,
@@ -22,6 +23,7 @@ pub fn check(
     list: Option<&Path>,
     report: &mut Report<'_>,
 ) -> Result<()> {
+    report.checks();
     let found = find(img, path, report)?;
     let list = match list {
         Some(at) => Some((at, create(at).map_err(|e| host(host_shown(at), &e))?)),
@@ -29,11 +31,12 @@ pub fn check(
     };
     let mut judge = Judge::new(img, path, report);
     let mut good = Good::default();
+    let mut links = Links::default();
     for e in &found.entries {
         match e.kind {
             Kind::Dir => judge.names_of(e, report),
             Kind::File => {
-                let lost = judge.judged(e);
+                let lost = judge.judged(e, links.unreadable(&judge, e, report));
                 if let Some(verdict) = lost.verdict() {
                     report.bad_file(&below(path, &e.path), verdict, false, lost.skipped());
                 } else {
@@ -53,6 +56,33 @@ pub fn check(
         })
     });
     Ok(())
+}
+
+/// What the reads of the files with several names gave, by subvolume and inode.
+#[derive(Default)]
+struct Links(HashMap<(u32, u64), Option<Error>>);
+
+impl Links {
+    /// Why the file @e cannot be read whole; read once, whatever its names.
+    fn unreadable(
+        &mut self,
+        judge: &Judge<'_>,
+        e: &Entry,
+        report: &mut Report<'_>,
+    ) -> Option<Error> {
+        // it counts the names but the first
+        if e.inode.bi_nlink == 0 {
+            return judge.unreadable(e);
+        }
+        let file = (e.inum.subvol, e.inum.inum);
+        if let Some(why) = self.0.get(&file) {
+            report.hard_link();
+            return why.clone();
+        }
+        let why = judge.unreadable(e);
+        self.0.insert(file, why.clone());
+        why
+    }
 }
 
 #[cfg(test)]
@@ -180,6 +210,43 @@ mod tests {
             assert!(said.starts_with("bcw: not read: /l: damaged: "), "{said}");
             assert!(!said.contains("symlink or special file,"), "{said}");
         }
+    }
+
+    #[test]
+    fn a_path_too_long_for_windows_is_no_damage() {
+        let (mut img, mut path) = (TestTree::new().file("a", b"1"), String::new());
+        for _ in 0..132 {
+            path += &format!("/{}", "d".repeat(250));
+            img = img.dir(&path);
+        }
+        let (code, said) = checked(&img);
+        assert_eq!(code, 0, "{}", &said[said.len() - 300..]);
+        assert!(said.starts_with("bcw: not checked: /ddd"));
+        assert!(said.ends_with(
+            "bcw: Check finished: no damage found in 1 file.\n  \
+             1 folder was not checked: its path is longer than Windows can hold\n"
+        ));
+    }
+
+    #[test]
+    fn the_data_of_a_file_with_many_names_is_read_once() {
+        let img = |good| {
+            TestTree::new()
+                .file("alone", b"1")
+                .file_cut("a", LARGE, good)
+                .hard_link("b", "a")
+                .hard_link("c", "a")
+        };
+        let whole = img(LARGE.len());
+        let (code, said) = checked(&whole);
+        let end = "bcw: Check finished: no damage found in 4 files.\n  \
+                   2 of the names are hard links to files read before: their data was read once\n";
+        assert_eq!((code, &*said), (0, end));
+        assert_eq!(whole.reads(), 4);
+        // each name is a file to its owner
+        let (code, said) = checked(&img(PIECE));
+        assert_eq!((code, named(&said).len()), (6, 3), "{said}");
+        assert!(said.contains("\n  3 damaged files\n"), "{said}");
     }
 
     #[test]

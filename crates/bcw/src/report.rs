@@ -37,6 +37,11 @@ pub struct Report<'a> {
     /// Files past the output limit.
     too_large: u64,
     unsupported: u64,
+    /// It is a check's; and what only a check counts: directories whose path Windows
+    /// cannot hold, and names of files that were read under another one.
+    check: bool,
+    too_long: u64,
+    hard_links: u64,
     /// What is named, for a command that ends with a list.
     kept: Option<Kept>,
     /// How an export or a check ended, for its last words.
@@ -98,6 +103,10 @@ impl Kept {
         self.groups[..UNSUPPORTED].iter().any(|g| g.all != 0)
     }
 
+    fn any(&self) -> bool {
+        self.groups.iter().any(|g| g.all != 0)
+    }
+
     /// What is kept, in the order of the list.
     fn entries(&self) -> impl Iterator<Item = &Named> {
         self.groups.iter().flat_map(|g| &g.entries)
@@ -150,6 +159,9 @@ impl<'a> Report<'a> {
             unwritten: 0,
             too_large: 0,
             unsupported: 0,
+            check: false,
+            too_long: 0,
+            hard_links: 0,
             kept: None,
             ending: None,
         }
@@ -158,6 +170,11 @@ impl<'a> Report<'a> {
     /// Keep what is named from here on for ended().
     pub fn keep(&mut self) {
         self.kept = Some(Kept::default());
+    }
+
+    /// What is noted from here on is a check's.
+    pub fn checks(&mut self) {
+        self.check = true;
     }
 
     /// @line on stderr. With stderr gone there is nobody to tell.
@@ -217,6 +234,22 @@ impl<'a> Report<'a> {
         self.unsupported += 1;
     }
 
+    /// Another name of a file that a check has read.
+    pub fn hard_link(&mut self) {
+        self.hard_links += 1;
+    }
+
+    /// Directory @path of the image is not entered, as Windows cannot hold its path:
+    /// an entry that a command does not give, but to a check no damage.
+    pub fn not_entered(&mut self, path: &str, why: Error) {
+        if self.check {
+            self.too_long += 1;
+            self.name("not checked", self.too_long, path, why, UNSUPPORTED);
+        } else {
+            self.unread_entry(path, why, true);
+        }
+    }
+
     fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display, group: usize) {
         let named = Named {
             what,
@@ -272,8 +305,7 @@ impl<'a> Report<'a> {
     ) {
         let kept = self.kept.take().unwrap_or_default();
         self.ending = Some(Ending {
-            list: write_list(&kept.text(None)).filter(|l| l.is_err() || kept.any_lost()),
-            check: true,
+            list: write_list(&kept.text(None)).filter(|l| l.is_err() || kept.any()),
             ..self.numbers(good)
         });
     }
@@ -290,6 +322,9 @@ impl<'a> Report<'a> {
             parts: self.parts,
             folders: self.folders,
             unwritten: self.unwritten,
+            check: self.check,
+            too_long: self.too_long,
+            hard_links: self.hard_links,
             ..Ending::default()
         }
     }
@@ -304,14 +339,18 @@ impl<'a> Report<'a> {
     pub fn past_unread(&mut self, path: &str, r: Result<()>, folder: bool) -> Result<()> {
         match r {
             Err(e) if e.class == Class::Read => {
-                self.folders += u64::from(folder);
-                match self.kept {
-                    Some(_) => self.unread(path, format_args!("unreadable: {e}")),
-                    None => self.unread(path, e),
-                }
+                self.unread_entry(path, e, folder);
                 Ok(())
             }
             r => r,
+        }
+    }
+
+    fn unread_entry(&mut self, path: &str, why: Error, folder: bool) {
+        self.folders += u64::from(folder);
+        match self.kept {
+            Some(_) => self.unread(path, format_args!("unreadable: {why}")),
+            None => self.unread(path, why),
         }
     }
 

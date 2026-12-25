@@ -46,7 +46,7 @@ impl Class {
     pub const CODES: [i32; 7] = [2, 3, 4, 5, 6, 7, 8];
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     pub class: Class,
     pub msg: String,

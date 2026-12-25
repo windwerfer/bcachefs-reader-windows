@@ -318,3 +318,7 @@ Entry shape:
 - 2026-12-25, session join: `check` reads the target of every symlink, and `export` does too, though it copies none: both judge alike, and an export with a damaged
   symlink ended with exit 0 and only "not supported". A target that cannot be read, or is empty, which no system makes and lost data reads as, is `not read`,
   exit 6. Supersedes "only counts symlinks" above for those; special files are still only counted.
+- 2026-12-25, session join: a folder whose path is longer than Windows can hold is no damage to a check: named as `not checked`, counted at the end, exit 0. It is
+  not entered all the same, as all paths are kept in memory. For `export` and `list -R` it stays "not read", exit 6: they do not give what was asked for.
+- 2026-12-25, session join: a check reads a file with several names once and counts each name as a file, as `export` writes each. By inode and subvolume: in
+  a snapshot the same inode can have other data.

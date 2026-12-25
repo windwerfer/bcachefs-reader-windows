@@ -146,7 +146,7 @@ impl<'a> Judge<'a> {
     /// Why the file @e cannot be read whole, up to the first such place. Read only
     /// where it has data, as its size may be any; but its start always, as only a
     /// read shows that where its data is was lost.
-    fn unreadable(&self, e: &Entry) -> Option<Error> {
+    pub fn unreadable(&self, e: &Entry) -> Option<Error> {
         let (file, size, piece) = ((e.inum, &e.inode), e.inode.bi_size, self.img.piece());
         let mut next = (size != 0).then_some(0);
         while let Some(data) = next {
@@ -168,13 +168,10 @@ impl<'a> Judge<'a> {
         suspect() || self.unreadable(e).is_some() || suspect()
     }
 
-    /// All that is against the file @e, as an export finds it: of a large file that
-    /// cannot be read, that alone.
-    pub fn judged(&self, e: &Entry) -> Lost {
-        let mut lost = Lost {
-            why: self.unreadable(e),
-            ..self.lost()
-        };
+    /// All that is against the file @e, with @why, what unreadable() says of it, as an
+    /// export finds it: of a large file that cannot be read, that alone.
+    pub fn judged(&self, e: &Entry, why: Option<Error>) -> Lost {
+        let mut lost = Lost { why, ..self.lost() };
         if lost.why.is_none() || e.inode.bi_size <= self.img.piece() {
             self.suspect(e, &mut lost);
         }

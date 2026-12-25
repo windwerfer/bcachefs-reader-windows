@@ -39,8 +39,12 @@ pub struct Ending {
     /// Where it stopped early.
     pub stopped: Option<String>,
     pub rescue: bool,
-    /// It is a check's.
+    /// It is a check's, which alone counts the rest.
     pub check: bool,
+    /// Directories whose path Windows cannot hold: not read.
+    pub too_long: u64,
+    /// Names of files that were read under another one.
+    pub hard_links: u64,
 }
 
 /// @n of something: @one, or @many.
@@ -164,6 +168,12 @@ impl Ending {
         if bad && self.good.copied != 0 {
             text += &format!("\n  {files} whole");
         }
+        let linked = (
+            self.hard_links,
+            "of the names is a hard link to a file read before: its data was read once",
+            "of the names are hard links to files read before: their data was read once",
+        );
+        lines([linked], &mut text);
         self.without_checksums(&mut text);
         let kinds = match state {
             State::DiskMissing(..) => vec![(
@@ -182,13 +192,20 @@ impl Ending {
                 ),
             ],
         };
-        let others = (
-            self.unsupported,
-            "symlink or special file, not counted as a file",
-            "symlinks or special files, not counted as files",
-        );
+        let others = [
+            (
+                self.unsupported,
+                "symlink or special file, not counted as a file",
+                "symlinks or special files, not counted as files",
+            ),
+            (
+                self.too_long,
+                "folder was not checked: its path is longer than Windows can hold",
+                "folders were not checked: their paths are longer than Windows can hold",
+            ),
+        ];
         let kinds = kinds.into_iter().chain(self.other_kinds());
-        lines(kinds.chain([others]), &mut text);
+        lines(kinds.chain(others), &mut text);
         self.where_the_list_is(&mut text);
         match state {
             State::DiskMissing(..) => text += &format!("\n{} Then check again.", give_all()),

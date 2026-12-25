@@ -45,6 +45,8 @@ struct Node {
     listed: Option<Kind>,
     /// Reading a symlink's target fails, or a directory after its entries.
     fails: bool,
+    /// The names it has besides its first.
+    more_links: u32,
 }
 
 /// Every node by its inode number.
@@ -251,6 +253,14 @@ impl TestTree {
         self
     }
 
+    /// The file at @to gets the name @path too.
+    pub fn hard_link(mut self, path: &str, to: &str) -> Self {
+        let file = self.find(to);
+        self.link(path, file);
+        self.nodes.get_mut(&file).unwrap().more_links += 1;
+        self
+    }
+
     /// A dirent at @path to the directory at @to.
     pub fn loop_to(mut self, path: &str, to: &str) -> Self {
         self.link(path, self.find(to));
@@ -277,6 +287,7 @@ impl Tree for TestTree {
         Ok(InodeUnpacked {
             bi_mode: umode_t(node.mode),
             bi_size: node.size,
+            bi_nlink: node.more_links,
             ..InodeUnpacked::default()
         })
     }

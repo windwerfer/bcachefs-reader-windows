@@ -57,6 +57,7 @@ snapshots are read: a file that is in several counts, and is read, once in each.
 does not check free space, second copies, what no file leads to, or whether what a
 symlink points to is there. It
 writes nothing else, so names that Windows cannot hold and large files do not stop it.
+A folder whose path is longer than Windows can hold is not entered, and that is said.
 
 An encrypted filesystem's passphrase is asked for on the console, or read as one
 line from a pipe or file on stdin; --passphrase-file reads it from FILE.

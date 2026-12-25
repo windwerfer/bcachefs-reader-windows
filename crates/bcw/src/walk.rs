@@ -196,10 +196,11 @@ pub fn walk(
         for listed in entries {
             let path = join(&dir_path, &listed.name);
             let shown = below(at, &path);
-            let mut folder = false;
+            let (mut folder, mut too_long) = (false, false);
             let visited = child(img, (dir, &dir_u), &listed, path).and_then(|e| {
                 folder = e.kind == Kind::Dir;
-                if recursive && e.kind == Kind::Dir && !winname::holds_path(&e.path) {
+                too_long = recursive && folder && !winname::holds_path(&e.path);
+                if too_long {
                     return Err(Error::new(
                         Class::Read,
                         "a directory whose path is longer than Windows can hold; \
@@ -221,7 +222,10 @@ pub fn walk(
             if visited.is_err() {
                 unread.push(join(&dir_path, &listed.name));
             }
-            report.past_unread(&shown, visited, folder)?;
+            match visited {
+                Err(why) if too_long => report.not_entered(&shown, why),
+                visited => report.past_unread(&shown, visited, folder)?,
+            }
         }
         stack.extend(subdirs.into_iter().rev());
     }
