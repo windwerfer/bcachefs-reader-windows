@@ -70,12 +70,12 @@ def btree_image():
     return image
 
 
-def superblock_image():
-    """An image with two superblock copies, each with a clean field (the roots of btrees 1 and 8) and an ext one."""
+def superblock_image(*more):
+    """An image with two superblock copies, each with a clean field (the roots of btrees 1 and 8), an ext one and @more."""
     image = bytearray(64 << 10)
     clean = bytes(16) + item(ROOT, 1) + item(ROOT, 8) + item(KEYS, 8)
     fields = b"".join(struct.pack("<II", 1 + len(f) // 8, kind) + f
-                      for kind, f in ((damage.FIELD_CLEAN, clean), (damage.FIELD_EXT, bytes(120))))
+                      for kind, f in ((damage.FIELD_CLEAN, clean), (damage.FIELD_EXT, bytes(120)), *more))
     for o in (4096, 32768):
         layout = o + superblock.SB_LAYOUT
         image[layout + superblock.LAYOUT_NR] = 2
@@ -99,6 +99,15 @@ def journal_image(entries, size=64 << 10):
         end = o + damage.START + len(held)
         struct.pack_into("<I", image, o, superblock.crc32c(image[o + damage.MAGIC:end]))
     return image
+
+
+def without_superblock(test, mounted=0):
+    """For @test: a journal_image(), which has no whole superblock, was last mounted at @mounted."""
+    for name, does in (("last_mount", lambda image: mounted), ("forget_last_mount", lambda image: 0),
+                       ("with_superblocks", lambda image, other: None)):
+        patch = mock.patch.object(damage, name, does)
+        patch.start()
+        test.addCleanup(patch.stop)
 
 
 class Btrees(unittest.TestCase):
@@ -243,6 +252,19 @@ class Btrees(unittest.TestCase):
             self.assertEqual(image[ext:ext + 128], before[old:old + 128])
             self.assertEqual(struct.unpack_from("<I", image, o)[0], superblock.checksum(image, o))
 
+    def test_the_last_mount(self):
+        self.assertEqual(damage.last_mount(superblock_image()), 0)
+
+        def image(*times):
+            members = struct.pack("<H6x", 48) + b"".join(bytes(32) + struct.pack("<QQ", t, 7) for t in times)
+            return superblock_image((damage.FIELD_MEMBERS, members))
+        self.assertEqual(damage.last_mount(image(5, 9)), 9)
+        changed = image(5, 9)
+        self.assertEqual(damage.forget_last_mount(changed), 4)
+        self.assertEqual(changed, image(0, 0))
+        damage.with_superblocks(changed, image(5, 9))
+        self.assertEqual(changed, image(5, 9))
+
     def test_another_checksum_type_is_refused(self):
         image = superblock_image()
         struct.pack_into("<Q", image, 4096 + superblock.SB_FLAGS0, 5 << 2)
@@ -372,12 +394,16 @@ class Journal(unittest.TestCase):
 
 
 WHOLE, OLDER = b"f 0644 1 1.5 a\nf 0644 1 1.5 b\n", b"f 0644 1 1.5 a\n"
-DAMAGED = (b"bcw: the image is damaged: files may be missing or wrong. What was read is still there. (Damaged: journal entries: 1)\n"
+DAMAGED = (b"bcw: note: This disk was not removed safely.\n"
+           b"bcw: the image is damaged: files may be missing or wrong. What was read is still there. (Damaged: journal entries: 1)\n"
            b"bcw: " + corpus.ADVICE + b"\n")
 REPAIRED = DAMAGED.replace(b"journal entries: 1", b"the journal or a btree root, see above")
 TORN = (b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost; what was saved before "
         b"them is not affected.\n")
 IN_USE = TORN.replace(b"were cut off and are lost", b"may be lost")
+MOUNTED = (b"bcw: note: This disk was not removed safely. Everything that was on it at 14:05 UTC on 2026-12-25, when it was last "
+           b"plugged in, and was not changed since is fine. Newer or changed files may be missing, empty or cut off.\n")
+MOUNT = 1798207509  # its time
 
 
 def reply(code, out, err=b""):
@@ -399,6 +425,9 @@ def good_reader(args, imgs, key=b"", timeout=600, **places):
 
 
 class CheckJournal(unittest.TestCase):
+    def setUp(self):
+        without_superblock(self)
+
     def check(self, windows=good_reader, native=good_reader):
         with tempfile.TemporaryDirectory() as d:
             img = os.path.join(d, "unclean.img")
@@ -528,6 +557,9 @@ class Format:
 
 
 class CheckEarly(unittest.TestCase):
+    def setUp(self):
+        without_superblock(self)
+
     def check(self, answers, fmt=None):
         t = corpus.Tally()
         oracle = fmt or Format(journal_image(EARLY))
@@ -545,6 +577,13 @@ class CheckEarly(unittest.TestCase):
             self.assertFalse(good)
             self.assertTrue(failures[0].startswith("killed early, inodes in the journal alone: exit "), failures)
 
+    def test_the_time_of_the_last_mount_is_wanted_if_there_is_one(self):
+        without_superblock(self, MOUNT)
+        for said, good in ((MOUNTED, True), (MOUNTED.replace(b" on 2026-12-25", b""), True), (IN_USE, False),
+                           (MOUNTED.replace(b"14:05", b"14:06"), False), (MOUNTED.replace(b"-25", b"-24"), False)):
+            answer = reply(0, b"", b"log\n" + said)
+            self.assertEqual(self.check((answer, answer))[0], good, said)
+
     def test_a_format_that_is_never_caught_is_an_error(self):
         with mock.patch.object(corpus, "EARLY_TRIES", 2), self.assertRaisesRegex(RuntimeError, "no format of 2"):
             self.check((None, None), Format(journal_image(LATE), ends=True))
@@ -555,12 +594,17 @@ UNPLUGGED_LIST = b"".join(b"d 0755 0 1.000000000 %s\n" % path for path in sorted
 
 class CheckUnplugged(unittest.TestCase):
     """With a stand-in for bc-fixture that leaves a journal with every name in it, and runs on or ends."""
-    def check(self, answer, fsck=0, first=0, ends=False, replays=5, recovered=UNPLUGGED_LIST):
+    def setUp(self):
+        without_superblock(self, MOUNT)
+
+    def check(self, answer, fsck=0, first=0, ends=False, replays=5, recovered=UNPLUGGED_LIST, clean=None):
         t = corpus.Tally()
         held = b"".join(made(name, i + 1) for i, name in enumerate(sorted(corpus.CHANGED)))
 
         def native(args, imgs, *a, **places):
-            return reply(0, recovered) if "recovered" in imgs[0] else answer
+            if "still-clean" in imgs[0]:
+                return clean or reply(0, b"", MOUNTED)
+            return reply(0, recovered) if "recovered" in imgs[0] else reply(0, b"") if "before" in imgs[0] else answer
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             img, writer = os.path.join(d, "unplugged.img"), os.path.join(d, "fixture")
             with open(img, "wb") as f:
@@ -568,18 +612,24 @@ class CheckUnplugged(unittest.TestCase):
             with open(writer, "w") as f:  # the first session has few ops
                 f.write("#!/bin/sh\n[ $(wc -l < $2) -gt 100 ] || exit %d\n%s\n" % (first, "" if ends else "exec sleep 60"))
             os.chmod(writer, 0o755)
-            p = corpus.Programs(lambda args, imgs: reply(fsck, b""), native, lambda *a, **places: answer, False)
+            p = corpus.Programs(lambda args, imgs: reply(fsck, b""), native, native, False)
             with mock.patch.object(corpus, "format_own", lambda *a: [img]):
                 good = corpus.check_unplugged(t, p, d, writer)
         return good, t.failures
 
     def test_the_answer_must_be_the_recovered_one(self):
-        self.assertEqual(self.check(reply(0, UNPLUGGED_LIST)), (True, []))
+        self.assertEqual(self.check(reply(0, UNPLUGGED_LIST, MOUNTED)), (True, []))
         old = UNPLUGGED_LIST.replace(b"1.0", b"0.0", 1)
         for wrong in (reply(0, old), reply(6, UNPLUGGED_LIST), reply(0, b"")):
             good, failures = self.check(wrong)
             self.assertFalse(good)
             self.assertTrue(failures[0].startswith("unplugged: list"), failures[0])
+
+    def test_a_disk_still_marked_clean_gives_the_state_of_before_and_the_note(self):
+        for wrong in (reply(0, UNPLUGGED_LIST, MOUNTED), reply(0, b""), reply(0, b"", IN_USE), reply(6, b"", MOUNTED)):
+            good, failures = self.check(reply(0, UNPLUGGED_LIST, MOUNTED), clean=wrong)
+            self.assertFalse(good)
+            self.assertTrue(failures[0].startswith("marked clean: list"), failures[0])
 
     def test_a_recovery_that_fails_or_lacks_the_changes_proves_nothing(self):
         self.assertIn("unplugged: fsck: exit 4", self.check(reply(0, UNPLUGGED_LIST), fsck=4)[1][0])

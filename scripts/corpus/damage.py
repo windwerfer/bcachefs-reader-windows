@@ -12,7 +12,8 @@ from bti import superblock
 from bti.superblock import CSUM_CRC32C_NONZERO, SB_OFFSET, crc32c
 
 SB_UUID = 40  # the internal one, which the magics are made from
-FIELD_CLEAN, FIELD_JOURNAL_V2, FIELD_EXT = 6, 9, 13  # superblock fields
+FIELD_CLEAN, FIELD_JOURNAL_V2, FIELD_MEMBERS, FIELD_EXT = 6, 9, 11, 13  # superblock fields
+MEMBER_BYTES, MEMBERS, LAST_MOUNT = 8, 16, 32  # in the members field: a member's size, the first one; in a member
 CLEAN_START, EXT_LOST_DATA = 24, 88  # in them: the first item; the btrees that lost data, a bit each
 BTREE_NODE_MAGIC, BTREE_NODE = 0x90135c78b99e07f5, 64 << 10  # bytes, the default size
 JSET_MAGIC = 0x245235c1a3625032
@@ -231,6 +232,36 @@ def mark_lost(image, number):
         struct.pack_into("<Q", image, at + EXT_LOST_DATA, lost | 1 << number)
         return 1
     return change_fields(image, FIELD_EXT, change)
+
+
+def members(image, at, end):
+    """Where each member of the members field from @at to @end starts."""
+    size, = struct.unpack_from("<H", image, at + MEMBER_BYTES)
+    return range(at + MEMBERS, end - size + 1, size)
+
+
+def last_mount(image):
+    """When the filesystem of @image was last mounted, by its first superblock: seconds since 1970, 0 if never."""
+    o = superblock.offsets(image)[0]
+    return max((struct.unpack_from("<Q", image, m + LAST_MOUNT)[0] for at, kind in fields(image, o) if kind == FIELD_MEMBERS
+                for m in members(image, at, at + 8 * struct.unpack_from("<I", image, at)[0])), default=0)
+
+
+def forget_last_mount(image):
+    """The time of the last mount in every superblock of @image, a bytearray, made 0; in how many places."""
+    def change(at, end):
+        found = members(image, at, end)
+        for m in found:
+            struct.pack_into("<Q", image, m + LAST_MOUNT, 0)
+        return len(found)
+    return change_fields(image, FIELD_MEMBERS, change)
+
+
+def with_superblocks(image, other):
+    """@image, a bytearray, with the superblocks of @other, an older state of it."""
+    for o in superblock.offsets(other):
+        end = o + max(superblock.length(image, o), superblock.length(other, o))
+        image[o:end] = other[o:end]
 
 
 def lengthen_field(image, kind):

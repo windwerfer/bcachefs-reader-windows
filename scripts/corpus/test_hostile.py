@@ -391,6 +391,7 @@ class TornWrite(unittest.TestCase):
             f.write(self.whole)
         self.reference = self.variant = dict(files=(b"a",), err=NOTE)
         for patch in (mock.patch.object(corpus, "windows", lambda exe: self.read),
+                      mock.patch.object(damage, "forget_last_mount", lambda image: 0),
                       mock.patch.object(corpus, "variants", lambda img, row: [("flip-01", ("flip", [8 * self.body()]))]),
                       mock.patch.dict(corpus.SPECS, {"unclean": corpus.spec(unclean=True), "v1.40-plain": corpus.spec()})):
             patch.start()
@@ -545,6 +546,9 @@ class CmdHostile(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.work = self.dir.name
         self.exe = os.path.join(self.work, "bcw.exe")
+        patch = mock.patch.object(damage, "forget_last_mount", lambda image: 0)  # these images have no superblock
+        patch.start()
+        self.addCleanup(patch.stop)
         with open(self.exe, "wb") as f:
             f.write(b"MZ")
         writer = [r for r in FULL if "writer" in fakebti.ROWS[r][1]]

@@ -61,6 +61,7 @@ row is judged against the Linux build, not the generator).
 import concurrent.futures
 import contextlib
 import dataclasses
+import datetime
 import enum
 import functools
 import gzip
@@ -253,10 +254,23 @@ LOST_LINE = (rb"(?m)^bcw: the image is damaged: files may be missing or wrong\. 
              rb"bcw: (?:Export .*\n(?:  .*\n)*)?" + re.escape(ADVICE) + rb"\r?$")
 MARKED_LINE = LOST_LINE.replace(rb"damaged: files", rb"marked as having lost data earlier: files").replace(
     rb"wrong\. .*", rb"wrong\. .* The mark stays until a repair\.")
-# An image not shut down, and nothing is known to be cut off; the journal's newest entry left out, which a power cut
-# explains. Both are said, and no error
-IN_USE_LINE = rb"(?m)^bcw: note: This disk was not removed safely\. The last changes may be lost; .*\n"
-TORN_LINE = rb"(?m)^bcw: note: This disk was not removed safely\. The last changes were cut off and are lost; "
+# An image not shut down: said, and no error. With the time of the last mount; without it, damage.forget_last_mount(), it is also
+# said whether the newest flush is known to be cut off. With damage nothing is called fine
+NOT_SAFELY = rb"(?m)^bcw: note: This disk was not removed safely\."
+IN_USE_LINE = NOT_SAFELY + rb" The last changes may be lost; what was saved before them is not affected\.\r?\n"
+TORN_LINE = NOT_SAFELY + rb" The last changes were cut off and are lost; what was saved before them is not affected\.\r?\n"
+MOUNTED_LINE = NOT_SAFELY + (rb" Everything that was on it at %s, when it was last plugged in, and was not changed since is fine\. "
+                             rb"Newer or changed files may be missing, empty or cut off\.\r?\n")
+DAMAGED_NOTE = NOT_SAFELY + rb"\r?\n"
+
+
+def note_line(image):
+    """The line wanted of the undamaged @image, which was not shut down."""
+    mounted = damage.last_mount(image)
+    if not mounted:
+        return IN_USE_LINE
+    then = datetime.datetime.fromtimestamp(mounted, datetime.timezone.utc)
+    return MOUNTED_LINE % then.strftime("%H:%M UTC(?: on %Y-%m-%d)?").encode()
 
 
 def asked(args):
@@ -753,6 +767,8 @@ def check_row(t, row, imgs, m, p, work):
     res = {"list": True, "hash": True, "super": True, "refused": None, "extra": True}
     wl, nl = (program(["list", "-R", IMGS], imgs, secret(row)) for program in (p.windows, p.native))
     res["list"] &= t.check(wl.returncode == 0, "%s: list exit %d: %s" % (row, wl.returncode, wl.stderr[-500:]))
+    if not spec["unclean"]:
+        res["list"] &= t.check(not re.search(NOT_SAFELY, wl.stderr + nl.stderr), "%s: shut down, but said not to be" % row)
     same = mask_fresh(wl.stdout) == mask_fresh(nl.stdout) if spec["empty"] else wl.stdout == nl.stdout
     res["list"] &= t.check(same and nl.returncode == 0, "%s: the listing differs from the native one" % row)
     listing = parse_listing(wl.stdout.decode()) if wl.returncode == 0 else {}
@@ -1130,7 +1146,8 @@ def check_journal(t, img, p, scratch):
     """The unclean image @img with one journal entry's checksum wrong, by bcw.exe and by bcw on Linux."""
     img = usable_unclean(p.oracle, img, scratch)
     with open(img, "rb") as f:
-        whole = f.read()
+        whole = bytearray(f.read())
+    damage.forget_last_mount(whole)
     good, copy = True, os.path.join(scratch, "journal.img")
     base, left_out = p.native(LIST, [img]), damage.left_out(whole)
     for what, data, code, line, same in journal_copies(whole):
@@ -1143,8 +1160,8 @@ def check_journal(t, img, p, scratch):
                                 "journal: %s wrong: export: %s: exit %d, want %d and no file: %s"
                                 % (what, who, a.returncode, code, sorted(a.files)[:3]))
         for who, a in (("bcw.exe", w), ("native", n)):
-            said = [x for x in (LOST_LINE % rb".*", TORN_LINE, IN_USE_LINE) if re.search(x, a.stderr)]
-            wanted = said == [LOST_LINE % rb".*" if code else line] and re.search(line, a.stderr) is not None
+            said = [x for x in (LOST_LINE % rb".*", DAMAGED_NOTE, TORN_LINE, IN_USE_LINE) if re.search(x, a.stderr)]
+            wanted = said == ([LOST_LINE % rb".*", DAMAGED_NOTE] if code else [line]) and re.search(line, a.stderr) is not None
             undamaged, before = answered(a) == answered(base), state_before(a, base, *left_out)
             good &= t.check(a.returncode == code and wanted and (undamaged if same else before),
                             "journal: %s wrong: %s: exit %d, want %d; answer %s: %s" % (
@@ -1189,9 +1206,11 @@ def check_early(t, p, scratch, images=5):
     good, img = True, os.path.join(scratch, "early.img")
     for _ in range(images):
         early = format_early(p.oracle, img)
+        with open(img, "rb") as f:
+            note = note_line(f.read())
         w, n, _ = run_both(LIST, [img], img, p)
-        good &= t.check(all(a.returncode == 0 and re.search(IN_USE_LINE, a.stderr)
-                            and b"\nbcw: " not in re.sub(IN_USE_LINE, b"", a.stderr) for a in (w, n)),
+        good &= t.check(all(a.returncode == 0 and re.search(note, a.stderr)
+                            and b"\nbcw: " not in re.sub(note, b"", a.stderr) for a in (w, n)),
                         "killed early, %s in the journal alone: exit %d (native %d), want 0: %s"
                         % (", ".join(early), w.returncode, n.returncode, w.stderr[-300:]))
     print("%-14s %s" % ("killed-early", ok(good)))
@@ -1804,8 +1823,8 @@ def unplug(cmd, img):
 
 
 def format_unplugged(oracle, scratch, fixture):
-    """A new image in @scratch with UNPLUGGED in its journal. The writer may have written the inodes since: that is undone,
-    so that they are in the journal alone."""
+    """A new image in @scratch with UNPLUGGED in its journal, and a copy of it as it was shut down before that. The writer may
+    have written the inodes since: that is undone, so that they are in the journal alone."""
     ops = [os.path.join(scratch, name) for name in ("shut-down.ops", "unplugged.ops")]
     for path, text in zip(ops, (SHUT_DOWN, UNPLUGGED + BUSY)):
         with open(path, "w") as f:
@@ -1816,33 +1835,52 @@ def format_unplugged(oracle, scratch, fixture):
         r = run([fixture, img, ops[0]])
         if r.returncode:
             raise RuntimeError("bc-fixture exited %d: %s" % (r.returncode, r.stderr[-300:]))
+        shutil.copyfile(img, img + ".before")
         data = unplug([fixture, img, ops[1]], img)
         try:
             if data:
                 damage.not_written_since(data, damage.INODES)
                 with open(img, "wb") as f:
                     f.write(data)
-                return img
+                return img, img + ".before"
         except ValueError as e:  # it was too fast
             why = e
     raise RuntimeError("no journal of %d killed writers will do: %s" % (UNPLUG_TRIES, why))
 
 
+def same_answers(t, what, img, like, how, p):
+    """The image @img, not shut down, gives every answer that @like gives, and the note."""
+    good = True
+    with open(img, "rb") as f:
+        note = note_line(f.read())
+    for args in (LIST, EXPORT, SUBVOLUMES):
+        base = p.native(args, [like], out=like + ".base")
+        for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
+            differ = set(a.stdout.splitlines()) ^ set(base.stdout.splitlines())
+            good &= t.check(a.returncode == 0 == base.returncode and not differ and a.files == base.files,
+                            "%s: %s: %s: exit %d, want 0; not %s: %s: %s"
+                            % (what, asked(args), who, a.returncode, how, sorted(differ)[:4], a.stderr[-300:]))
+            good &= t.check(re.search(note, a.stderr) is not None, "%s: %s: %s: no note, or another time: %s"
+                            % (what, asked(args), who, a.stderr[-300:]))
+    return good
+
+
 def check_unplugged(t, p, scratch, fixture):
     """A filesystem that was not shut down after snapshots were taken: every answer, dates too, is that of a copy that Linux
-    has recovered."""
-    img, copy = format_unplugged(p.oracle, scratch, fixture), os.path.join(scratch, "recovered.img")
+    has recovered. And with the superblocks of before, still marked clean, as a disk is that was pulled out right after a mount:
+    the state of before, and the note."""
+    (img, before), copy = format_unplugged(p.oracle, scratch, fixture), os.path.join(scratch, "recovered.img")
     shutil.copyfile(img, copy)
     fsck, there = p.oracle(["fsck", "-y", IMGS], [copy]), set(parse_listing(p.native(LIST, [copy]).stdout.decode()))
     good = t.check(fsck.returncode == 0 and FOUND <= there, "unplugged: fsck: exit %d, want 0; not there: %s: %s"
                    % (fsck.returncode, sorted(FOUND - there), fsck.stderr[-300:]))
-    for args in (LIST, EXPORT, SUBVOLUMES):
-        base = p.native(args, [copy], out=copy + ".base")
-        for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
-            differ = set(a.stdout.splitlines()) ^ set(base.stdout.splitlines())
-            good &= t.check(a.returncode == 0 == base.returncode and not differ and a.files == base.files,
-                            "unplugged: %s: %s: exit %d, want 0; not as Linux recovers it: %s: %s"
-                            % (asked(args), who, a.returncode, sorted(differ)[:4], a.stderr[-300:]))
+    good &= same_answers(t, "unplugged", img, copy, "as Linux recovers it", p)
+    still_clean = os.path.join(scratch, "still-clean.img")
+    with open(img, "rb") as f, open(before, "rb") as g, open(still_clean, "wb") as out:
+        data = bytearray(f.read())
+        damage.with_superblocks(data, g.read())
+        out.write(data)
+    good &= same_answers(t, "marked clean", still_clean, before, "as before the mount", p)
     print("%-14s %s" % ("unplugged", ok(good)))
     return good
 
@@ -2312,6 +2350,18 @@ def hostile_base(exe, imgs, scratch, timeout, key, exports=True):
     return answers, None
 
 
+def untimed(img, scratch):
+    """A copy of the unclean image @img without the time of its last mount: only then bcw says whether something was cut
+    off, which the state before a torn write is judged by."""
+    copy = os.path.join(scratch, "unclean.untimed.img")
+    with open(img, "rb") as f:
+        data = bytearray(f.read())
+    damage.forget_last_mount(data)
+    with open(copy, "wb") as f:
+        f.write(data)
+    return copy
+
+
 def torn_base(exe, img, scratch, timeout, key):
     """What bcw.exe answers to each command on a copy of the unclean image @img whose newest flushed journal entry is
     broken as a torn write is: a list of answers, None. None, None if that is no state that bcw reads with exit 0
@@ -2479,6 +2529,7 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
     compared("undamaged")
     torn, written = None, False
     if SPECS[row]["unclean"]:
+        imgs = [untimed(imgs[0], scratch)] + imgs[1:]
         torn, failure = torn_base(exe, imgs[0], scratch, timeout, secret(row))
         written = failure == (WRITTEN, None)
         if failure and not written:  # a finding of its own; the variants are judged without it
