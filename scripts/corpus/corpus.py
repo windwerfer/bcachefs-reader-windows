@@ -567,6 +567,7 @@ COUNTED = [
     (rb"files? skipped: (?:its|their) last changes? w.*", rb"files? whose last change was not finished .*"),
     (rb"folders? that may hold more files than were found",) * 2,
     (rb"subvolumes? or snapshots? that no folder leads to: .*",) * 2,
+    (rb"folders? (?:was|were) not read: .*",) * 2,
     (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
     (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
 ]

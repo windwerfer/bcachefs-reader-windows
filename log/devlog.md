@@ -169,3 +169,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-26 bcw: a file whose inode counts other sectors than its extents hold is damaged on any image (owner, 2026-12-26); with it a verdict no longer depends on the order of reading (second review, 2).
 - 2026-12-26 bcw: with a disk missing every command ends with exit 6 and says that files may be missing or be an older version (second review, 3; it replaces the note and exit 0 of 2026-12-25).
 - 2026-12-26 bcw: a snapshot or subvolume that no folder leads to is named and ends with exit 6, and `subvolumes` says it in words (second review, 4).
+- 2026-12-26 bcw: a check that left out a folder, its path being too long for Windows, ends with exit 6, without calling it damage; an export no longer does that either (second review, 6).

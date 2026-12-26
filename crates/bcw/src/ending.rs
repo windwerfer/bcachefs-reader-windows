@@ -38,6 +38,8 @@ pub struct Ending {
     pub folders: u64,
     /// Subvolumes that no folder leads to.
     pub unreached: u64,
+    /// Directories whose path Windows cannot hold: not read.
+    pub too_long: u64,
     /// What the target did not take, or not as it should.
     pub unwritten: u64,
     /// The name of the list of all that is not there, or why there is none.
@@ -49,8 +51,6 @@ pub struct Ending {
     pub check: bool,
     /// The directory below which it read, if not all.
     pub part: Option<String>,
-    /// Directories whose path Windows cannot hold: not read.
-    pub too_long: u64,
     /// Names of files that were read under another one.
     pub hard_links: u64,
 }
@@ -78,7 +78,7 @@ impl Ending {
     }
 
     fn any_lost(&self) -> bool {
-        self.any_damage() || self.unfinished + self.unwritten + self.too_large != 0
+        self.any_damage() || self.unfinished + self.unwritten + self.too_large + self.too_long != 0
     }
 
     /// It in words, of an image in this @state. @why is what stopped it.
@@ -227,11 +227,6 @@ impl Ending {
                 "symlink or special file, not counted as a file",
                 "symlinks or special files, not counted as files",
             ),
-            (
-                self.too_long,
-                "folder was not checked: its path is longer than Windows can hold",
-                "folders were not checked: their paths are longer than Windows can hold",
-            ),
         ];
         let kinds = kinds.into_iter().chain(self.other_kinds());
         lines(kinds.chain(others), &mut text);
@@ -339,7 +334,7 @@ impl Ending {
         ]
     }
 
-    fn other_kinds(&self) -> [Kind; 3] {
+    fn other_kinds(&self) -> [Kind; 4] {
         [
             (
                 self.folders,
@@ -350,6 +345,11 @@ impl Ending {
                 self.unreached,
                 "subvolume or snapshot that no folder leads to: nothing in it was read",
                 "subvolumes or snapshots that no folder leads to: nothing in them was read",
+            ),
+            (
+                self.too_long,
+                "folder was not read: its path is longer than Windows can hold",
+                "folders were not read: their paths are longer than Windows can hold",
             ),
             (
                 self.unwritten,

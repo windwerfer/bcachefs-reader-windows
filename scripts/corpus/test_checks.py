@@ -357,7 +357,7 @@ class CheckAgrees(unittest.TestCase):
                 (self.WHOLE, answer(0, err=good.stderr, files={b"x": "1"}), "something was written"),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"/b", b"/d")), "it says [b'bcw: not read: /d: damaged: EIO'], "),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"1 damaged", b"2 damaged")), "it counts [1, 2, 1, "),
-                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 0, 1], ")):
+                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 0, 0, 1], ")):
             self.assertIn(what, "; ".join(corpus.disagreement(a, c)))
 
     def test_what_only_the_target_refuses(self):

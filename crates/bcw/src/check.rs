@@ -318,18 +318,19 @@ mod tests {
     }
 
     #[test]
-    fn a_path_too_long_for_windows_is_no_damage() {
+    fn r1_a_path_too_long_for_windows_is_no_damage_and_not_checked() {
         let (mut img, mut path) = (TestTree::new().file("a", b"1"), String::new());
         for _ in 0..132 {
             path += &format!("/{}", "d".repeat(250));
             img = img.dir(&path);
         }
         let (code, said) = checked(&img);
-        assert_eq!(code, 0, "{}", &said[said.len() - 300..]);
+        assert_eq!(code, 6, "{}", &said[said.len() - 300..]);
         assert!(said.starts_with("bcw: not checked: /ddd"));
         assert!(said.ends_with(
-            "bcw: Check finished: no damage found in 1 file.\n  \
-             1 folder was not checked: its path is longer than Windows can hold\n"
+            "bcw: Check finished: no damage found, but not all could be checked.\n  \
+             1 file whole\n  \
+             1 folder was not read: its path is longer than Windows can hold\n"
         ));
     }
 

@@ -338,3 +338,5 @@ Entry shape:
   one rule for all commands.
 - 2026-12-26, session join: a live subvolume or snapshot that no folder leads to is `not reached`, exit 6, in `check`, `export` and `list -R` of the whole image and in `subvolumes`, which prints `(no folder
   leads to it)` in place of a path. Counted as damage: `fsck` repairs it, and no power cut leaves it.
+- 2026-12-26, session join: supersedes the entry of 2026-12-25 on a folder whose path is longer than Windows can hold: `check` ends with exit 6 too, as `export` and `list -R` do, for its answer is not
+  complete (R1). Not 7, which is a name that ends an export before it writes. None of them calls it damage or advises to rescue files for it.

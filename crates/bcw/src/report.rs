@@ -42,10 +42,11 @@ pub struct Report<'a> {
     /// Files past the output limit.
     too_large: u64,
     unsupported: u64,
-    /// It is a check's; and what only a check counts: directories whose path Windows
-    /// cannot hold, and names of files that were read under another one.
-    check: bool,
+    /// Directories whose path Windows cannot hold.
     too_long: u64,
+    /// It is a check's; and what only that counts: names of files that were read under
+    /// another one.
+    check: bool,
     hard_links: u64,
     /// What is named, for a command that ends with a list.
     kept: Option<Kept>,
@@ -260,15 +261,16 @@ impl<'a> Report<'a> {
         self.hard_links += 1;
     }
 
-    /// Directory @path of the image is not entered, as Windows cannot hold its path:
-    /// an entry that a command does not give, but to a check no damage.
+    /// Directory @path of the image is not entered, as Windows cannot hold its path: no
+    /// damage, but the answer is not complete.
     pub fn not_entered(&mut self, path: &str, why: Error) {
-        if self.check {
-            self.too_long += 1;
-            self.name("not checked", self.too_long, path, why, UNSUPPORTED);
+        self.too_long += 1;
+        let what = if self.check {
+            "not checked"
         } else {
-            self.unread_entry(path, why, true);
-        }
+            "not read"
+        };
+        self.name(what, self.too_long, path, why, LOST);
     }
 
     fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display, group: usize) {
@@ -358,7 +360,8 @@ impl<'a> Report<'a> {
 
     /// Whether something of the image could not be read, or not be trusted.
     pub fn any_unread(&self) -> bool {
-        self.unread + self.unverified + self.unfinished + self.unreached + self.too_large != 0
+        let not_given = self.unfinished + self.unreached + self.too_long + self.too_large;
+        self.unread + self.unverified + not_given != 0
     }
 
     /// What reading @path gave; an entry the image does not give is noted, for
@@ -409,6 +412,13 @@ impl<'a> Report<'a> {
                 words.push(format!(
                     "not read, in all: {}. What is in an unreadable directory is not counted.",
                     self.unread
+                ));
+            }
+            if self.too_long != 0 {
+                words.push(format!(
+                    "folders whose path is longer than Windows can hold, in all: {}. They are not \
+                     read.",
+                    self.too_long
                 ));
             }
             if self.unreached != 0 {
@@ -677,6 +687,33 @@ mod tests {
             assert!(!e.msg.contains("damage"), "{}", e.msg);
             assert_eq!(said, "");
         }
+    }
+
+    #[test]
+    fn r1_a_folder_left_out_for_its_path_is_no_damage_and_no_good_end() {
+        let end = |ended: bool| {
+            let mut err = Vec::new();
+            let mut report = Report::new(&mut err);
+            report.keep();
+            report.not_entered("/d", Error::new(Class::Read, "too long"));
+            if ended {
+                report.ended(GOOD, false, None, |text| {
+                    assert_eq!(text, "not read: /d: too long\n");
+                    Ok("list".into())
+                });
+            }
+            let e = report.end(Ok(()), None, false).unwrap_err();
+            assert_eq!(e.class, Class::Read);
+            assert_eq!(err, b"bcw: not read: /d: too long\n");
+            e.msg
+        };
+        assert_eq!(
+            end(true),
+            "Export finished with errors.\n  3 files copied\n  \
+             1 folder was not read: its path is longer than Windows can hold\n  (list: list)"
+        );
+        let listed = "folders whose path is longer than Windows can hold, in all: 1. ";
+        assert!(end(false).starts_with(listed));
     }
 
     #[test]
