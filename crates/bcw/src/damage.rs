@@ -43,10 +43,12 @@ const TIED: [Btree; 5] = [
 ];
 
 /// Whether losing keys of @btree can change what bcw prints or writes, on a
-/// filesystem of @devices devices (docs/agents/choices.md, 2026-12-22). A
-/// btree this version doesn't know counts.
-fn matters(btree: Btree, devices: u32) -> bool {
+/// filesystem of @devices devices, shut down @clean or not
+/// (docs/agents/choices.md, 2026-12-22). A btree this version doesn't know counts.
+fn matters(btree: Btree, devices: u32, clean: bool) -> bool {
     match btree {
+        // which files were being changed: none, if it was shut down
+        Btree::logged_ops => !clean,
         // the buckets' generations: a wrong one refuses the data, or takes a
         // stale cached copy for good, which is on another device than the data
         Btree::alloc | Btree::bucket_gens => devices > 1,
@@ -59,7 +61,6 @@ fn matters(btree: Btree, devices: u32) -> bool {
         | Btree::bucket_to_stripe
         | Btree::accounting
         | Btree::quotas
-        | Btree::logged_ops
         | Btree::deleted_inodes
         | Btree::snapshot_trees
         | Btree::subvolume_children
@@ -74,6 +75,12 @@ fn matters(btree: Btree, devices: u32) -> bool {
         | Btree::xattrs => false,
         _ => true,
     }
+}
+
+/// matters(), of @btree of @fs.
+fn relevant(fs: &Fs, btree: Btree) -> bool {
+    let clean = fs.flags.get(FsFlag::clean_recovery);
+    matters(btree, fs.nr_devices(), clean)
 }
 
 /// @btree's bit in a set of them; one past the last bit has the last, which
@@ -182,6 +189,11 @@ impl Watch {
         }
     }
 
+    /// @btree could not be read.
+    pub fn not_read(&self, btree: Btree) {
+        self.unverified.set(self.unverified.get() | bit(btree));
+    }
+
     fn root_is_gone(&self, btree: Btree) -> bool {
         self.rootless & bit(btree) != 0
     }
@@ -195,8 +207,7 @@ impl Watch {
         let rcu = rcu::read_lock();
         for (_, b) in fs.btree.cache.nodes.items_from(0, &rcu) {
             if b.hash_val() != 0 && b.flags.need_rewrite_error(Relaxed) {
-                self.unverified
-                    .set(self.unverified.get() | bit(b.c.btree()));
+                self.not_read(b.c.btree());
             }
         }
     }
@@ -222,9 +233,7 @@ impl Watch {
         self.repaired
             || self.journal.unverified != 0
             || fs.flags.get(FsFlag::topology_error)
-            || (0..BTREES)
-                .map(Btree)
-                .any(|b| matters(b, fs.nr_devices()) && of_all(b))
+            || (0..BTREES).map(Btree).any(|b| relevant(fs, b) && of_all(b))
     }
 
     /// What is lost so far, if it can matter to what was read from @devs; if
@@ -241,7 +250,7 @@ impl Watch {
         let (given, devices) = devices_given(fs);
         let lost: Vec<Btree> = (0..BTREES)
             .map(Btree)
-            .filter(|&b| matters(b, fs.nr_devices()) && (fs.btree_lost_data(b) || lost_now(b)))
+            .filter(|&b| relevant(fs, b) && (fs.btree_lost_data(b) || lost_now(b)))
             .collect();
         let found = Found {
             repaired: self.repaired,
@@ -549,22 +558,28 @@ mod tests {
             Btree::stripes,
             Btree(63),
         ] {
-            assert!(matters(b, 1) && matters(b, 2), "{b}");
+            assert!(matters(b, 1, true) && matters(b, 2, false), "{b}");
         }
     }
 
     #[test]
     fn what_only_writes_and_fsck_use_does_not() {
         for b in [Btree::lru, Btree::accounting, Btree::xattrs, Btree::damage] {
-            assert!(!matters(b, 1) && !matters(b, 2), "{b}");
+            assert!(!matters(b, 1, true) && !matters(b, 2, false), "{b}");
         }
     }
 
     #[test]
     fn bucket_generations_matter_where_there_can_be_a_cached_copy() {
         for b in [Btree::alloc, Btree::bucket_gens] {
-            assert!(!matters(b, 1) && matters(b, 2), "{b}");
+            assert!(!matters(b, 1, false) && matters(b, 2, true), "{b}");
         }
+    }
+
+    #[test]
+    fn unfinished_changes_matter_where_there_can_be_any() {
+        assert!(matters(Btree::logged_ops, 1, false));
+        assert!(!matters(Btree::logged_ops, 1, true));
     }
 
     #[test]

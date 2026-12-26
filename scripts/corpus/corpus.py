@@ -564,14 +564,15 @@ COUNTED = [
     (rb"damaged files? skipped", rb"damaged files?"),
     (rb"files? skipped that cannot be verified: .*", rb"files? that cannot be verified: .*"),
     (rb"files? skipped that cannot be read, or not be verified", rb"files? that cannot be read, or not be verified"),
+    (rb"files? skipped: (?:its|their) last changes? w.*", rb"files? whose last change was not finished .*"),
     (rb"folders? that may hold more files than were found",) * 2,
     (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
     (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
 ]
 WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
-JUDGED = rb"(?m)^bcw: (?:not read|not verified|note: the last|the image is) ?.*$"  # what both say in the same words
+JUDGED = rb"(?m)^bcw: (?:not read|not verified|not finished|note: the last|the image is) ?.*$"  # what both say in the same words
 PAST_LIMIT = rb"(?m)^bcw: too large: (.*): \d+ bytes, more than "
-MORE = re.compile(rb"bcw: not (?:read|verified): more, only counted from here on\r?$")
+MORE = re.compile(rb"bcw: not (?:read|verified|finished): more, only counted from here on\r?$")
 
 
 def whole_files(a):
@@ -601,9 +602,9 @@ def disagreement(export, check):
     said, says = (re.findall(JUDGED, a.stderr) for a in (export, check))
     large = number(export, rb"files? left out because of the output limit")
     if large:  # the check has read them: they are of any kind, and named if they are not whole
-        want, got = [sum(want[:4]) + large], [sum(got[:4])]
+        want, got = [sum(want[:5]) + large], [sum(got[:5])]
         left_out = tuple(b"bcw: not %s: %s: " % (kind, path) for path in re.findall(PAST_LIMIT, export.stderr)
-                         for kind in (b"read", b"verified"))
+                         for kind in (b"read", b"verified", b"finished"))
         says = [line for line in says if not line.startswith(left_out)]
         if any(map(MORE.match, said + says)):  # with them it comes to the most lines sooner
             says = said
@@ -1204,10 +1205,10 @@ def is_list(a, path):
 
 
 def list_of(a):
-    """The sha256 of the list that bcw's answer @a must have written: every line that names an unread entry, then
-    those that cannot be verified, those past the output limit, then the symlinks and special files. For at
+    """The sha256 of the list that bcw's answer @a must have written: every line that names an unread entry or one that was being
+    changed, then those that cannot be verified, those past the output limit, then the symlinks and special files. For at
     most 100 of each, as past that stderr names no more."""
-    return sha(b"".join(line + b"\n" for kind in (rb"not read", rb"not verified", rb"too large", rb"not supported")
+    return sha(b"".join(line + b"\n" for kind in (rb"not (?:read|finished)", rb"not verified", rb"too large", rb"not supported")
                         for line in re.findall(rb"(?m)^bcw: (%s: .*?)\r?$" % kind, a.stderr)))
 
 
@@ -1236,7 +1237,7 @@ def ending(copied, damaged, rescue=False, left_out=0, others=0):
 def unread_paths(text, before=b""):
     """The paths that the lines of bcw's @text that start with @before name as not there or not verified, their bytes: bcw
     writes only what cannot be printed as \\xHH. No name on Windows has a colon."""
-    shown = re.findall(rb"(?m)^%s(?:not read|not verified|too large): /(.*?): " % before, text)
+    shown = re.findall(rb"(?m)^%s(?:not read|not verified|not finished|too large): /(.*?): " % before, text)
     return {re.sub(rb"\\(?:x([0-9a-f]{2})|\\)", lambda m: bytes([int(m[1], 16)]) if m[1] else b"\\", p) for p in shown}
 
 
@@ -1434,6 +1435,64 @@ def check_counts(t, img, p, scratch):
                             % (what, ", marked" if marked else "", asked(args), who, a.returncode, changed,
                                sorted(set(a.files.items()) ^ set(want.items()))[:5], a.stderr[-300:]))
     print("%-14s %s" % ("counts", ok(good)))
+    return good
+
+
+MOVING = 1  # the state of a logged_op_finsert that moves extents; 0 before, 2 after
+
+
+def unfinished_ops(inum, cut):
+    """What upstream's kvdb is to do to leave a change to the file with inode number @inum unfinished, as a disk does that is
+    unplugged in the middle of it (fs/data/io_misc.rs): (what, its commands, whether the file can be given all the same)."""
+    cutting = "set logged_ops 0:1:0 logged_op_truncate subvol=1 inum=%d new_i_size=%d" % (inum, cut)
+    size = "update inodes 0:%d:U32_MAX bi_size=%d" % (inum, cut)
+    moving = "set logged_ops 0:1:0 logged_op_finsert state=%%d subvol=1 inum=%d dst_offset=0 src_offset=8 pos=8" % inum
+    return [("being cut, its size not changed yet", [cutting], True), ("being cut, its data still there", [cutting, size], True),
+            ("its data being moved", [moving % MOVING], False)]
+
+
+def inode_of(listing, size):
+    """The number of the only inode of @size bytes in upstream's `list -b inodes` of an image: @listing."""
+    inodes = re.split(rb"(?m)^(?=u64s )", listing)
+    found = [i for i in inodes if re.search(rb"(?m)^\s+bi_size=%d$" % size, i)]
+    if len(found) != 1:
+        raise ValueError("%d inodes of %d bytes" % (len(found), size))
+    return int(re.match(rb"u64s \d+ type \S+ \d+:(\d+):", found[0])[1])
+
+
+def check_unfinished(t, img, p, scratch):
+    """Copies of the image @img of v1.40-plain with an unfinished change to BIG, on a disk that is not damaged. If it was being
+    cut, every answer is that of a copy that Linux has recovered, which finishes it. If its data was being moved it is neither
+    old nor new: not given, and not called damaged."""
+    base, copy = p.native(EXPORT, [img], out=os.path.join(scratch, "base")), os.path.join(scratch, "unfinished.img")
+    inum = inode_of(p.oracle(["list", "-b", "inodes", IMGS], [img]).stdout, len(p.native(["cat", IMGS, BIG.decode()], [img]).stdout))
+    good, rest = True, {f: s for f, s in base.files.items() if f != BIG}
+    for what, commands, given in unfinished_ops(inum, 1000000):
+        shutil.copyfile(img, copy)
+        made = p.oracle(["kvdb", "--rw", *(a for c in commands for a in ("-c", c)), IMGS], [copy])
+        good &= t.check(made.returncode == 0, "unfinished: %s: kvdb: exit %d: %s" % (what, made.returncode, made.stderr[-300:]))
+        if given:
+            linux = os.path.join(scratch, "recovered.img")
+            shutil.copyfile(copy, linux)
+            p.oracle(["fsck", "-y", IMGS], [linux])
+            for args in (LIST, EXPORT):
+                want = p.native(args, [linux], out=linux + ".base")
+                for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+                    same = a.stdout.splitlines() == want.stdout.splitlines() and a.files == want.files
+                    cut = args == LIST or a.files.get(BIG, base.files[BIG]) != base.files[BIG]
+                    good &= t.check(a.returncode == 0 == want.returncode and same and cut,
+                                    "unfinished: %s: %s: %s: exit %d, want 0; %s Linux recovers it: %s"
+                                    % (what, asked(args), who, a.returncode, "as" if same else "not as", a.stderr[-300:]))
+            continue
+        for args in (EXPORT, RESCUE_ONLY):
+            for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+                want = {SKIPPED: list_of(a), **({BIG + b".incomplete": base.files[BIG]} if args == RESCUE_ONLY else rest)}
+                good &= t.check(a.returncode == Exit.READ and a.files == want and b"\nbcw: not finished: /%s: " % BIG in a.stderr
+                                and b"damage" not in a.stderr,
+                                "unfinished: %s: %s: %s: exit %d, want %d; files not as wanted: %s: %s"
+                                % (what, asked(args), who, a.returncode, Exit.READ,
+                                   sorted(set(a.files.items()) ^ set(want.items()))[:5], a.stderr[-300:]))
+    print("%-14s %s" % ("unfinished", ok(good)))
     return good
 
 
@@ -1664,7 +1723,7 @@ def check_losses(t, built, p, work, fixture=None):
         return lambda t, img, p, scratch: check(t, p, scratch)
     checks = [(DAMAGED_BASE, check_lost), (DAMAGED_BASE, check_rescue),
               *((row, functools.partial(check_parts, row=row)) for row in PARTS),
-              ("v1.40-plain", check_counts), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("unclean", check_journal),
+              ("v1.40-plain", check_counts), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("unclean", check_journal),
               ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("multi-2dev", own(check_one_disk)),
               (DAMAGED_BASE, own(functools.partial(check_unplugged, fixture=fixture)))]
     passed = 0

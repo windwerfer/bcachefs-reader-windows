@@ -128,6 +128,8 @@ pub struct Evidence {
     pub damage: Option<Doubt>,
     /// Why nobody can tell: what of the index that leads to it is damaged.
     pub index: Option<String>,
+    /// Its data was being moved when the disk was unplugged (unfinished.rs).
+    pub moved: bool,
     /// It has data without a checksum: whether that is right nobody can tell
     /// either, but its owner wanted it so.
     pub unchecked: bool,
@@ -146,6 +148,9 @@ impl Evidence {
 pub enum Verdict {
     /// Its data cannot all be read, or is known not to be all.
     Damaged,
+    /// Nothing is damaged, but a change to it was not finished: it is neither the old
+    /// file nor the new one.
+    Unfinished,
     /// It reads well, but what leads to it is damaged.
     Unverified,
 }

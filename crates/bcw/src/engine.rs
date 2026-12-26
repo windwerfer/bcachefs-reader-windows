@@ -5,6 +5,7 @@
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
+use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
 use crate::{host, origin, unlock};
 use bcachefs_kernel::btree::bkey::{BkeySC, BkeyV, POS_MIN, pos, spos};
@@ -122,12 +123,18 @@ pub struct Image {
     fs: OpenFs,
     devs: Vec<CString>,
     watch: Watch,
+    unfinished: Unfinished,
 }
 
 impl Image {
     /// @source opened read-only, its journal replayed in memory.
     pub fn open(source: &Source) -> Result<Image> {
-        Self::open_with(source, read_only_opts())
+        let mut img = Self::open_with(source, read_only_opts())?;
+        match img.noted(Unfinished::read(&img.fs)) {
+            Ok(unfinished) => img.unfinished = unfinished,
+            Err(_) => img.watch.not_read(Btree::logged_ops),
+        }
+        Ok(img)
     }
 
     /// @source's superblock and members only: no btree read, no version check,
@@ -155,7 +162,12 @@ impl Image {
         let fs = OpenFs::open(devs.iter().map(|d| d.as_c_str()), &mut opts, key.as_ref())
             .map_err(not_opened)?;
         let watch = Watch::new(&fs, &devs, &read_only_opts());
-        Ok(Image { fs, devs, watch })
+        Ok(Image {
+            fs,
+            devs,
+            watch,
+            unfinished: Unfinished::default(),
+        })
     }
 
     pub fn fs(&self) -> &Fs {
@@ -432,7 +444,8 @@ impl Image {
             extents.doubt(&Said {
                 sectors: bi.bi_sectors,
                 sectors_dirty: bi.flag(InodeFlags::i_sectors_dirty),
-                size_dirty: bi.flag(InodeFlags::i_size_dirty),
+                size_dirty: bi.flag(InodeFlags::i_size_dirty)
+                    || self.unfinished.cut_to(inum).is_some(),
             })
         });
         (doubt, unchecked)
@@ -451,20 +464,25 @@ fn no_checksum(fs: &Fs, k: BkeySC<'_>) -> bool {
 
 impl Tree for Image {
     /// Not by inode::find_by_inum(): as a journal is not replayed into the btrees here, that can
-    /// give an older state of the inode, or none (docs/gaps.md, G7).
+    /// give an older state of the inode, or none (docs/gaps.md, G7). A file that was being cut has
+    /// the size it was to get.
     fn inode(&self, inum: SubvolInum) -> Result<InodeUnpacked> {
         let trans = bcachefs_kernel::btree_trans!(self.fs());
         let found = trans.lockrestart_do(|t| {
             let snapshot = subvolume::lookup_live(t, inum.subvol)?.snapshot();
             inode::find_by_inum_snapshot(t, inum.inum, snapshot, BtreeIterFlags::empty())
         });
-        self.noted(found).map_err(|e| {
+        let mut bi = self.noted(found).map_err(|e| {
             engine_error(
                 Class::Read,
                 &format!("inode {}:{}", inum.subvol, inum.inum),
                 &e,
             )
-        })
+        })?;
+        if let Some(size) = self.unfinished.cut_to(inum) {
+            bi.bi_size = size;
+        }
+        Ok(bi)
     }
 
     /// @name in directory @dir, if it is there.
@@ -594,6 +612,7 @@ impl Tree for Image {
         Evidence {
             damage: damage.filter(|d| d.certain || self.damaged()),
             index,
+            moved: self.unfinished.moved(inum),
             unchecked,
         }
     }

@@ -165,3 +165,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-25 kit: `run-all.ps1` expects `bundle.check_agrees = 28` (counted by check-bundle under Wine, 691 of 691).
 - 2026-12-25 `corpus.py check` under Wine at e351e86: 26808 of 26808; `check_agrees` 110 has a floor, and that of `passes` is raised.
 - 2026-12-26 bcw: an entry that its folder says is something else than its inode does is damaged on any image, in `check`, `export`, `list` and `cat` (second review of `check`, 1).
+- 2026-12-26 bcw: a file that was being cut when the disk was unplugged is given as Linux finishes it, no longer called damaged; one whose data was being moved is `not finished`, exit 6 (second review, 5).

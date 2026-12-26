@@ -33,6 +33,9 @@ pub struct Report<'a> {
     /// Files that nobody can tell to be good, and those of them that were kept.
     unverified: u64,
     unverified_parts: u64,
+    /// Files that were being changed, and those of them that were kept.
+    unfinished: u64,
+    unfinished_parts: u64,
     unwritten: u64,
     /// Files past the output limit.
     too_large: u64,
@@ -156,6 +159,8 @@ impl<'a> Report<'a> {
             parts: 0,
             unverified: 0,
             unverified_parts: 0,
+            unfinished: 0,
+            unfinished_parts: 0,
             unwritten: 0,
             too_large: 0,
             unsupported: 0,
@@ -195,6 +200,11 @@ impl<'a> Report<'a> {
             Verdict::Damaged => {
                 self.parts += u64::from(kept);
                 self.unread(path, why);
+            }
+            Verdict::Unfinished => {
+                self.unfinished_parts += u64::from(kept);
+                self.unfinished += 1;
+                self.name("not finished", self.unfinished, path, why, LOST);
             }
             Verdict::Unverified => {
                 self.unverified_parts += u64::from(kept);
@@ -321,6 +331,8 @@ impl<'a> Report<'a> {
             too_large: self.too_large,
             unverified: self.unverified,
             unverified_parts: self.unverified_parts,
+            unfinished: self.unfinished,
+            unfinished_parts: self.unfinished_parts,
             damaged: self.unread - self.folders,
             parts: self.parts,
             folders: self.folders,
@@ -334,7 +346,7 @@ impl<'a> Report<'a> {
 
     /// Whether something of the image could not be read, or not be trusted.
     pub fn any_unread(&self) -> bool {
-        self.unread != 0 || self.unverified != 0 || self.too_large != 0
+        self.unread + self.unverified + self.unfinished + self.too_large != 0
     }
 
     /// What reading @path gave; an entry the image does not give is noted, for

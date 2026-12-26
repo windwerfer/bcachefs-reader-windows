@@ -327,3 +327,6 @@ Entry shape:
 - 2026-12-25, session join: supersedes in part the entry of 2026-12-22 on `bi_sectors`: data past the end of a file (its inode's size, rounded up to a block, without the flag that
   the file was being cut) makes it a damaged file on any image, as it does for `fsck`. A wrong count of sectors alone still does only on an image known to be damaged.
 - 2026-12-25, session join: `corpus.py hostile` asks `bcw check` too, so results of it kept from before run again, and a bundle's `hostile.json` has to be made again.
+- 2026-12-26, session join: a file that was being cut when the disk was unplugged (an unfinished truncate in `logged_ops`) has the size it was being cut to, and data past that is no damage:
+  Linux does the same at its next mount, and it is only that size to put in place of the inode's. One whose data was being moved (collapse or insert) is not worked out here:
+  `not finished`, exit 6, a verdict of its own between damaged and not verified, and `NAME.incomplete` with `--rescue`.

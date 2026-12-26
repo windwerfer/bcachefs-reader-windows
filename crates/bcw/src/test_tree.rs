@@ -37,6 +37,8 @@ struct Node {
     /// What leads to it is damaged.
     unverified: bool,
     unchecked: bool,
+    /// Its data was being moved.
+    moved: bool,
     /// Where its extents are cannot be read here.
     blind: Range<usize>,
     entries: Vec<(Vec<u8>, u64)>,
@@ -163,6 +165,13 @@ impl TestTree {
     pub fn unchecked(mut self, path: &str) -> Self {
         let file = self.find(path);
         self.nodes.get_mut(&file).unwrap().unchecked = true;
+        self
+    }
+
+    /// The data of @path was being moved when the disk was unplugged.
+    pub fn moved(mut self, path: &str) -> Self {
+        let file = self.find(path);
+        self.nodes.get_mut(&file).unwrap().moved = true;
         self
     }
 
@@ -359,6 +368,7 @@ impl Tree for TestTree {
                 certain: true,
             }),
             index: node.unverified.then(|| "inodes".into()),
+            moved: node.moved,
             unchecked: node.unchecked,
         }
     }

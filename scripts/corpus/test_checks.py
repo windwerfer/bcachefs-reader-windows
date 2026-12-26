@@ -357,7 +357,7 @@ class CheckAgrees(unittest.TestCase):
                 (self.WHOLE, answer(0, err=good.stderr, files={b"x": "1"}), "something was written"),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"/b", b"/d")), "it says [b'bcw: not read: /d: damaged: EIO'], "),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"1 damaged", b"2 damaged")), "it counts [1, 2, 1, "),
-                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 1], ")):
+                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 1], ")):
             self.assertIn(what, "; ".join(corpus.disagreement(a, c)))
 
     def test_what_only_the_target_refuses(self):
@@ -405,6 +405,7 @@ class CmdCheck(unittest.TestCase):
                     mock.patch.object(corpus, "programs", lambda *a: world.programs()), \
                     mock.patch.object(corpus, "check_parts", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_counts", lambda *a, **kw: True), \
+                    mock.patch.object(corpus, "check_unfinished", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_repaired", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unchecked", lambda *a: True), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
@@ -976,6 +977,58 @@ class Counts(unittest.TestCase):
         self.assertEqual(len(self.check(self.reader(), found=0)), 16)
 
 
+class Unfinished(unittest.TestCase):
+    """The copies with an unfinished change to a file: images that hold kvdb's commands, and one byte more once Linux recovered them."""
+    INODES = (b"u64s 20 type inode_v3 0:4096:U32_MAX len 0 ver 0  : \n  mode=100755 (dir)\n  bi_size=0\n"
+              b"u64s 20 type inode_v3 0:7:U32_MAX len 0 ver 0  : \n  mode=100644 (reg)\n  bi_size=1500000\n")
+
+    def oracle(self, args, imgs, key=b"", timeout=600, **places):
+        if args[0] == "list":
+            return answer(0, self.INODES)
+        with open(imgs[0], "ab") as f:
+            f.write(b"!" if args[0] == "fsck" else " ".join(args).encode())
+        return answer(0)
+
+    def reader(self, knows=True, damaged=False, code=6):
+        """bcw; or one that @knows of no unfinished changes, or calls the file @damaged, or ends with another @code."""
+        def read(args, imgs, key=b"", timeout=600, **places):
+            if args[0] == "cat":
+                return answer(0, b"t" * 1500000)
+            with open(imgs[0], "rb") as f:
+                ops = f.read()
+            files = {b"a": "1", corpus.BIG: "old"}
+            if b"truncate" in ops:
+                files[corpus.BIG] = "cut" if knows or ops.endswith(b"!") else "old"
+            elif b"finsert" in ops and knows:
+                err = b"log\nbcw: not finished: /%s: %s\n" % (corpus.BIG, b"damaged" if damaged else b"moved")
+                files = {corpus.BIG + b".incomplete": "old"} if args == corpus.RESCUE_ONLY else {b"a": "1"}
+                return answer(code, err=err, files={**files, LIST: corpus.list_of(answer(0, err=err))})
+            return answer(0, files=files if args[0] == "export" else {})
+        return read
+
+    def check(self, windows):
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            img = os.path.join(d, "a.img")
+            open(img, "wb").close()
+            good = corpus.check_unfinished(t, img, corpus.Programs(self.oracle, self.reader(), windows, False), d)
+        self.assertEqual((t.checks, good), (15, not t.failures))
+        return [f.split(": exit")[0] for f in t.failures]
+
+    def test_a_cut_is_finished_and_moved_data_is_not_given(self):
+        self.assertEqual(self.check(self.reader()), [])
+        cut = ["unfinished: being cut, %s: export: bcw.exe" % w for w in ("its size not changed yet", "its data still there")]
+        moved = ["unfinished: its data being moved: %s: bcw.exe" % c for c in ("export", "export --rescue")]
+        self.assertEqual(self.check(self.reader(knows=False)), cut + moved)
+        self.assertEqual(self.check(self.reader(damaged=True)), moved)
+        self.assertEqual(self.check(self.reader(code=0)), moved)
+
+    def test_the_file_is_found_by_its_size(self):
+        self.assertEqual(corpus.inode_of(self.INODES, 1500000), 7)
+        with self.assertRaises(ValueError):
+            corpus.inode_of(self.INODES * 2, 1500000)
+
+
 class Repaired(unittest.TestCase):
     """The copy whose superblock has a partial entry."""
     def check(self, found=2, **other):
@@ -1119,6 +1172,7 @@ class Losses(unittest.TestCase):
                     mock.patch.object(corpus, "check_rescue", fake("rescue")), \
                     mock.patch.object(corpus, "check_parts", fake("parts")), \
                     mock.patch.object(corpus, "check_counts", fake("counts")), \
+                    mock.patch.object(corpus, "check_unfinished", fake("unfinished")), \
                     mock.patch.object(corpus, "check_repaired", fake("repaired")), \
                     mock.patch.object(corpus, "check_above", fake("above")), \
                     mock.patch.object(corpus, "check_journal", fake("journal")), \
@@ -1133,12 +1187,12 @@ class Losses(unittest.TestCase):
 
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
-        every = ["lost", "rescue", "parts", "parts", "counts", "repaired", "above", "journal", "early", "unchecked", "one disk",
+        every = ["lost", "rescue", "parts", "parts", "counts", "unfinished", "repaired", "above", "journal", "early", "unchecked", "one disk",
                  "unplugged"]
-        self.assertEqual(self.run_check(rows), (every, 0, "12"))
+        self.assertEqual(self.run_check(rows), (every, 0, "13"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[2:-1], 0, "9"))
-        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "repaired", "unchecked"], 0, "4"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[2:-1], 0, "10"))
+        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "unfinished", "repaired", "unchecked"], 0, "5"))
 
 
 class BtiCalls(unittest.TestCase):

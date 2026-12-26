@@ -30,6 +30,10 @@ pub struct Ending {
     pub unverified: u64,
     /// Those of them that were kept.
     pub unverified_parts: u64,
+    /// Files that were being changed when the disk was unplugged.
+    pub unfinished: u64,
+    /// Those of them that were kept.
+    pub unfinished_parts: u64,
     /// Directories that could not be read to their end.
     pub folders: u64,
     /// What the target did not take, or not as it should.
@@ -67,8 +71,12 @@ fn lines(kinds: impl IntoIterator<Item = Kind>, text: &mut String) {
 }
 
 impl Ending {
+    fn any_damage(&self) -> bool {
+        self.damaged + self.unverified + self.folders != 0
+    }
+
     fn any_lost(&self) -> bool {
-        self.damaged + self.unverified + self.folders + self.unwritten + self.too_large != 0
+        self.any_damage() || self.unfinished + self.unwritten + self.too_large != 0
     }
 
     /// It in words, of an image in this @state. @why is what stopped it.
@@ -133,10 +141,12 @@ impl Ending {
             text += &format!("\n{} Then export again into an empty folder.", give_all());
             return text;
         }
-        if state == State::Damaged || self.damaged + self.unverified + self.folders != 0 {
+        if state == State::Damaged || self.any_damage() {
             text += &format!("\n{ADVICE}");
         }
-        let skipped = self.damaged - self.parts + self.unverified - self.unverified_parts;
+        let skipped = self.damaged - self.parts + self.unverified - self.unverified_parts
+            + self.unfinished
+            - self.unfinished_parts;
         if skipped != 0 && !self.rescue {
             let files = if skipped == 1 { "file" } else { "files" };
             text += &format!(
@@ -163,7 +173,10 @@ impl Ending {
                 "Check finished, but a disk of this file system is missing ({given} of {disks} \
                  given)."
             ),
-            State::Healthy if self.any_lost() => "Check finished: damage was found.".into(),
+            State::Healthy if self.any_damage() => "Check finished: damage was found.".into(),
+            State::Healthy if self.any_lost() => {
+                "Check finished: no damage found, but not all could be checked.".into()
+            }
             State::Healthy => match &self.part {
                 Some(part) => format!("Check finished: no damage found in {files} below {part}."),
                 None => format!("Check finished: no damage found in {files}."),
@@ -202,6 +215,11 @@ impl Ending {
         };
         let others = [
             (
+                self.unfinished,
+                "file whose last change was not finished when the disk was unplugged",
+                "files whose last change was not finished when the disk was unplugged",
+            ),
+            (
                 self.unsupported,
                 "symlink or special file, not counted as a file",
                 "symlinks or special files, not counted as files",
@@ -217,7 +235,7 @@ impl Ending {
         self.where_the_list_is(&mut text);
         match state {
             State::DiskMissing(..) => text += &format!("\n{} Then check again.", give_all()),
-            _ if bad => text += &format!("\n{ADVICE}"),
+            _ if state == State::Damaged || self.any_damage() => text += &format!("\n{ADVICE}"),
             _ => {}
         }
         text
@@ -249,7 +267,22 @@ impl Ending {
             true => self.without_a_disk(),
             false => self.damaged_kinds(),
         };
-        lines(kinds.into_iter().chain(self.other_kinds()), text);
+        let unfinished = [
+            (
+                self.unfinished_parts,
+                "file saved as NAME.incomplete: its last change was not finished when the disk \
+                 was unplugged",
+                "files saved as NAME.incomplete: their last changes were not finished when the \
+                 disk was unplugged",
+            ),
+            (
+                self.unfinished - self.unfinished_parts,
+                "file skipped: its last change was not finished when the disk was unplugged",
+                "files skipped: their last changes were not finished when the disk was unplugged",
+            ),
+        ];
+        let kinds = kinds.into_iter().chain(self.other_kinds());
+        lines(kinds.chain(unfinished), text);
     }
 
     fn without_a_disk(&self) -> Vec<Kind> {

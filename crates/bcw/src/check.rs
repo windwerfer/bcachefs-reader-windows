@@ -106,7 +106,11 @@ mod tests {
 
     /// The lines of @said that name an entry which is not whole.
     fn named(said: &str) -> Vec<&str> {
-        let bad = ["bcw: not read: ", "bcw: not verified: "];
+        let bad = [
+            "bcw: not read: ",
+            "bcw: not verified: ",
+            "bcw: not finished: ",
+        ];
         let lines = said.lines();
         lines
             .filter(|l| bad.iter().any(|b| l.starts_with(b)))
@@ -193,6 +197,8 @@ mod tests {
                 .listed_as("d", Kind::Symlink),
             new().file("a", b"1").bad_symlink("l"),
             new().file_cut("a", b"1", 0).without_a_disk(),
+            new().file("a", LARGE).moved("a"),
+            new().file("a", b"1").moved("a").unverified("a"),
             new().cut_dir(""),
         ];
         for (n, img) in trees.iter().enumerate() {
@@ -262,6 +268,21 @@ mod tests {
             let (code, said) = ended(at);
             assert_eq!((code, said), (6, format!("bcw: /a: {why}\n")));
         }
+    }
+
+    #[test]
+    fn a_file_whose_change_was_not_finished_is_no_damage_and_not_whole() {
+        let img = TestTree::new().file("a", b"1").file("b", b"2").moved("b");
+        let (code, said) = checked(&img);
+        assert_eq!(code, 6);
+        assert!(
+            said.ends_with(
+                "\nbcw: Check finished: no damage found, but not all could be checked.\n  \
+             1 file whole\n  \
+             1 file whose last change was not finished when the disk was unplugged\n"
+            ),
+            "{said}"
+        );
     }
 
     #[test]

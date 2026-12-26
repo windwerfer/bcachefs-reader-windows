@@ -4,6 +4,10 @@
 use crate::doubt::{Evidence, Verdict};
 use bcw_core::error::Error;
 
+/// Why a file is not given whose data was being moved.
+const MOVED: &str = "a part was being cut out of it or put into it when the disk was unplugged, \
+                     and Linux finishes that when it next mounts the disk";
+
 /// What there is against a file.
 #[derive(Default)]
 pub struct Lost {
@@ -21,6 +25,8 @@ impl Lost {
     pub fn verdict(&self) -> Option<Verdict> {
         if self.why.is_some() || self.evidence.damage.is_some() {
             Some(Verdict::Damaged)
+        } else if self.evidence.moved {
+            Some(Verdict::Unfinished)
         } else {
             let index = self.evidence.index.as_ref();
             index.map(|_| Verdict::Unverified)
@@ -43,6 +49,9 @@ impl Lost {
         let index = self.evidence.index.iter();
         let mut why: Vec<_> = self.why.iter().map(Error::to_string).collect();
         why.extend(self.evidence.damage.iter().map(|d| d.why.clone()));
+        if self.evidence.moved {
+            why.push(MOVED.into());
+        }
         why.extend(index.map(|i| {
             let damaged = self.damaged();
             format!("the index that leads to it is {damaged} ({i})")
@@ -62,7 +71,8 @@ impl Lost {
     /// file would be.
     pub fn kept(&self, size: u64, part: &str) -> String {
         let why = self.skipped();
-        let certain = self.evidence.damage.is_none() && self.evidence.index.is_none();
+        let Evidence { damage, index, .. } = &self.evidence;
+        let certain = damage.is_none() && index.is_none() && !self.evidence.moved;
         if certain {
             return format!(
                 "{why}; {} of its {size} bytes are missing, the rest is in {part}, with zeroes in \
@@ -77,6 +87,7 @@ impl Lost {
         };
         let may = match self.verdict() {
             Some(Verdict::Unverified) => "it is probably fine",
+            Some(Verdict::Unfinished) => "it is neither the old file nor the new one",
             _ => "some of it may be wrong or at a wrong place",
         };
         format!("{why}; {missing}what was read is in {part}, and {may}")
@@ -110,7 +121,7 @@ fn name_within(name: &str, verdict: Verdict, n: u32, width: fn(char) -> usize) -
         format!("-{n}")
     };
     let of = |stem: &str, ending: &str| match verdict {
-        Verdict::Damaged => format!("{stem}{ending}.incomplete{nth}"),
+        Verdict::Damaged | Verdict::Unfinished => format!("{stem}{ending}.incomplete{nth}"),
         Verdict::Unverified => format!("{stem}.unverified{nth}{ending}"),
     };
     let long = |s: &str| s.chars().map(width).sum::<usize>();
@@ -163,6 +174,23 @@ mod tests {
         }
         assert_eq!(saved_name("a.b", Verdict::Damaged, 1), "a.b.incomplete");
         assert_eq!(saved_name("a.b", Verdict::Damaged, 2), "a.b.incomplete-2");
+    }
+
+    #[test]
+    fn a_file_whose_data_was_being_moved_is_not_called_damaged() {
+        let mut lost = Lost::default();
+        lost.evidence.moved = true;
+        assert_eq!(lost.verdict(), Some(Verdict::Unfinished));
+        assert_eq!(lost.skipped(), MOVED);
+        let kept = lost.kept(9, "f.incomplete");
+        let end =
+            "; what was read is in f.incomplete, and it is neither the old file nor the new one";
+        assert_eq!(kept, format!("{MOVED}{end}"));
+        // what is worse is said, and what is better is not
+        lost.evidence.index = Some("inodes".into());
+        assert_eq!(lost.verdict(), Some(Verdict::Unfinished));
+        lost.why = Some(Error::new(bcw_core::error::Class::Read, "EIO"));
+        assert_eq!(lost.verdict(), Some(Verdict::Damaged));
     }
 
     #[test]

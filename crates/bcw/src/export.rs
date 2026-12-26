@@ -537,7 +537,7 @@ impl Export<'_> {
     /// Where the file @e is, all of it written to @part, once it has the name for
     /// @verdict. If that cannot be given it keeps the one it has.
     fn unverified(&self, e: &Entry, to: &Path, part: Place, verdict: Verdict) -> Place {
-        if verdict == Verdict::Damaged {
+        if verdict != Verdict::Unverified {
             return part;
         }
         for place in self.places(e, to, verdict) {
@@ -987,6 +987,29 @@ mod tests {
         let (code, said) = exported(&img, &Scratch::new("no-symlink"));
         assert_eq!(code, 6, "{said}");
         assert!(said.contains("\n  1 damaged file skipped\n"), "{said}");
+    }
+
+    #[test]
+    fn r2_a_file_whose_change_was_not_finished_is_skipped_and_not_called_damaged() {
+        let img = || TestTree::new().file("a", b"1").file("b", b"2").moved("b");
+        let to = Scratch::new("moved");
+        let (code, said) = exported(&img(), &to);
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(to.holds(), ["a", "bcw-skipped.txt"]);
+        assert!(said.starts_with("bcw: not finished: /b: a part was being cut out of it "));
+        assert!(said.ends_with(
+            "\n  1 file copied\n  \
+             1 file skipped: its last change was not finished when the disk was unplugged\n  \
+             (list: bcw-skipped.txt)\n\
+             To save what can be read of the skipped file, run it again with --rescue.\n"
+        ));
+        assert!(!said.contains("damage"), "{said}");
+
+        let to = Scratch::new("moved-rescue");
+        let (code, said) = rescued(&img(), &to);
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(to.holds(), ["a", "b.incomplete", "bcw-skipped.txt"]);
+        assert!(said.contains("\n  1 file saved as NAME.incomplete: its last change was not "));
     }
 
     #[test]

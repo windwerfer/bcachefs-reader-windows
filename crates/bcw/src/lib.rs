@@ -18,6 +18,7 @@ mod report;
 mod rescue;
 #[cfg(test)]
 mod test_tree;
+mod unfinished;
 mod unlock;
 mod walk;
 
