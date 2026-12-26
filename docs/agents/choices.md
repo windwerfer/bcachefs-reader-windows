@@ -342,3 +342,14 @@ Entry shape:
   complete (R1). Not 7, which is a name that ends an export before it writes. None of them calls it damage or advises to rescue files for it.
 - 2026-12-26, session join: a symlink whose size does not fit its stored target is damaged, though `fsck` says nothing: the size is the length of the target (or one more, its NUL), and Linux shows a wrong
   target then. `cat` of a file that `check` calls damaged, not verified or not finished gives what it can read, names the reason and ends with exit 6.
+- 2026-12-25, session torn-write: a journal flush is called cut off only with a sure sign, and a gap in the numbers is none. Reason: a wrong "cut off" says that something is
+  lost where nothing is. The price: a header with several wrong bits can give "may be lost", which `corpus.py hostile` counts as wrong if the state before is read.
+- 2026-12-25, session torn-write: androidbcachefs' one-line fix (patch 0014) instead of a second open with `read_entire_journal`, which
+  keeps every entry of the whole journal in memory.
+- 2026-12-25, session torn-write: a whole newer journal flush that `fs/` does not reach is damage (exit 6), not an older state with a note: a power cut leaves none.
+- 2026-12-25, session torn-write: the note's time is in UTC and says so. Local time on Windows and Linux takes a system call that only unsafe code or a new crate reaches.
+- 2026-12-25, session torn-write: with a time the note does not say whether something was cut off, as the text is the manager's; the corpus takes the time out of its
+  copies where it asks for that. Reason: so the checks stay as strict as they were without another sentence for the user.
+- 2026-12-26, session torn-write: two or more newer flushes that are not whole are damage, a gap in the numbers alone is not (rule agreed with the macOS port). The price: a power
+  cut that tears two flushes that were being written at the same time gives exit 6; whether that happens was not seen or tested.
+- 2026-12-26, session torn-write: "0 files copied" is not given the note a second time: the note is always the line right before it; a test holds that.
