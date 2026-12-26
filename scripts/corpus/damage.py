@@ -170,6 +170,15 @@ def break_later_leaves(image, number, field=CSUM):
     return len(found)
 
 
+def break_last_leaf(image, number):
+    """The checksum made wrong of the last leaf of btree @number; whether there is one that is not the first too."""
+    leaves = [(struct.unpack_from("<Q", image, node + MIN_KEY + 12), node) for node in nodes(image, number)
+              if not struct.unpack_from("<Q", image, node + 24)[0] >> 4 & 0xf]
+    if len(leaves) > 1:
+        image[max(leaves)[1] + CSUM] ^= 1
+    return len(leaves) > 1
+
+
 def fields(image, o):
     """(where, type) of each field of the superblock at @o."""
     at, end = o + superblock.SB_FIELDS, o + superblock.length(image, o)

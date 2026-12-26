@@ -924,8 +924,8 @@ class Counts(unittest.TestCase):
     """The copies whose inode says something else than the extents: an image of 0 and 1 bytes for what was changed."""
     TEXT = b"t" * 1500000
 
-    def reader(self, always=False, never=False, unsure=False):
-        """bcw; or one that believes the count of a healthy image too (@always), looks at none (@never), or believes one
+    def reader(self, marks=False, never=False, unsure=False):
+        """bcw; or one that believes the count of a marked image alone (@marks), looks at none (@never), or believes one
         that is said to be unsure (@unsure)."""
         def read(args, imgs, key=b"", timeout=600, **places):
             if args[0] == "cat":
@@ -933,7 +933,7 @@ class Counts(unittest.TestCase):
             with open(imgs[0], "rb") as f:
                 sectors, cut, flags, marked = f.read(4)
             files, text = {b"a": "1"}, self.TEXT[:1000000] if cut else self.TEXT
-            wrong = (cut or sectors and (unsure or not flags) and (marked or always)) and not never
+            wrong = (cut or sectors and (unsure or not flags) and (marked or not marks)) and not never
             err = damaged_line(b"btrees: extents") if marked else b""
             if not wrong:
                 return answer(6 if marked else 0, err=err, files={**files, corpus.BIG: corpus.sha(text)})
@@ -959,22 +959,58 @@ class Counts(unittest.TestCase):
             with open(img, "wb") as f:
                 f.write(bytes(4))
             good = corpus.check_counts(t, img, corpus.Programs(None, self.reader(), windows, False), d)
-        self.assertEqual(t.checks, 17)
+        self.assertEqual(t.checks, 21)
         self.assertEqual(good, not t.failures)
         return [f.split(": bcw.exe: ")[0] for f in t.failures]
 
-    def test_a_cut_size_is_believed_and_a_count_only_on_a_damaged_image(self):
+    def test_a_cut_size_and_a_count_are_believed(self):
         self.assertEqual(self.check(self.reader()), [])
-        self.assertEqual(self.check(self.reader(always=True)), ["counts: 8 sectors too many: export"])
+        self.assertEqual(self.check(self.reader(marks=True)),
+                         ["counts: 8 sectors too many: export", "counts: 8 sectors too many: export --rescue --all"])
         self.assertEqual(self.check(self.reader(unsure=True)),
-                         ["counts: 8 too many, said to be unsure, marked: export"])
+                         ["counts: 8 too many, said to be unsure%s: export" % m for m in ("", ", marked")])
         self.assertEqual(self.check(self.reader(never=True)), [
+            "counts: 8 sectors too many: export", "counts: 8 sectors too many: export --rescue --all",
             "counts: 8 sectors too many, marked: export", "counts: 8 sectors too many, marked: export --rescue --all",
             "counts: data past the end: export", "counts: data past the end: export --rescue --all",
             "counts: data past the end, marked: export", "counts: data past the end, marked: export --rescue --all"])
 
     def test_no_inode_changed_proves_nothing(self):
-        self.assertEqual(len(self.check(self.reader(), found=0)), 16)
+        self.assertEqual(len(self.check(self.reader(), found=0)), 20)
+
+
+class Order(unittest.TestCase):
+    """The copy whose first file lost its data, on an image that shows damage only later."""
+    def check(self, windows, leaves=True, names=b"u64s 8 type dirent 1:2:3 len 0 ver 0  : entry-00000- -> 77 type reg\n"):
+        base = {corpus.EARLY: "1", b"big/b": "2", b"big/c": "3"}
+
+        def oracle(args, imgs, key=b"", timeout=600, **places):
+            self.assertTrue(args[0] == "list" or "set extents 77:1:U32_MAX deleted" in args)
+            return answer(0, names)
+
+        def bcw(args, imgs, key=b"", timeout=600, **places):
+            return answer(0, files=base) if imgs[0].endswith("a.img") else early()
+
+        def early():
+            err = not_read(corpus.EARLY) + b"bcw: not verified: /big/c: x\n  (list: %s)\n" % LIST
+            return answer(6, err=err, files={b"big/b": "2", LIST: corpus.list_of(answer(0, err=err))})
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(corpus.damage, "break_last_leaf", lambda image, number: leaves):
+            img = os.path.join(d, "a.img")
+            open(img, "wb").close()
+            good = corpus.check_order(t, img, corpus.Programs(oracle, bcw, windows or bcw, False), d)
+        self.assertEqual(good, not t.failures)
+        return [f.split(": exit")[0].split(": nothing")[0] for f in t.failures]
+
+    def test_the_first_file_is_judged_as_the_last(self):
+        self.assertEqual(self.check(None), [])
+        zeroes = {corpus.EARLY: "0", b"big/b": "2"}
+        self.assertEqual(self.check(lambda *a, **kw: answer(6, err=b"bcw: not verified: /big/c: x\n", files=zeroes)), ["order: bcw.exe"])
+
+    def test_no_damage_proves_nothing(self):
+        self.assertEqual(self.check(None, leaves=False), ["order"])
+        self.assertEqual(len(self.check(None, names=b"")), 1)
 
 
 class Unfinished(unittest.TestCase):
@@ -1172,6 +1208,7 @@ class Losses(unittest.TestCase):
                     mock.patch.object(corpus, "check_rescue", fake("rescue")), \
                     mock.patch.object(corpus, "check_parts", fake("parts")), \
                     mock.patch.object(corpus, "check_counts", fake("counts")), \
+                    mock.patch.object(corpus, "check_order", fake("order")), \
                     mock.patch.object(corpus, "check_unfinished", fake("unfinished")), \
                     mock.patch.object(corpus, "check_repaired", fake("repaired")), \
                     mock.patch.object(corpus, "check_above", fake("above")), \
@@ -1187,11 +1224,11 @@ class Losses(unittest.TestCase):
 
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
-        every = ["lost", "rescue", "parts", "parts", "counts", "unfinished", "repaired", "above", "journal", "early", "unchecked", "one disk",
+        every = ["lost", "rescue", "parts", "parts", "counts", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "one disk",
                  "unplugged"]
-        self.assertEqual(self.run_check(rows), (every, 0, "13"))
+        self.assertEqual(self.run_check(rows), (every, 0, "14"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[2:-1], 0, "10"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[2:-1], 0, "11"))
         self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "unfinished", "repaired", "unchecked"], 0, "5"))
 
 

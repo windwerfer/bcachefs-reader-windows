@@ -8,13 +8,10 @@ pub struct Doubt {
     pub why: String,
     /// The most bytes that can be missing.
     pub missing: u64,
-    /// It is damage on any image: data lies past the file's end. The rest proves
-    /// nothing on an image that shows no other damage.
-    pub certain: bool,
 }
 
 impl Doubt {
-    /// @other, if there is any, and @why, which is damage on any image.
+    /// @other, if there is any, and @why.
     pub fn and(other: Option<Doubt>, why: String) -> Doubt {
         let (before, missing) = other.map_or((None, 0), |d| (Some(d.why), d.missing));
         Doubt {
@@ -24,7 +21,6 @@ impl Doubt {
                 .collect::<Vec<_>>()
                 .join("; "),
             missing,
-            certain: true,
         }
     }
 }
@@ -116,7 +112,6 @@ impl Extents {
         (!why.is_empty()).then(|| Doubt {
             why: why.join("; "),
             missing: bytes(missing),
-            certain: past != 0,
         })
     }
 }
@@ -208,7 +203,7 @@ mod tests {
     #[test]
     fn a_wrong_count_is_one_unless_the_inode_disowns_it() {
         let few = doubt(&[data(0, 8)], &said(24)).unwrap();
-        assert_eq!((few.missing, few.certain), (16 * 512, false));
+        assert_eq!(few.missing, 16 * 512);
         assert_eq!(
             few.why,
             "its inode counts 12288 bytes of data, and 4096 were found"
@@ -231,7 +226,7 @@ mod tests {
         ] {
             let extents = [data(0, 8), moved];
             let got = doubt(&extents, &said(16)).unwrap();
-            assert_eq!((got.missing, got.certain), (past * 512, true));
+            assert_eq!(got.missing, past * 512);
             assert_eq!(
                 got.why,
                 format!("{} bytes of data lie past its end", past * 512)
@@ -247,7 +242,7 @@ mod tests {
     #[test]
     fn data_marked_as_never_written_is_one_if_it_has_a_checksum() {
         let got = doubt(&[data(0, 8), reserved(8, 16, true)], &said(16)).unwrap();
-        assert_eq!((got.missing, got.certain), (8 * 512, false));
+        assert_eq!(got.missing, 8 * 512);
         assert_eq!(
             got.why,
             "4096 bytes with a checksum are marked as never written"

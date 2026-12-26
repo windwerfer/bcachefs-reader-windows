@@ -143,6 +143,17 @@ class Btrees(unittest.TestCase):
             self.assertEqual(damage.break_later_leaves(image, 2, damage.MAGIC), want)
             self.assertEqual([i for i, (a, b) in enumerate(zip(before, image)) if a != b], [8192 + damage.MAGIC] * want)
 
+    def test_the_last_leaf_is_changed_if_it_is_not_the_only_one(self):
+        image = btree_image()
+        self.assertFalse(damage.break_last_leaf(image, 2))
+        for i, first in enumerate((5, 9, 6)):
+            at = 8192 * (1 + i)
+            image[at:at + 2048] = image[8192:8192 + 2048]
+            struct.pack_into("<Q", image, at + damage.MIN_KEY + 12, first)
+        before = bytes(image)
+        self.assertTrue(damage.break_last_leaf(image, 2))
+        self.assertEqual([i for i, (a, b) in enumerate(zip(before, image)) if a != b], [16384])
+
     def test_only_nodes_above_the_leaves_are_changed(self):
         for keys, at in ((False, 8192), (True, 8192 + 1024 + 16 + damage.SET_KEYS)):
             image = btree_image()

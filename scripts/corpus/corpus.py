@@ -1402,7 +1402,7 @@ def check_parts(t, row, img, p, scratch):
 
 def check_counts(t, img, p, scratch):
     """Copies of the image @img of v1.40-plain in which the inode of BIG says something else than its extents do. BIG is
-    then a damaged file (R1, R2, R4); but a wrong count of sectors proves nothing if the image is not marked as having lost data."""
+    then a damaged file (R1, R2, R4), whether or not the image is marked as having lost data."""
     with open(img, "rb") as f:
         whole = f.read()
     base = p.native(EXPORT, [img], out=os.path.join(scratch, "base"))
@@ -1411,7 +1411,9 @@ def check_counts(t, img, p, scratch):
     rest = {f: s for f, s in base.files.items() if f != BIG}
     good, copy = t.check(sha(text) == base.files[BIG], "counts: %r is not the file wanted" % BIG), os.path.join(scratch, "c.img")
     for what, change, marked, args, part in (
-            ("8 sectors too many", {"new_sectors": sectors + 8}, False, EXPORT, None),
+            ("8 sectors too many", {"new_sectors": sectors + 8}, False, EXPORT, b""),
+            ("8 sectors too many", {"new_sectors": sectors + 8}, False, RESCUE, text),
+            ("8 too many, said to be unsure", {"new_sectors": sectors + 8, "flags": damage.SECTORS_DIRTY}, False, EXPORT, None),
             ("8 sectors too many", {"new_sectors": sectors + 8}, True, EXPORT, b""),
             ("8 sectors too many", {"new_sectors": sectors + 8}, True, RESCUE, text),
             ("8 too many, said to be unsure", {"new_sectors": sectors + 8, "flags": damage.SECTORS_DIRTY}, True, EXPORT, None),
@@ -1435,6 +1437,35 @@ def check_counts(t, img, p, scratch):
                             % (what, ", marked" if marked else "", asked(args), who, a.returncode, changed,
                                sorted(set(a.files.items()) ^ set(want.items()))[:5], a.stderr[-300:]))
     print("%-14s %s" % ("counts", ok(good)))
+    return good
+
+
+EARLY = b"big/entry-00000-"
+
+
+def check_order(t, img, p, scratch):
+    """A copy of the image @img of big-dir in which the file read first has lost its only extent, and nothing says so but
+    its inode; that the image is damaged shows only at the last leaf of the extents, long after. The verdict on a file does not depend
+    on what is met later."""
+    base, copy = p.native(EXPORT, [img], out=os.path.join(scratch, "base")), os.path.join(scratch, "order.img")
+    names = p.oracle(["list", "-b", "dirents", IMGS], [img]).stdout
+    inum = re.search(rb" %s -> (\d+)" % re.escape(os.path.basename(EARLY)), names)
+    if not t.check(inum and EARLY in base.files, "order: %r is not there" % EARLY):
+        return False
+    shutil.copyfile(img, copy)
+    made = p.oracle(["kvdb", "--rw", "-c", "set extents %d:1:U32_MAX deleted" % int(inum[1]), IMGS], [copy])
+    with open(copy, "rb") as f:
+        data = bytearray(f.read())
+    good = t.check(made.returncode == 0 and damage.break_last_leaf(data, number=0),
+                   "order: nothing was changed: %s" % made.stderr[-300:])
+    with open(copy, "wb") as f:
+        f.write(data)
+    for who, a in zip(("bcw.exe", "native"), run_both(EXPORT, [copy], copy, p)):
+        wrong = untrue(a, base)
+        good &= t.check(a.returncode == Exit.READ and named(a, EARLY) and len(a.files) > 1 and not wrong,
+                        "order: %s: exit %d, want %d and %r named; %d files; not as wanted: %s: %s"
+                        % (who, a.returncode, Exit.READ, EARLY, len(a.files), wrong[:5], a.stderr[-300:]))
+    print("%-14s %s" % ("order", ok(good)))
     return good
 
 
@@ -1723,7 +1754,8 @@ def check_losses(t, built, p, work, fixture=None):
         return lambda t, img, p, scratch: check(t, p, scratch)
     checks = [(DAMAGED_BASE, check_lost), (DAMAGED_BASE, check_rescue),
               *((row, functools.partial(check_parts, row=row)) for row in PARTS),
-              ("v1.40-plain", check_counts), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("unclean", check_journal),
+              ("v1.40-plain", check_counts), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
+              ("unclean", check_journal),
               ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("multi-2dev", own(check_one_disk)),
               (DAMAGED_BASE, own(functools.partial(check_unplugged, fixture=fixture)))]
     passed = 0

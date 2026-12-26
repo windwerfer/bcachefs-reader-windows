@@ -330,3 +330,6 @@ Entry shape:
 - 2026-12-26, session join: a file that was being cut when the disk was unplugged (an unfinished truncate in `logged_ops`) has the size it was being cut to, and data past that is no damage:
   Linux does the same at its next mount, and it is only that size to put in place of the inode's. One whose data was being moved (collapse or insert) is not worked out here:
   `not finished`, exit 6, a verdict of its own between damaged and not verified, and `NAME.incomplete` with `--rescue`.
+- 2026-12-26, session join: supersedes the entries of 2026-12-22 and 2026-12-25 on `bi_sectors` where they ask for other damage first: by the owner's decision of 2026-12-26 a wrong count of
+  sectors is damage on any image. The same then holds for data with a checksum that is marked as never written, which no system makes. `corpus.py check` has a part `order`:
+  a file read before the image is known to be damaged is judged like the rest.

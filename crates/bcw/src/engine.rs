@@ -589,8 +589,6 @@ impl Tree for Image {
         }
     }
 
-    /// A wrong count of its extents counts only on an image that is known to be
-    /// damaged: on another it can be wrong with all data there.
     fn evidence(&self, (inum, bi): File<'_>) -> Evidence {
         let mut keys = vec![
             (
@@ -610,7 +608,7 @@ impl Tree for Image {
             keys.iter().find(bad).map(|k| k.0.to_string())
         };
         Evidence {
-            damage: damage.filter(|d| d.certain || self.damaged()),
+            damage,
             index,
             moved: self.unfinished.moved(inum),
             unchecked,
