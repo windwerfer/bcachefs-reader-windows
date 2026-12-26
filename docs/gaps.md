@@ -364,11 +364,12 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   **Torn, but exit 6 (fixed 2026-12-25, patch 0014):** `ReadState::entry_add()` believed the `last_seq` of an entry before it looked at
   its checksum, and dropped older entries that the flush before it needs. The engine test
   `journal_newest_flush_torn` fails without the patch. Of 64 unclean images (`list -R` and `export`, native) with the newest flush torn (checksum, or second half gone), 64 read as
-  Linux recovers them without that write, exit 0 and "were cut off"; without the patch 52 ended with exit 6. 4 more had no such state to compare with: Linux's fsck did not
+  Linux recovers them without that write, exit 0 and "were cut off"; with the `bcw` from before patch 0014 52 ended with exit 6. 4 more had no such state to compare with: Linux's fsck did not
   mend them either. If nothing at all is left of the flush, it is the same state with "may be lost".
   **One wrong bit in the journal (2026-12-26, native):** 8580 places in the headers and contents of the entries of 63 unclean images, `list -R` and `export`: no answer
   with exit 0 but the undamaged one or that of the state right before the newest flush with "were cut off"; the rest is exit 4 or 6. All had one device and a journal
-  of 8 buckets. On images of two devices, 1600 places, `list -R` alone, the same (2026-12-25, before the search was changed).
+  of 8 buckets. On images of two devices, 1600 places, `list -R` alone, the same (2026-12-25, before the search was changed), and on
+  2 encrypted ones, 800 places (2026-12-26). On 4 images that were shut down, one of them encrypted, one of two devices, 1072 places: always the undamaged answer and no note.
   **A file under its own name is trustworthy (2026-12-23, owner):** `export` looks at every btree node that says something of a file (its
   extents, inode, shared data, the names on the way, its subvolume; `crates/bcw/src/origin.rs`), after the file was read and before it
   gets its name. If one had a wrong checksum or lost keys, the file cannot be verified; with a damaged `snapshots` node, journal entry or
