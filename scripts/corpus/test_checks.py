@@ -1118,8 +1118,9 @@ class Above(unittest.TestCase):
         self.assertEqual(self.check(answer(6, files={b"a": "1"})), 32)
 
 
-NOTE_DISK = b"bcw: note: a device of this filesystem is missing (1 of 2 found)\n"
-CHECK_DISK = b"bcw: Check finished, but a disk of this file system is missing (1 of 2 given).\n  4 files whole\n"
+OLDER = b": files may be missing, or be an older version."
+NOTE_DISK = b"bcw: a device of this filesystem is missing (1 of 2 found)" + OLDER + b" What was read is still there.\n"
+CHECK_DISK = b"bcw: Check finished, but a disk of this file system is missing (1 of 2 given)" + OLDER + b"\n  4 files whole\n"
 
 
 class Own(unittest.TestCase):
@@ -1134,10 +1135,13 @@ class Own(unittest.TestCase):
                 with open(img, "wb") as f:
                     f.write(corpus.own_data("small"))
             return imgs
+
+        def oracle(args, imgs, key=b"", timeout=600, **places):
+            return answer(0, b"u64s 7 type extent 2:18:3 len 18 ver 0  : \n  ptr: index1.img 1:66:0 gen 0\n")
         t = corpus.Tally()
         with tempfile.TemporaryDirectory() as d, mock.patch.object(corpus, "format_own", format_own), \
                 contextlib.redirect_stdout(io.StringIO()):
-            good = check(t, corpus.Programs(None, reader, reader, False), d)
+            good = check(t, corpus.Programs(oracle, reader, reader, False), d)
         self.assertEqual(good, not t.failures)
         return len(t.failures)
 
@@ -1159,18 +1163,26 @@ class Own(unittest.TestCase):
         self.assertEqual(self.check(corpus.check_unchecked, self.unchecked(always=True)), 2)
         self.assertEqual(self.check(corpus.check_unchecked, self.unchecked(refuses=True)), 4)
 
-    END = (b"bcw: Export finished, but a disk of this file system is missing (1 of 2 given).\n  3 files copied\n"
+    END = (b"bcw: Export finished, but a disk of this file system is missing (1 of 2 given)" + OLDER + b"\n  3 files copied\n"
            b"Give all its image files together, joined by `:`. Then export again into an empty folder.\n")
 
-    def one_disk(self, line=not_read(b"data"), end=END, gone=(b"data",), note=NOTE_DISK):
+    def one_disk(self, line=not_read(b"data"), end=END, gone=(b"data",), note=NOTE_DISK, code=6):
         def read(args, imgs, key=b"", timeout=600, **places):
             if len(imgs) == 2:
                 return answer(0, files=self.WHOLE)
             if "index" in imgs[0]:
-                files = self.WHOLE if args == corpus.EXPORT else {}
-                return answer(0, err=CHECK_DISK if args == corpus.CHECK else note, files=files)
+                self.assertIn("index1", imgs[0], "the one with the data")
+                if args == corpus.EXPORT:
+                    return answer(code, err=b"log\n" + self.END, files=self.WHOLE)
+                return answer(code, b"" if args == corpus.CHECK else b"it", err=CHECK_DISK if args == corpus.CHECK else note)
             return answer(6, err=line + end, files={p: s for p, s in self.WHOLE.items() if p not in gone})
         return read
+
+    def test_where_the_data_is(self):
+        self.assertEqual(corpus.holder(b"  ptr: a.img 0:55:0 gen 0\n  ptr: a.img 0:56:0 gen 0\n"), 0)
+        for listing in (b"", b"  ptr: a.img 0:55:0 gen 0\n  ptr: b.img 1:56:0 gen 0\n"):
+            with self.assertRaises(ValueError):
+                corpus.holder(listing)
 
     def test_without_one_disk_nothing_is_called_damaged(self):
         self.assertEqual(self.check(corpus.check_one_disk, self.one_disk()), 0)
@@ -1182,6 +1194,7 @@ class Own(unittest.TestCase):
             self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(**flaw)), 8, flaw)
         self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(gone=())), 1, "nothing was on the other disk")
         self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(note=b"")), 8, "nothing said of a disk that was not needed")
+        self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(code=0)), 12, "nor that more may be on it")
 
 
 class Losses(unittest.TestCase):

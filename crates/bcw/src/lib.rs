@@ -88,7 +88,8 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         ),
         Command::ShowSuper { source } => {
             let img = Image::open_super(&source)?;
-            write_out(out, img.super_text()?.as_bytes())
+            write_out(out, img.super_text()?.as_bytes())?;
+            Report::new(err).end(Ok(()), img.missing_disk(), false)
         }
         Command::List {
             source,
@@ -129,8 +130,8 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
     }
 }
 
-/// @command on @source's filesystem. If part of it could not be read, or
-/// `fs/` lost data on the way, it fails, whatever the command could give.
+/// @command on @source's filesystem. If part of it could not be read, a disk of it was
+/// not given, or `fs/` lost data on the way, it fails, whatever the command could give.
 fn reading(
     source: &Source,
     err: &mut dyn Write,
@@ -139,8 +140,7 @@ fn reading(
     let img = Image::open(source)?;
     let mut report = Report::new(err);
     let done = command(&img, &mut report);
-    let unread = report.any_unread() || done.as_ref().is_err_and(|e| e.class == Class::Read);
-    report.end(done, img.damage(unread), img.torn(), img.missing_disks())
+    report.end(done, img.damage(), img.torn())
 }
 
 fn entry(img: &dyn Tree, path: Vec<u8>, inum: SubvolInum, bi: &InodeUnpacked) -> Result<Entry> {
@@ -230,7 +230,7 @@ fn ended(command: impl FnOnce(&mut Report<'_>) -> Result<()>) -> (i32, String) {
     let mut err = Vec::new();
     let mut report = Report::new(&mut err);
     let done = command(&mut report);
-    let done = report.end(done, None, false, None);
+    let done = report.end(done, None, false);
     let code = exit_code(done, &mut err);
     (code, String::from_utf8_lossy(&err).into_owned())
 }

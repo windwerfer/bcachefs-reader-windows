@@ -2,7 +2,7 @@
 //! The last words of an export or a check: short, with numbers instead of names. Each
 //! entry was named when it was met, and is in the list.
 
-use crate::damage::{ADVICE, State, give_all};
+use crate::damage::{ADVICE, OLDER, State, give_all};
 
 /// The good files of an export: those left out were not asked for. A check has
 /// only the first two, and copies none.
@@ -92,7 +92,7 @@ impl Ending {
             (None, State::Damaged) => "Export finished, but the image is damaged.".into(),
             (None, State::DiskMissing(given, disks)) => format!(
                 "Export finished, but a disk of this file system is missing ({given} of {disks} \
-                 given)."
+                 given): {OLDER}."
             ),
             (None, _) if self.any_lost() => "Export finished with errors.".into(),
             (None, _) if self.good.left_out != 0 => {
@@ -101,8 +101,9 @@ impl Ending {
             (None, _) => format!("Export finished. {copied}."),
         };
         if let (Some(_), State::DiskMissing(given, disks)) = (&self.stopped, state) {
-            text +=
-                &format!("\n  a disk of this file system is missing ({given} of {disks} given)");
+            text += &format!(
+                "\n  a disk of this file system is missing ({given} of {disks} given): {OLDER}"
+            );
         }
         let whole = self.stopped.is_none() && state == State::Healthy && !self.any_lost();
         if !whole && self.good.copied != 0 {
@@ -171,7 +172,7 @@ impl Ending {
             State::Damaged => "Check finished: the image is damaged.".into(),
             State::DiskMissing(given, disks) => format!(
                 "Check finished, but a disk of this file system is missing ({given} of {disks} \
-                 given)."
+                 given): {OLDER}."
             ),
             State::Healthy if self.any_damage() => "Check finished: damage was found.".into(),
             State::Healthy if self.any_lost() => {
@@ -598,7 +599,9 @@ mod tests {
              empty folder."
         );
         let state = State::DiskMissing(1, 2);
-        let first = "Export finished, but a disk of this file system is missing (1 of 2 given).";
+        let first = format!(
+            "Export finished, but a disk of this file system is missing (1 of 2 given): {OLDER}."
+        );
         assert_eq!(
             end.text(state, ""),
             format!(
@@ -622,7 +625,10 @@ mod tests {
         end.stopped = Some("/c".into());
         let stopped = end.text(state, "full");
         assert!(stopped.starts_with("Export stopped at /c: full."));
-        assert!(stopped.contains("\n  a disk of this file system is missing (1 of 2 given)\n"));
+        assert!(
+            stopped
+                .contains("\n  a disk of this file system is missing (1 of 2 given): files may ")
+        );
     }
 
     #[test]
@@ -725,7 +731,7 @@ mod tests {
         assert_eq!(
             end.text(State::DiskMissing(1, 2), ""),
             format!(
-                "Check finished, but a disk of this file system is missing (1 of 2 given).\n  \
+                "Check finished, but a disk of this file system is missing (1 of 2 given): {OLDER}.\n  \
                  3 files whole\n  \
                  3 files that cannot be read, or not be verified\n\
                  Give all its image files together, joined by `{joined}`. Then check again."

@@ -3,7 +3,7 @@
 //! changes (no write is ever issued, the journal replays in memory), as
 //! upstream's `list` and `fusemount` open one. Names are bytes throughout.
 
-use crate::damage::{Damage, Watch, devices_given, missing_devices};
+use crate::damage::{Damage, Watch, devices_given, missing_devices, without_a_device};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
@@ -175,16 +175,15 @@ impl Image {
     }
 
     /// What the reads so far may have missed, the image being damaged or not
-    /// all of it given; @unread, whether one of them failed.
-    pub fn damage(&self, unread: bool) -> Option<Damage> {
-        self.watch
-            .damage(&self.fs, &self.devs, &read_only_opts(), unread)
+    /// all of it given.
+    pub fn damage(&self) -> Option<Damage> {
+        self.watch.damage(&self.fs, &self.devs, &read_only_opts())
     }
 
-    /// How many of its disks were given, of how many, if not all.
-    pub fn missing_disks(&self) -> Option<(usize, usize)> {
+    /// That not all of its disks were given, if so.
+    pub fn missing_disk(&self) -> Option<Damage> {
         let (given, disks) = devices_given(self.fs());
-        (given < disks).then_some((given, disks))
+        without_a_device(given, disks)
     }
 
     /// Whether the journal's newest entry was left out, as after a power cut.
@@ -540,11 +539,11 @@ impl Tree for Image {
     }
 
     fn damaged(&self) -> bool {
-        self.damage(false).is_some()
+        self.damage().is_some_and(|d| d.met())
     }
 
     fn disk_missing(&self) -> bool {
-        self.missing_disks().is_some()
+        self.missing_disk().is_some()
     }
 
     fn read(&self, (inum, bi): File<'_>, range: Range<u64>) -> Result<Vec<u8>> {

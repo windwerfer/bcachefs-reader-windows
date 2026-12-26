@@ -333,3 +333,6 @@ Entry shape:
 - 2026-12-26, session join: supersedes the entries of 2026-12-22 and 2026-12-25 on `bi_sectors` where they ask for other damage first: by the owner's decision of 2026-12-26 a wrong count of
   sectors is damage on any image. The same then holds for data with a checksum that is marked as never written, which no system makes. `corpus.py check` has a part `order`:
   a file read before the image is known to be damaged is judged like the rest.
+- 2026-12-26, session join: supersedes the entry of 2026-12-25 on a disk that was not given: exit 6 in every command, also if all could be read, with the words that files may be missing or be
+  an older version (R1, as the manager decided). A mirror's disk that was left out for a while gave old files with exit 0. No file is called damaged for it. `show-super` too, though what it prints is right:
+  one rule for all commands.

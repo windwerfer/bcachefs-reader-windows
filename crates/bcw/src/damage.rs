@@ -236,15 +236,9 @@ impl Watch {
             || (0..BTREES).map(Btree).any(|b| relevant(fs, b) && of_all(b))
     }
 
-    /// What is lost so far, if it can matter to what was read from @devs; if
-    /// something could not be read (@unread), that may be a missing device.
-    pub fn damage(
-        &self,
-        fs: &Fs,
-        devs: &[CString],
-        opts: &OptsGiven,
-        unread: bool,
-    ) -> Option<Damage> {
+    /// What is lost so far, if it can matter to what was read from @devs, or that
+    /// not all devices were given.
+    pub fn damage(&self, fs: &Fs, devs: &[CString], opts: &OptsGiven) -> Option<Damage> {
         self.look(fs);
         let lost_now = |b: Btree| self.noted(b) || fs.btree.cache.roots.error(b.0).is_some();
         let (given, devices) = devices_given(fs);
@@ -261,7 +255,7 @@ impl Watch {
             btrees: lost.iter().map(|b| b.to_string()).collect(),
         };
         if !found.any() {
-            return nothing_lost(given, devices, unread);
+            return without_a_device(given, devices);
         }
         let marked = marked(devs, opts);
         let earlier = |b: &Btree| marked & bit(*b) != 0;
@@ -436,9 +430,12 @@ pub fn missing_devices(devs: &[CString], opts: &OptsGiven) -> Option<String> {
 }
 
 /// That only @given of @devices were given, as it is told before a command ends.
-pub fn missing_device(given: usize, devices: usize) -> String {
+fn missing_device(given: usize, devices: usize) -> String {
     format!("a device of this filesystem is missing ({given} of {devices} found)")
 }
+
+/// What a missing device can mean.
+pub const OLDER: &str = "files may be missing, or be an older version";
 
 /// What to do about a missing device.
 pub fn give_all() -> String {
@@ -448,10 +445,11 @@ pub fn give_all() -> String {
     )
 }
 
-/// What to say when `fs/` lost nothing: something @unread may be on a device
-/// that was not given.
-fn nothing_lost(given: usize, devices: usize, unread: bool) -> Option<Damage> {
-    (unread && given < devices).then(|| Damage {
+/// What to say when `fs/` lost nothing, but only @given of @devices were given. The others
+/// can have files, or newer versions of files, that these know nothing of: a disk of a
+/// mirror that was left out for a while is whole, and old.
+pub fn without_a_device(given: usize, devices: usize) -> Option<Damage> {
+    (given < devices).then(|| Damage {
         cause: Cause::DeviceMissing(given, devices),
         found: Found::default(),
     })
@@ -475,6 +473,11 @@ pub struct Damage {
 }
 
 impl Damage {
+    /// Whether anything of what was given is damaged.
+    pub fn met(&self) -> bool {
+        self.found.any()
+    }
+
     pub fn state(&self) -> State {
         match self.cause {
             Cause::DeviceMissing(given, devices) => State::DiskMissing(given, devices),
@@ -513,7 +516,10 @@ impl Damage {
         const STAYS: &str = "stays until a repair.";
         let mut what = match self.cause {
             Cause::DeviceMissing(given, devices) => {
-                format!("{}: {MAY}", missing_device(given, devices))
+                format!(
+                    "{}: {OLDER}. What was read is still there.",
+                    missing_device(given, devices)
+                )
             }
             Cause::Marked => {
                 format!("the image is marked as having lost data earlier: {MAY} The mark {STAYS}")
@@ -672,16 +678,18 @@ mod tests {
     }
 
     #[test]
-    fn something_unread_without_all_devices_is_a_missing_device() {
-        assert_eq!(nothing_lost(2, 2, true), None);
-        assert_eq!(nothing_lost(1, 2, false), None);
-        let said = nothing_lost(1, 2, true).unwrap().to_string();
+    fn r1_a_missing_device_is_said_though_nothing_is_damaged() {
+        assert_eq!(without_a_device(2, 2), None);
+        let missing = without_a_device(1, 2).unwrap();
+        assert!(!missing.met());
+        assert!(Damage::of_btrees(&["inodes"]).met());
+        let said = missing.to_string();
         let sep = if cfg!(windows) { ';' } else { ':' };
         assert_eq!(
             said,
             format!(
-                "a device of this filesystem is missing (1 of 2 found): files may be missing or \
-                 wrong. What was read is still there.\n\
+                "a device of this filesystem is missing (1 of 2 found): files may be missing, or \
+                 be an older version. What was read is still there.\n\
                  bcw: Give all its image files together, joined by `{sep}`."
             )
         );
@@ -744,7 +752,7 @@ mod tests {
             };
             let lines: Vec<String> = d.to_string().lines().map(str::to_owned).collect();
             assert_eq!(lines.len(), 2, "{lines:?}");
-            assert!(lines[0].contains("files may be missing or wrong"));
+            assert!(lines[0].contains("files may be missing"));
             let what = lines[0].strip_suffix(" (Damaged: btrees: inodes)");
             (what.unwrap().to_owned(), lines[1].clone())
         };

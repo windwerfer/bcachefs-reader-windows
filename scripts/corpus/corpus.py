@@ -1635,18 +1635,25 @@ def check_unchecked(t, p, scratch):
     return good
 
 
-NO_DISK = (rb"(?s)\nbcw: Export finished, but a disk of this file system is missing \(1 of 2 given\)\.\n.*"
+OLDER = rb": files may be missing, or be an older version\."
+NO_DISK = (rb"(?s)\nbcw: Export finished, but a disk of this file system is missing \(1 of 2 given\)" + OLDER + rb"\n.*"
            rb"\nGive all its image files together, joined by `[:;]`\. Then export again into an empty folder\.\r?\n\Z")
+NOTE_DISK = rb"(?m)^bcw: a device of this filesystem is missing \(1 of 2 found\)" + OLDER
+CHECK_DISK = rb"(?m)^bcw: Check finished, but a disk of this file system is missing \(1 of 2 given\)" + OLDER + rb"\r?$"
 
 
-NOTE_DISK = rb"(?m)^bcw: note: a device of this filesystem is missing \(1 of 2 found\)\r?$"
-CHECK_DISK = rb"(?m)^bcw: Check finished, but a disk of this file system is missing \(1 of 2 given\)\.\r?$"
+def holder(listing):
+    """The number of the one device that upstream's `list -b extents` of a filesystem, @listing, has all data on."""
+    found = set(re.findall(rb"(?m)^\s+ptr: \S+ (\d+):", listing))
+    if len(found) != 1:
+        raise ValueError("data on the devices %s" % sorted(found))
+    return int(found.pop())
 
 
 def check_one_disk(t, p, scratch):
     """Each of the two images of a filesystem whose index is on both and whose data is not: what bcw cannot read alone it may
-    not call damaged, and all images are what helps, not --rescue or a repair. And of one whose files have no data: nothing is
-    lost, but that one image is missing is said. (With --data_replicas=2 format still writes most data once: gap G12.)"""
+    not call damaged, and all images are what helps, not --rescue or a repair. And that image of another which holds all its data:
+    every file is given, but another disk could know of more or newer ones, so no command ends well (R1)."""
     imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2", "--data_replicas=1"], ["disk0.img", "disk1.img"])
     base, good, skipped = p.native(EXPORT, imgs, out=imgs[0] + ".base"), True, 0
     for img in imgs:
@@ -1660,14 +1667,18 @@ def check_one_disk(t, p, scratch):
                                 "one disk: %s: %s: exit %d, want %d; says %s; wrong or missing without a word: %s: %s"
                                 % (asked(args), who, a.returncode, Exit.READ, called, wrong[:3], a.stderr[-300:]))
     good &= t.check(skipped > 0, "one disk: every file could be read from each image alone")
-    imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2"], ["index0.img", "index1.img"], ("empty",))
+    # one extent, so that all data is on one of them
+    imgs = format_own(p.oracle, scratch, ["--metadata_replicas=2", "--data_replicas=1"], ["index0.img", "index1.img"], ("empty", "small"))
     base = p.native(EXPORT, imgs, out=imgs[0] + ".base")
-    for img in imgs:
-        for args, said in ((EXPORT, NOTE_DISK), (LIST, NOTE_DISK), (CHECK, CHECK_DISK)):
-            for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
-                good &= t.check(a.returncode == 0 and (args != EXPORT or a.files == base.files) and re.search(said, a.stderr) is not None,
-                                "one disk, nothing lost: %s: %s: exit %d, want 0; %d files, want %d: %s"
-                                % (asked(args), who, a.returncode, len(a.files), len(base.files), a.stderr[-300:]))
+    good &= t.check(base.returncode == 0 and base.files.get(b"small") == sha(own_data("small")), "one disk: not the filesystem wanted")
+    img = imgs[holder(p.oracle(["list", "-b", "extents", IMGS], imgs).stdout)]
+    for args, said in ((EXPORT, NO_DISK), (LIST, NOTE_DISK), (CHECK, CHECK_DISK), (["subvolumes", IMGS], NOTE_DISK),
+                       (["cat", IMGS, "small"], NOTE_DISK), (["show-super", IMGS], NOTE_DISK)):
+        for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
+            whole = a.files == base.files if args == EXPORT else args == CHECK or a.stdout
+            good &= t.check(a.returncode == Exit.READ and whole and b"damage" not in a.stderr and re.search(said, a.stderr) is not None,
+                            "one disk, nothing lost: %s: %s: exit %d, want %d; %d files, want %d: %s"
+                            % (asked(args), who, a.returncode, Exit.READ, len(a.files), len(base.files), a.stderr[-300:]))
     print("%-14s %s" % ("one-disk", ok(good)))
     return good
 

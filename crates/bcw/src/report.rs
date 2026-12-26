@@ -2,7 +2,7 @@
 //! What a command could not give: each entry named on stderr as it is met,
 //! all of them counted at the end, and which error the command ends with.
 
-use crate::damage::{Damage, State, missing_device};
+use crate::damage::{Damage, State};
 use crate::doubt::Verdict;
 use crate::ending::{Ending, Good};
 use bcw_core::error::{Class, Error, Result};
@@ -370,31 +370,14 @@ impl<'a> Report<'a> {
     }
 
     /// The end of a command that came to @done on an image with @damage, or
-    /// whose newest changes were left out (@torn), or of which only so many disks of so
-    /// many were given (@disks), if not all. All there is to say is said,
+    /// whose newest changes were left out (@torn). All there is to say is said,
     /// but for the last, which is its error; its class is that of @done, else
     /// of what was not written, else of what was not read.
-    pub fn end(
-        &mut self,
-        done: Result<()>,
-        damage: Option<Damage>,
-        torn: bool,
-        disks: Option<(usize, usize)>,
-    ) -> Result<()> {
+    pub fn end(&mut self, done: Result<()>, damage: Option<Damage>, torn: bool) -> Result<()> {
         if damage.is_none() && torn {
             self.say(TORN);
         }
-        // the end of a check has it in its first words
-        let check = self.ending.as_ref().is_some_and(|e| e.check);
-        let state = match (&damage, disks) {
-            (Some(damage), _) => damage.state(),
-            (None, Some((given, all))) if check => State::DiskMissing(given, all),
-            (None, Some((given, all))) => {
-                self.say(format_args!("note: {}", missing_device(given, all)));
-                State::Healthy
-            }
-            (None, None) => State::Healthy,
-        };
+        let state = damage.as_ref().map_or(State::Healthy, Damage::state);
         let class = match &done {
             Err(e) => Some(e.class),
             Ok(()) if self.unwritten != 0 => Some(Class::HostIo),
@@ -444,7 +427,6 @@ mod tests {
             done,
             damage.then(|| Damage::of_btrees(&["snapshots"])),
             false,
-            None,
         );
         (r, String::from_utf8_lossy(&err).into_owned())
     }
@@ -484,7 +466,7 @@ mod tests {
             text = t.into();
             Ok("list".into())
         });
-        report.end(Ok(()), None, false, None).unwrap_err();
+        report.end(Ok(()), None, false).unwrap_err();
         (text, String::from_utf8(err).unwrap())
     }
 
@@ -496,7 +478,7 @@ mod tests {
         report.unwritten("/f", "refused");
         report.ended(GOOD, false, None, |_| Ok("list".into()));
         let e = report
-            .end(Ok(()), Some(Damage::of_btrees(&["inodes"])), false, None)
+            .end(Ok(()), Some(Damage::of_btrees(&["inodes"])), false)
             .unwrap_err();
         assert_eq!(e.class, Class::HostIo);
         assert_eq!(
@@ -610,10 +592,10 @@ mod tests {
         report.bad_file("/f", Verdict::Damaged, false, "EIO");
         report.ended(GOOD, false, None, |_| Ok("bcw-skipped.txt".into()));
         let e = report
-            .end(Ok(()), Some(Damage::of_a_missing_device()), false, None)
+            .end(Ok(()), Some(Damage::of_a_missing_device()), false)
             .unwrap_err();
         assert_eq!(e.class, Class::Read);
-        assert_eq!(e.msg.matches("missing").count(), 1, "{}", e.msg);
+        assert_eq!(e.msg.matches("is missing").count(), 1, "{}", e.msg);
         assert!(!e.msg.contains("damaged") && !e.msg.contains("--rescue"));
         assert_eq!(String::from_utf8(err).unwrap(), "bcw: not read: /f: EIO\n");
     }
@@ -628,7 +610,7 @@ mod tests {
             let mut err = Vec::new();
             let damage = damage.then(|| Damage::of_btrees(&["inodes"]));
             let good = damage.is_none();
-            let r = Report::new(&mut err).end(Ok(()), damage, torn, None);
+            let r = Report::new(&mut err).end(Ok(()), damage, torn);
             assert_eq!(r.is_ok(), good);
             let said = String::from_utf8(err).unwrap();
             assert_eq!(said.starts_with("bcw: note: the last changes"), noted);
@@ -636,33 +618,47 @@ mod tests {
         }
     }
 
-    /// What a command says, and its result, that noted nothing but @met; one of two
-    /// disks was given.
-    fn on_one_disk(met: impl FnOnce(&mut Report<'_>)) -> (Result<()>, String) {
+    /// How a command ends, and what it said, that noted nothing but @met; one of two disks
+    /// was given.
+    fn on_one_disk(met: impl FnOnce(&mut Report<'_>)) -> (Error, String) {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
         met(&mut report);
-        let end = report.end(Ok(()), None, false, Some((1, 2)));
-        (end, String::from_utf8(err).unwrap())
+        let end = report.end(Ok(()), Some(Damage::of_a_missing_device()), false);
+        (end.unwrap_err(), String::from_utf8(err).unwrap())
     }
 
     #[test]
-    fn a_disk_that_was_not_given_is_said_though_all_could_be_read() {
-        let note = "bcw: note: a device of this filesystem is missing (1 of 2 found)\n";
-        assert_eq!(on_one_disk(|_| ()), (Ok(()), note.into()));
+    fn r1_without_a_disk_nothing_ends_well_though_all_could_be_read() {
+        let may = "files may be missing, or be an older version";
         let exported = |report: &mut Report<'_>| {
             report.ended(GOOD, false, None, |_| Ok("list".into()));
         };
-        let said = format!("{note}bcw: Export finished. 3 files copied.\n");
-        assert_eq!(on_one_disk(exported), (Ok(()), said));
-        let (end, said) = on_one_disk(|report| {
+        let checked = |report: &mut Report<'_>| {
             report.checks();
             report.checked(GOOD, None, |_| None);
-        });
-        assert_eq!(end, Ok(()));
-        let start = "bcw: Check finished, but a disk of this file system is missing (1 of 2 given).\n  \
-                     3 files whole\nGive all its image files together, joined by `";
-        assert!(said.starts_with(start), "{said}");
+        };
+        let missing = "a disk of this file system is missing (1 of 2 given)";
+        for (met, start) in [
+            (
+                Box::new(|_: &mut Report<'_>| ()) as Box<dyn FnOnce(&mut Report<'_>)>,
+                format!("a device of this filesystem is missing (1 of 2 found): {may}. "),
+            ),
+            (
+                Box::new(exported),
+                format!("Export finished, but {missing}: {may}.\n  3 files copied\nGive all "),
+            ),
+            (
+                Box::new(checked),
+                format!("Check finished, but {missing}: {may}.\n  3 files whole\nGive all "),
+            ),
+        ] {
+            let (e, said) = on_one_disk(met);
+            assert_eq!(e.class, Class::Read);
+            assert!(e.msg.starts_with(&start), "{}", e.msg);
+            assert!(!e.msg.contains("damage"), "{}", e.msg);
+            assert_eq!(said, "");
+        }
     }
 
     #[test]
@@ -671,7 +667,7 @@ mod tests {
         let mut report = Report::new(&mut err);
         let full = || Err(Error::new(Class::HostIo, "standard output: full"));
         assert_eq!(report.past_unread("/f", full(), false), full());
-        assert_eq!(report.end(Ok(()), None, false, None), Ok(()));
+        assert_eq!(report.end(Ok(()), None, false), Ok(()));
         assert!(err.is_empty());
     }
 }

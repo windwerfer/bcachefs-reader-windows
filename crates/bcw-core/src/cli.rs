@@ -33,6 +33,9 @@ it. With --rescue alone only what is saved counts. Export writes holes and
 zero blocks sparse where the host can (not on Windows yet). It never overwrites
 a file: one that is there already ends it, and so does a full disk.
 
+If not all disks of a filesystem are given, every command says so and exits with 6:
+files may be missing, or be an older version, even if all could be read.
+
 What a damaged image does not give is left out: list and export name it on
 stderr (the first 100) and exit with 6. Export ends with how many files it copied
 and how many it skipped, and lists those in bcw-skipped.txt in dir (at most

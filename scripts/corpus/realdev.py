@@ -180,7 +180,11 @@ def check_evidence(t, row, devs, p):
 def check_degraded(t, row, devs, m, p):
     """Each member left out in turn. The listing (it reads symlink targets, which are data) and each
     file are right, or refused as bcw on Linux refuses them, never wrong: a stripe gives them all,
-    two copies those format wrote twice. The files read, per member left out."""
+    two copies those format wrote twice. Right or not, it is exit 6: another member could know of newer ones.
+    The files read, per member left out."""
+    def missing(r):
+        return r.returncode == corpus.Exit.READ and b"a device of this filesystem is missing" in r.stderr
+
     def refused(r):
         return row != "dev-ec" and r.returncode == corpus.Exit.READ and b"no_device_to_read_from" in r.stderr
 
@@ -190,15 +194,16 @@ def check_degraded(t, row, devs, m, p):
         left = [d for d in devs if d != gone]
         what = "%s without %s" % (row, os.path.basename(gone))
         wl, nl = (program(["list", "-R", IMGS], left) for program in (p.windows, p.native))
-        t.check((wl.returncode == 0 or refused(wl)) and (wl.returncode, wl.stdout) == (nl.returncode, nl.stdout),
+        whole = missing(wl) and b"bcw: not read: " not in wl.stderr
+        t.check((whole or refused(wl)) and (wl.returncode, wl.stdout) == (nl.returncode, nl.stdout),
                 "%s: list exit %d (native %d): %s" % (what, wl.returncode, nl.returncode, wl.stderr[-300:]))
-        if wl.returncode == 0:
+        if whole:
             listing = corpus.parse_listing(wl.stdout.decode())
             corpus.compare_generator(t, row, m, listing)
         got = 0
         for f in files:
             w, n = (program(["cat", IMGS, corpus.esc(f)], left) for program in (p.windows, p.native))
-            right = w.returncode == 0 and w.sha == m[f]["sha256"]
+            right = missing(w) and w.sha == m[f]["sha256"]
             t.check(w.returncode == n.returncode and (right or refused(w)),
                     "%s: cat %r: exit %d (native %d): %s" % (what, f, w.returncode, n.returncode, w.stderr[-300:]))
             got += right
