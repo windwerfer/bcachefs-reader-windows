@@ -28,6 +28,10 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. What 
   and then checks the wrong one. `scripts/env.sh` gives each worktree its own.
 - **A new worktree has no `bcachefs-tools/`** (git-ignored), and `cargo xtask verify` then fails in the kit's harness
   with "failed to load manifest for dependency `bcachefs-kernel`". Run `scripts/apply-patches.sh` there once.
+- **Run `cargo` for `bcachefs-tools` inside that directory,** as `scripts/port-tests.sh native` does. With `--manifest-path` from elsewhere it fails with E0554,
+  as `bcachefs-tools/.cargo/config.toml`, which lets three crates use unstable features, is looked for from the current directory upwards.
+- **No `ulimit -v` for `scripts/port-tests.sh native`:** its tests run in parallel in one program, which had 64 threads of 256 MiB of address space each, so 16 GB
+  is too little: SIGABRT, "chunk reserve failed" (3 of 3 runs, 2026-12-25; without the limit it passes).
 - **The corpus is used at the `CORPUS` pin,** not as `../bcachefs-test-images` happens to be. `scripts/env.sh`
   keeps a clone at the pin. `BCW_CORPUS_UNPINNED=1` is only for trying a new corpus commit before moving the pin.
 - **CI fetches the pin from GitHub.** `main` goes red if `CORPUS` names a commit of `bcachefs-test-images` that is
