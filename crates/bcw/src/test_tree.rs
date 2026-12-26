@@ -4,7 +4,7 @@
 
 use crate::doubt::{Doubt, Evidence};
 use crate::out::{Out, create};
-use crate::walk::{File as Inode, Listed, Tree};
+use crate::walk::{File as Inode, Target, Tree};
 use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::mode::umode_t;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
@@ -173,10 +173,10 @@ impl TestTree {
         self
     }
 
-    /// Its directory says that @path is a file.
-    pub fn listed_as_file(mut self, path: &str) -> Self {
+    /// Its directory says that @path is @kind.
+    pub fn listed_as(mut self, path: &str, kind: Kind) -> Self {
         let file = self.find(path);
-        self.nodes.get_mut(&file).unwrap().listed = Some(Kind::File);
+        self.nodes.get_mut(&file).unwrap().listed = Some(kind);
         self
     }
 
@@ -292,30 +292,22 @@ impl Tree for TestTree {
         })
     }
 
-    fn lookup(
-        &self,
-        dir: SubvolInum,
-        _: &InodeUnpacked,
-        name: &[u8],
-    ) -> Result<Option<SubvolInum>> {
+    fn lookup(&self, dir: SubvolInum, _: &InodeUnpacked, name: &[u8]) -> Result<Option<Target>> {
         let mut entries = self.node(dir)?.entries.iter();
-        Ok(entries.find(|e| e.0 == name).map(|e| SubvolInum {
-            subvol: dir.subvol,
-            inum: e.1,
+        let kind = |n: &Node| n.listed.or(Kind::from_mode(n.mode.into()));
+        Ok(entries.find(|e| e.0 == name).map(|&(_, inum)| {
+            let subvol = dir.subvol;
+            (
+                SubvolInum { subvol, inum },
+                self.nodes.get(&inum).and_then(kind),
+            )
         }))
     }
 
-    fn readdir(&self, dir: SubvolInum, _: &InodeUnpacked) -> (Vec<Listed>, Result<()>) {
+    fn readdir(&self, dir: SubvolInum, _: &InodeUnpacked) -> (Vec<Vec<u8>>, Result<()>) {
         let node = &self.nodes[&dir.inum];
-        let listed = |(name, inum): &(Vec<u8>, u64)| Listed {
-            name: name.clone(),
-            kind: self
-                .nodes
-                .get(inum)
-                .and_then(|n| n.listed.or(Kind::from_mode(n.mode.into()))),
-        };
-        let mut entries: Vec<_> = node.entries.iter().map(listed).collect();
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut entries: Vec<_> = node.entries.iter().map(|e| e.0.clone()).collect();
+        entries.sort();
         (entries, unless(node.fails, "reading a directory"))
     }
 

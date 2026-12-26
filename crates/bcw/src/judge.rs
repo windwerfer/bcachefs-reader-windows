@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 //! Which files of an image are good: `export` copies by it, and `check` counts.
 
-use crate::doubt::Verdict;
+use crate::doubt::{Doubt, Verdict};
 use crate::lost::Lost;
 use crate::report::Report;
 use crate::walk::{Entry, Tree, below, kind, of, resolve, shown, walk};
@@ -75,7 +75,8 @@ impl<'a> Judge<'a> {
         Judge { img, at, doubted }
     }
 
-    /// Whether the names in directory @e can be trusted, for what is below it.
+    /// Whether the names in directory @e can be trusted, for what is below it: not if
+    /// it may be none.
     pub fn names_of(&mut self, e: &Entry, report: &mut Report<'_>) {
         let above = self.doubted.contains(parent(&e.path));
         // a file's inode can say that it is a directory: an empty one then
@@ -83,7 +84,9 @@ impl<'a> Judge<'a> {
             let empty = self.img.readdir(e.inum, &e.inode).0.is_empty();
             empty && self.img.evidence((e.inum, &e.inode)).of_the_inode()
         };
-        if !above && (self.img.doubtful_names(e.inum) || file()) {
+        if let Some(why) = e.conflict() {
+            report.unread_folder(&below(self.at, &e.path), format_args!("damaged: {why}"));
+        } else if !above && (self.img.doubtful_names(e.inum) || file()) {
             report.unread_folder(&below(self.at, &e.path), DOUBTFUL_NAMES);
         } else if !above {
             return;
@@ -137,6 +140,9 @@ impl<'a> Judge<'a> {
     /// Whether something but its reads is against @e; what to @lost.
     pub fn suspect(&self, e: &Entry, lost: &mut Lost) -> Option<Verdict> {
         lost.evidence = self.img.evidence((e.inum, &e.inode));
+        if let Some(why) = e.conflict() {
+            lost.evidence.damage = Some(Doubt::and(lost.evidence.damage.take(), why));
+        }
         if self.doubted.contains(parent(&e.path)) {
             lost.evidence.index.get_or_insert("names".into());
         }

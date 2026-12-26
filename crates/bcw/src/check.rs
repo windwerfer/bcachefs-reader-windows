@@ -178,7 +178,19 @@ mod tests {
             new().file("a", LARGE).doubtful("a", 512).damaged(),
             new().dir("d").doubtful_dir("d").file("d/a", LARGE),
             new().file("a", b"1").doubtful_dir(""),
-            new().bad_symlink("a").doubtful("a", 0).listed_as_file("a"),
+            new()
+                .bad_symlink("a")
+                .doubtful("a", 0)
+                .listed_as("a", Kind::File),
+            new()
+                .symlink("a", "b")
+                .listed_as("a", Kind::File)
+                .file("b", b"1"),
+            new().file("a", b"1").listed_as("a", Kind::Fifo),
+            new()
+                .dir("d")
+                .file("d/a", b"1")
+                .listed_as("d", Kind::Symlink),
             new().file("a", b"1").bad_symlink("l"),
             new().file_cut("a", b"1", 0).without_a_disk(),
             new().cut_dir(""),
@@ -210,6 +222,45 @@ mod tests {
             assert_eq!(code, 6, "{said}");
             assert!(said.starts_with("bcw: not read: /l: damaged: "), "{said}");
             assert!(!said.contains("symlink or special file,"), "{said}");
+        }
+    }
+
+    #[test]
+    fn r1_an_entry_that_its_folder_says_is_something_else_is_damaged_on_any_image() {
+        let is_not = |folder: &str, inode: &str| {
+            format!(
+                "damaged: its folder says that it is {folder}, and its inode that it is {inode}"
+            )
+        };
+        let img = || TestTree::new().file("good", b"1");
+        for (img, why) in [
+            (
+                img().symlink("a", "good").listed_as("a", Kind::File),
+                is_not("a file", "a symlink"),
+            ),
+            (
+                img().dir("a").listed_as("a", Kind::File),
+                is_not("a file", "a folder"),
+            ),
+            (
+                img().file("a", b"1").listed_as("a", Kind::Symlink),
+                is_not("a symlink", "a file"),
+            ),
+            (
+                img().file("a", b"1").listed_as("a", Kind::Dir),
+                is_not("a folder", "a file"),
+            ),
+        ] {
+            let (code, said) = checked(&img);
+            assert_eq!((code, named(&said).len()), (6, 1), "{said}");
+            assert!(said.starts_with(&format!("bcw: not read: /a: {why}\n")));
+            assert!(
+                said.contains("damage was found.\n  1 file whole\n"),
+                "{said}"
+            );
+            let at = |report: &mut Report<'_>| check(&img, &create, &[b"a".to_vec()], None, report);
+            let (code, said) = ended(at);
+            assert_eq!((code, said), (6, format!("bcw: /a: {why}\n")));
         }
     }
 

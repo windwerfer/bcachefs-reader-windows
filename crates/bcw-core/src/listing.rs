@@ -53,6 +53,18 @@ impl Kind {
             Kind::Socket => 's',
         }
     }
+
+    /// In words, for a message.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Dir => "a folder",
+            Kind::File => "a file",
+            Kind::Symlink => "a symlink",
+            Kind::Char | Kind::Block => "a device",
+            Kind::Fifo => "a pipe",
+            Kind::Socket => "a socket",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

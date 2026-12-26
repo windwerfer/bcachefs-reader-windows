@@ -13,6 +13,22 @@ pub struct Doubt {
     pub certain: bool,
 }
 
+impl Doubt {
+    /// @other, if there is any, and @why, which is damage on any image.
+    pub fn and(other: Option<Doubt>, why: String) -> Doubt {
+        let (before, missing) = other.map_or((None, 0), |d| (Some(d.why), d.missing));
+        Doubt {
+            why: before
+                .into_iter()
+                .chain([why])
+                .collect::<Vec<_>>()
+                .join("; "),
+            missing,
+            certain: true,
+        }
+    }
+}
+
 /// An extent of a file, one that its inode counts; in sectors.
 pub struct Extent {
     pub start: u64,

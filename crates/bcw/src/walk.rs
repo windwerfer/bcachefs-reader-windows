@@ -17,28 +17,22 @@ use std::path::Path;
 /// An inode, and what it says.
 pub type File<'a> = (SubvolInum, &'a InodeUnpacked);
 
-/// An entry of a directory: its name, and the kind that the directory says it
-/// has, if it does. Its inode, elsewhere in the image, says the same.
-pub struct Listed {
-    pub name: Vec<u8>,
-    pub kind: Option<Kind>,
-}
+/// Where an entry of a directory leads: to this inode, and to this kind of
+/// entry, if the directory says one there is. The inode, elsewhere in the image,
+/// says the same, or one of them is damaged.
+pub type Target = (SubvolInum, Option<Kind>);
 
 /// What the commands read of a filesystem: an Image, or a test's.
 pub trait Tree {
     fn inode(&self, inum: SubvolInum) -> Result<InodeUnpacked>;
 
     /// @name in directory @dir, if it is there.
-    fn lookup(
-        &self,
-        dir: SubvolInum,
-        dir_u: &InodeUnpacked,
-        name: &[u8],
-    ) -> Result<Option<SubvolInum>>;
+    fn lookup(&self, dir: SubvolInum, dir_u: &InodeUnpacked, name: &[u8])
+    -> Result<Option<Target>>;
 
-    /// What is in directory @dir, without `.` and `..`, in byte order of the
-    /// names: all of it, or what is before the error that comes with it.
-    fn readdir(&self, dir: SubvolInum, dir_u: &InodeUnpacked) -> (Vec<Listed>, Result<()>);
+    /// The names in directory @dir, without `.` and `..`, in byte order of the
+    /// names: all of them, or those before the error that comes with it.
+    fn readdir(&self, dir: SubvolInum, dir_u: &InodeUnpacked) -> (Vec<Vec<u8>>, Result<()>);
 
     /// The most one read() is asked for.
     fn piece(&self) -> u64;
@@ -116,13 +110,18 @@ pub fn resolve(img: &dyn Tree, path: &[Vec<u8>]) -> Result<(SubvolInum, InodeUnp
                 format!("{}: not a directory", shown(&path[..i])),
             ));
         }
-        inum = img.lookup(inum, &bi, name)?.ok_or_else(|| {
+        let listed;
+        (inum, listed) = img.lookup(inum, &bi, name)?.ok_or_else(|| {
             Error::new(
                 Class::NotFound,
                 format!("{}: no such file or directory", shown(&path[..=i])),
             )
         })?;
         bi = img.inode(inum)?;
+        if let Some(why) = kind(&bi).ok().and_then(|kind| conflict(listed, kind)) {
+            let why = Error::new(Class::Read, format!("damaged: {why}"));
+            return Err(of(&path[..=i], why));
+        }
     }
     Ok((inum, bi))
 }
@@ -132,6 +131,18 @@ pub fn kind(bi: &InodeUnpacked) -> Result<Kind> {
         Error::new(
             Class::Read,
             format!("unknown file type, mode {:o}", mode(bi)),
+        )
+    })
+}
+
+/// Why an entry is damaged that its directory says is @listed, and its inode
+/// @kind, if these differ.
+fn conflict(listed: Option<Kind>, kind: Kind) -> Option<String> {
+    (listed != Some(kind)).then(|| {
+        let listed = listed.map_or("of no known kind", Kind::name);
+        format!(
+            "its folder says that it is {listed}, and its inode that it is {}",
+            kind.name()
         )
     })
 }
@@ -153,17 +164,24 @@ pub struct Entry {
     pub listed: Option<Kind>,
 }
 
-/// The entry @e, at @path, of directory @dir.
-fn child(img: &dyn Tree, (dir, dir_u): File<'_>, e: &Listed, path: Vec<u8>) -> Result<Entry> {
-    let inum = img
-        .lookup(dir, dir_u, &e.name)?
+impl Entry {
+    /// Why it is damaged, if its directory and its inode say different things of it.
+    pub fn conflict(&self) -> Option<String> {
+        conflict(self.listed, self.kind)
+    }
+}
+
+/// The entry @name, at @path, of directory @dir.
+fn child(img: &dyn Tree, (dir, dir_u): File<'_>, name: &[u8], path: Vec<u8>) -> Result<Entry> {
+    let (inum, listed) = img
+        .lookup(dir, dir_u, name)?
         .ok_or_else(|| Error::new(Class::Read, "listed but not found"))?;
     let inode = img.inode(inum)?;
     Ok(Entry {
         path,
         inum,
         kind: kind(&inode)?,
-        listed: e.kind,
+        listed,
         inode,
     })
 }
@@ -193,11 +211,11 @@ pub fn walk(
         }
         report.past_unread(&below(at, &dir_path), read, true)?;
         let mut subdirs = Vec::new();
-        for listed in entries {
-            let path = join(&dir_path, &listed.name);
+        for name in entries {
+            let path = join(&dir_path, &name);
             let shown = below(at, &path);
             let (mut folder, mut too_long) = (false, false);
-            let visited = child(img, (dir, &dir_u), &listed, path).and_then(|e| {
+            let visited = child(img, (dir, &dir_u), &name, path).and_then(|e| {
                 folder = e.kind == Kind::Dir;
                 too_long = recursive && folder && !winname::holds_path(&e.path);
                 if too_long {
@@ -220,7 +238,7 @@ pub fn walk(
                 Ok(())
             });
             if visited.is_err() {
-                unread.push(join(&dir_path, &listed.name));
+                unread.push(join(&dir_path, &name));
             }
             match visited {
                 Err(why) if too_long => report.not_entered(&shown, why),

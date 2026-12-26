@@ -173,6 +173,9 @@ fn list(
         return write_out(out, format!("{line}\n").as_bytes());
     }
     walk(img, path, (inum, bi), recursive, report, &mut |e| {
+        if let Some(why) = e.conflict() {
+            return Err(Error::new(Class::Read, format!("damaged: {why}")));
+        }
         let line = entry(img, e.path.clone(), e.inum, &e.inode)?.line();
         write_out(out, format!("{line}\n").as_bytes())
     })
@@ -265,6 +268,19 @@ mod tests {
         assert_eq!(named[1], "bcw: not read: /bad: reading a directory: EIO");
         assert_eq!(named[2], "bcw: not read: /d/l: reading file data: EIO");
         assert!(named[3].starts_with("bcw: not read, in all: 3."));
+    }
+
+    #[test]
+    fn r1_what_its_folder_says_is_something_else_is_not_listed() {
+        let img = TestTree::new()
+            .file("a", b"1")
+            .listed_as("a", Kind::Fifo)
+            .file("b", b"1");
+        let (code, paths, said) = listed(&img);
+        assert_eq!((code, paths), (6, vec!["b".into()]), "{said}");
+        assert!(said.starts_with("bcw: not read: /a: damaged: its folder says "));
+        let e = cat(&img, &[b"a".to_vec()], u64::MAX, &mut Vec::new()).unwrap_err();
+        assert_eq!(e.class, Class::Read);
     }
 
     #[test]

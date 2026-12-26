@@ -8,7 +8,7 @@ use crate::lost::{Lost, saved_name};
 use crate::out::{Create, Nowhere, Out, free, gone, host_time, is_full, named, removed, written};
 use crate::report::Report;
 use crate::rescue::{Stepped, salvage};
-use crate::walk::{Entry, Listed, Tree, below, host_shown, pieces, shown};
+use crate::walk::{Entry, Tree, below, host_shown, pieces, shown};
 use crate::{advice, host, within_limit};
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::{Kind, join};
@@ -137,8 +137,8 @@ fn past_limit(size: u64, room: u64, max: u64) -> String {
 
 /// @text in a new file in @dir, under a name that none of @entries has, those the
 /// image has there; a file that is there is left alone. The name.
-fn write_list(create: &Create<'_>, dir: &Path, entries: &[Listed], text: &str) -> Result<String> {
-    let names: HashSet<_> = entries.iter().map(|e| folded(&e.name)).collect();
+fn write_list(create: &Create<'_>, dir: &Path, entries: &[Vec<u8>], text: &str) -> Result<String> {
+    let names: HashSet<_> = entries.iter().map(|name| folded(name)).collect();
     for n in 1..=MAX_FREE_NAMES {
         let name = match n {
             1 => "bcw-skipped.txt".into(),
@@ -943,7 +943,7 @@ mod tests {
         let img = TestTree::new()
             .bad_symlink("a")
             .doubtful("a", 0)
-            .listed_as_file("a")
+            .listed_as("a", Kind::File)
             .symlink("b", "g")
             .dir("d")
             .doubtful("d", 0)
@@ -954,7 +954,10 @@ mod tests {
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
         let lines = lines(&said);
-        assert_eq!(lines[0], "not read: /a: damaged: its extents are wrong");
+        assert_eq!(
+            lines[0],
+            "not read: /a: damaged: its extents are wrong; its folder says that it is a file, and its inode that it is a symlink"
+        );
         assert_eq!(lines[1], "not supported: /b: a symlink");
         assert_eq!(lines[2], format!("not read: /d: {DOUBTFUL_NAMES}"));
         assert_eq!(lines[3], "Export finished with errors.");
@@ -980,10 +983,28 @@ mod tests {
             assert!(!said.contains(" /l: the index"), "{said}");
         }
         // its directory calls it a file: that is what may be lost
-        let img = img().unverified("l").listed_as_file("l");
+        let img = img().unverified("l").listed_as("l", Kind::File);
         let (code, said) = exported(&img, &Scratch::new("no-symlink"));
         assert_eq!(code, 6, "{said}");
-        assert!(said.contains("\n  1 file skipped that cannot be verified: "));
+        assert!(said.contains("\n  1 damaged file skipped\n"), "{said}");
+    }
+
+    #[test]
+    fn r4_a_rescue_saves_what_its_folder_says_is_something_else() {
+        let to = Scratch::new("kind-rescue");
+        let img = TestTree::new()
+            .file("a", b"one")
+            .listed_as("a", Kind::Fifo)
+            .dir("d")
+            .listed_as("d", Kind::File)
+            .file("d/b", b"two");
+        let (code, said) = rescued(&img, &to);
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(
+            to.holds(),
+            ["a.incomplete", "bcw-skipped.txt", "d/", "d/b.unverified"]
+        );
+        assert_eq!(to.read("a.incomplete"), b"one");
     }
 
     #[test]

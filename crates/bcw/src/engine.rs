@@ -5,7 +5,7 @@
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
-use crate::walk::{File, Listed, Tree, host_shown};
+use crate::walk::{File, Target, Tree, host_shown};
 use crate::{host, origin, unlock};
 use bcachefs_kernel::btree::bkey::{BkeySC, BkeyV, POS_MIN, pos, spos};
 use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags};
@@ -23,6 +23,7 @@ use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{BioBox, BioSubmit, Buffer, io_buf};
 use bcachefs_kernel::os::rcu::GraceDomain;
 use bcachefs_kernel::os::workqueue::Queue;
+use bcachefs_kernel::posix::dirent_format::DirentTarget;
 use bcachefs_kernel::posix::inode::{self, InodeUnpacked};
 use bcachefs_kernel::posix::inode_format::InodeFlags;
 use bcachefs_kernel::posix::{dirent, namei, str_hash};
@@ -472,18 +473,25 @@ impl Tree for Image {
         dir: SubvolInum,
         dir_u: &InodeUnpacked,
         name: &[u8],
-    ) -> Result<Option<SubvolInum>> {
+    ) -> Result<Option<Target>> {
         let fs = self.fs();
         let hash = str_hash::hash_info_init(fs, dir_u)
             .map_err(|e| engine_error(Class::Read, "a directory's hash", &e))?;
-        match self.noted(dirent::lookup(fs, dir, &hash, OsStr::from_bytes(name))) {
-            Ok(i) => Ok(Some(i)),
+        let trans = bcachefs_kernel::btree_trans!(fs);
+        let found = trans.lockrestart_do(|t| {
+            let (mut iter, name) = (BtreeIter::uninit(t.trans()), OsStr::from_bytes(name));
+            let k = dirent::lookup_key(t, &mut iter, dir, &hash, name, BtreeIterFlags::empty())?;
+            let kind = listed_kind(k.v().target());
+            Ok((dirent::lookup_target(t, dir, k)?, kind))
+        });
+        match self.noted(found) {
+            Ok(target) => Ok(Some(target)),
             Err(e) if e.matches(Errno::ENOENT) => Ok(None),
             Err(e) => Err(engine_error(Class::Read, "a lookup", &e)),
         }
     }
 
-    fn readdir(&self, dir: SubvolInum, dir_u: &InodeUnpacked) -> (Vec<Listed>, Result<()>) {
+    fn readdir(&self, dir: SubvolInum, dir_u: &InodeUnpacked) -> (Vec<Vec<u8>>, Result<()>) {
         let fs = self.fs();
         let mut hash = match str_hash::hash_info_init(fs, dir_u) {
             Ok(hash) => hash,
@@ -505,7 +513,7 @@ impl Tree for Image {
                 },
             ))
             .map_err(|e| engine_error(Class::Read, "reading a directory", &e));
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.sort();
         (entries, read)
     }
 
@@ -632,9 +640,18 @@ fn check_symlink_size(size: u64) -> Result<()> {
     Ok(())
 }
 
+/// The kind of what a directory's entry leads to @target, as the entry says it.
+fn listed_kind(target: DirentTarget) -> Option<Kind> {
+    match target {
+        DirentTarget::Subvol { .. } => Some(Kind::Dir),
+        // the kind's bits of a mode
+        DirentTarget::Inode { d_type, .. } => Kind::from_mode(u32::from(d_type.0) << 12),
+    }
+}
+
 struct Entries<'a> {
     pos: u64,
-    entries: &'a mut Vec<Listed>,
+    entries: &'a mut Vec<Vec<u8>>,
 }
 
 impl dirent::DirEmit for Entries<'_> {
@@ -646,12 +663,8 @@ impl dirent::DirEmit for Entries<'_> {
         self.pos = pos;
     }
 
-    fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, d_type: dirent::DType) -> bool {
-        self.entries.push(Listed {
-            name: name.to_vec(),
-            // the kind's bits of a mode; a subvolume's fit none
-            kind: Kind::from_mode(u32::from(d_type.0) << 12),
-        });
+    fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, _type: dirent::DType) -> bool {
+        self.entries.push(name.to_vec());
         true
     }
 }
