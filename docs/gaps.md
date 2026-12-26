@@ -1,6 +1,6 @@
 # Where winbcachefs falls short of the goal
 
-> **Last reviewed:** 2026-12-16 · **Last updated:** 2026-12-26 · **Change:** minor (G7: `cat` of a damaged file, a symlink's size; G5: a check that left out a folder ends with exit 6; G7: a subvolume that no folder leads to is said; G7: without one of its disks a filesystem's answer is never complete; G7: a wrong count of sectors is damage on any image; G7: files that were being changed when the disk was unplugged; G7: an entry whose folder and inode name different kinds is damaged; G7: a file whose size was cut is damaged on any image; G7: a missing disk is said though all could be read; G5: what a check does with a path too long for Windows and with hard links; G5: a symlink's target is read by `export` and `check`; G5: `bcw check`; G17: the Windows jobs gate; G7: the hostile run knows the state before a torn write; G7: the newest state of a file on a disk that was not shut down after a snapshot; G18: patch 0005 has a second cause, and a test through `bcw`; G17: why the bundle failed in CI on Windows; G7, G11, G12, G17, G18: details of findings in the engine are kept outside until they are reported; the manager pushes, not the owner; G2: a stack trace is empty on Windows, not a panic; G5, G7: how an export ends, and which damage it cannot see; G5, G7: `list` and `export` go on past what cannot be read; damage no longer ends with exit 0; a damaged btree root is an error or a recorded loss, a pointer to another node an error and not an endless loop; files a lost extent leaves as zeroes; G18 lists patches 0006 to 0013) · **Target:** bcachefs-tools at the pinned upstream SHA, readable on Windows
+> **Last reviewed:** 2026-12-16 · **Last updated:** 2026-12-26 · **Change:** minor (G7, G18: a disk that was not removed safely; G7: `cat` of a damaged file, a symlink's size; G5: a check that left out a folder ends with exit 6; G7: a subvolume that no folder leads to is said; G7: without one of its disks a filesystem's answer is never complete; G7: a wrong count of sectors is damage on any image; G7: files that were being changed when the disk was unplugged; G7: an entry whose folder and inode name different kinds is damaged; G7: a file whose size was cut is damaged on any image; G7: a missing disk is said though all could be read; G5: what a check does with a path too long for Windows and with hard links; G5: a symlink's target is read by `export` and `check`; G5: `bcw check`; G17: the Windows jobs gate; G7: the hostile run knows the state before a torn write; G7: the newest state of a file on a disk that was not shut down after a snapshot; G18: patch 0005 has a second cause, and a test through `bcw`; G17: why the bundle failed in CI on Windows; G7, G11, G12, G17, G18: details of findings in the engine are kept outside until they are reported; the manager pushes, not the owner; G2: a stack trace is empty on Windows, not a panic; G5, G7: how an export ends, and which damage it cannot see; G5, G7: `list` and `export` go on past what cannot be read; damage no longer ends with exit 0; a damaged btree root is an error or a recorded loss, a pointer to another node an error and not an endless loop; files a lost extent leaves as zeroes; G18 lists patches 0006 to 0013) · **Target:** bcachefs-tools at the pinned upstream SHA, readable on Windows
 
 Every known shortfall between this repository and "a Windows user can read a bcachefs filesystem", one
 entry each, ranked by what blocks the next phase. This is the work list agents pick from: take the
@@ -340,19 +340,35 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   **A journal entry with a wrong checksum:** `validate_kept()` only logs it, but `JournalKeys::replays()` and
   `JournalReplay::csum_good` still say it after the open, so one that is replayed is damage (exit 6). One that is not
   replayed is no damage: what it held is in the btrees already, or was never flushed.
-  **The newest entry damaged, exit 0:** it looks like a write torn by a power cut, so `fs/` leaves it out and the state
-  before it is read; in one case that was 164 of 218 lines of the listing. If its checksum is wrong, `fs/` keeps the
-  entry as ignored and `bcw` prints a note, exit 0. If its header is damaged (the magic, or a size that cannot be), `fs/`
-  takes the place for empty and keeps nothing of it, but its number is missing: 13, 14, 15, 17, 18. A gap above the
-  newest replayed entry gives the same note, unless the superblock says that an earlier recovery skipped those numbers.
-  A writer killed while several entries are on their way leaves the same gap: 7 of 206 unclean images of killed writers got
-  the note, which is true of them too. In 2 of 5 looked at, the lost entry's place held data without a header, as damage does.
-  `corpus.py hostile` takes that state for right on the unclean row only with the note and only if it is, file by file, what `bcw` reads of a copy whose newest flushed
-  entry has a wrong checksum (`torn_base()`); so a newest entry with a damaged magic and none after it to show the gap, which gives that state **without a note**, is counted as wrong.
-  **Torn, but exit 6 (open, in `fs/`):** `ReadState::entry_add()` believes the `last_seq` of an entry before it looks at
-  its checksum, and drops all older entries. If that newest entry is then left out as torn, the one before it may
-  need some of them: on an unclean image with the flushed entries 22 (from 21 on) and 24 (from 23 on), one byte of 24's
-  checksum changed, nothing was left to replay, though 21 and 22 were whole. `bcw` says that the image is damaged.
+  **A disk that was not removed safely, exit 0 and a note (2026-12-25):** every image that was not shut down gets it
+  (`crates/bcw/src/left.rs`), but not one that was formatted and never mounted: nothing was ever on it. With the time of the last mount, `last_mount` in the superblock: "Everything that was on it at 14:05 UTC, when
+  it was last plugged in, and was not changed since is fine. Newer or changed files may be missing, empty or cut off." In 61 of 61 cuts in the Linux VM
+  that was so; how long before the end something must be saved to be safe has no limit that could be promised, so the journal's times are not used.
+  What it does not cover: a file that an earlier pull or power cut broke stays broken; the time is by the clock of the computer that
+  mounted the disk, right or wrong; "plugged in" is strictly "mounted". It is in UTC, as no safe code we have knows the local time. No time is given
+  if it is 0, before 2015 or in the future, or if the disks' times differ by more than a minute; else it is the oldest of them; if anything that was read is damaged, only the
+  first sentence stands beside that message.
+  **Cut off, or only not shut down:** a flushed journal entry newer than all that is replayed, whose checksum is wrong, or right once its magic or one
+  bit of its header is put right, is a write that was cut off (`crates/bcw/src/journal.rs`). The note without a time says so ("were cut off and are lost"), else
+  "may be lost". A missing number proves nothing since 2026-12-25: a killed writer leaves one, and so does an older entry with one wrong
+  bit in its number. A damaged header with two or more wrong bits outside the magic can give "may be lost". **Only the state right before the newest flush is no damage:** if a whole
+  newer flush is there that `fs/` does not get to, because an entry before it is damaged, or if two or more newer flushes are not whole, or if there are more
+  damaged places than are looked at, it is exit 6; before, it was an older state with exit 0. Until 2026-12-25 one wrong bit in the size of an entry
+  hid the ones behind it in its bucket from `bcw` too: 1 of 10 lines of the listing, or 5, with exit 0 (`corpus.py check`, part `unplugged`).
+  Not to be told apart from a killed writer, so still the note: a flush of which nothing is left on the disk, also if the one before it is cut off.
+  `corpus.py hostile` takes the state before for right on the unclean row only with "were cut off" and only if it is, file by file, what `bcw` reads of a copy
+  whose newest flushed entry has a wrong checksum (`torn_base()`); for that it takes the time out of the image first (`untimed()`).
+  **Still marked clean (2026-12-25):** in 10 of the 61 cuts, up to 3 s after the mount, the superblock said "clean" although changes were lost. `fs/` then
+  reads the state of the shutdown, as Linux does, and `bcw` gave no note. The superblock says where the journal goes on; `bcw` looks there, in one
+  or two buckets, for a newer entry, and gives the note.
+  **Torn, but exit 6 (fixed 2026-12-25, patch 0014):** `ReadState::entry_add()` believed the `last_seq` of an entry before it looked at
+  its checksum, and dropped older entries that the flush before it needs. The engine test
+  `journal_newest_flush_torn` fails without the patch. Of 64 unclean images (`list -R` and `export`, native) with the newest flush torn (checksum, or second half gone), 64 read as
+  Linux recovers them without that write, exit 0 and "were cut off"; without the patch 52 ended with exit 6. 4 more had no such state to compare with: Linux's fsck did not
+  mend them either. If nothing at all is left of the flush, it is the same state with "may be lost".
+  **One wrong bit in the journal (2026-12-26, native):** 8580 places in the headers and contents of the entries of 63 unclean images, `list -R` and `export`: no answer
+  with exit 0 but the undamaged one or that of the state right before the newest flush with "were cut off"; the rest is exit 4 or 6. All had one device and a journal
+  of 8 buckets. On images of two devices, 1600 places, `list -R` alone, the same (2026-12-25, before the search was changed).
   **A file under its own name is trustworthy (2026-12-23, owner):** `export` looks at every btree node that says something of a file (its
   extents, inode, shared data, the names on the way, its subvolume; `crates/bcw/src/origin.rs`), after the file was read and before it
   gets its name. If one had a wrong checksum or lost keys, the file cannot be verified; with a damaged `snapshots` node, journal entry or
@@ -369,8 +385,7 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   has its own kind of checksum, and `fs/` merges the parts as it reads a node and keeps only the first one's kind. Then, on an image that only has the superblock's mark of data lost earlier the nodes are good, and what a lost
   key left behind is seen only if the file's extents do not add up; an older extent of the same length that shows through is not. And
   damage whose checksum was made again, which no accident does.
-  **Not noticed, still exit 0:** a journal entry without a header that was the very last one, as nothing follows it to
-  show the gap (on `unclean` 164 of 218 lines, no note); a crafted image without an `extents` root when the inode
+  **Not noticed, still exit 0:** a crafted image without an `extents` root when the inode
   counts no sectors; a crafted unclean image without a root whose btree has leaf keys in the journal, which is how a
   filesystem killed soon after its format looks; a node dropped from the cache between its read and the look at it.
   An image marked on disk as having lost data also ends with exit 6 until a repair on Linux clears the mark; the
