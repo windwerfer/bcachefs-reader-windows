@@ -357,7 +357,7 @@ class CheckAgrees(unittest.TestCase):
                 (self.WHOLE, answer(0, err=good.stderr, files={b"x": "1"}), "something was written"),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"/b", b"/d")), "it says [b'bcw: not read: /d: damaged: EIO'], "),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"1 damaged", b"2 damaged")), "it counts [1, 2, 1, "),
-                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 1], ")):
+                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 0, 1], ")):
             self.assertIn(what, "; ".join(corpus.disagreement(a, c)))
 
     def test_what_only_the_target_refuses(self):
@@ -979,6 +979,36 @@ class Counts(unittest.TestCase):
         self.assertEqual(len(self.check(self.reader(), found=0)), 20)
 
 
+class Unreached(unittest.TestCase):
+    """The copy with a snapshot that no folder leads to."""
+    ENTRY = b"u64s 7 type dirent 21:48:4294967293 len 0 ver 0  : s1 -> 1 -> 2 type subvol\n"
+
+    def check(self, said=b"bcw: not reached: subvolume 2: no folder leads to it, so\n", code=6, entry=ENTRY, path=b"(no folder leads to it)"):
+        def oracle(args, imgs, key=b"", timeout=600, **places):
+            self.assertTrue(args[0] == "list" or "set -r dirents 21:48:4294967293 deleted" in args)
+            return answer(0, entry)
+
+        def bcw(args, imgs, key=b"", timeout=600, **places):
+            if imgs[0].endswith("a.img"):
+                return answer(0, files={b"a": "1", corpus.LONE + b"/a": "1"})
+            text = corpus.subvolumes_golden(corpus.DAMAGED_BASE).replace(b"/" + corpus.LONE, path)
+            end = b"  (list: %s)\n" % LIST
+            files = {b"a": "1", LIST: corpus.list_of(answer(0, err=said + end))} if args == corpus.EXPORT else {}
+            return answer(code, text if args == corpus.SUBVOLUMES else b"snaps/s2/a\n", err=said + end, files=files)
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            img = os.path.join(d, "a.img")
+            open(img, "wb").close()
+            good = corpus.check_unreached(t, img, corpus.Programs(oracle, bcw, bcw, False), d)
+        self.assertEqual(good, not t.failures)
+        return len(t.failures)
+
+    def test_it_is_said_by_every_command(self):
+        self.assertEqual(self.check(), 0)
+        for flaw, wrong in (({"said": b""}, 6), ({"code": 0}, 6), ({"path": b"(ENOENT)"}, 2), ({"entry": b""}, 1)):
+            self.assertEqual(self.check(**flaw), wrong, flaw)
+
+
 class Order(unittest.TestCase):
     """The copy whose first file lost its data, on an image that shows damage only later."""
     def check(self, windows, leaves=True, names=b"u64s 8 type dirent 1:2:3 len 0 ver 0  : entry-00000- -> 77 type reg\n"):
@@ -1222,6 +1252,7 @@ class Losses(unittest.TestCase):
                     mock.patch.object(corpus, "check_parts", fake("parts")), \
                     mock.patch.object(corpus, "check_counts", fake("counts")), \
                     mock.patch.object(corpus, "check_order", fake("order")), \
+                    mock.patch.object(corpus, "check_unreached", fake("unreached")), \
                     mock.patch.object(corpus, "check_unfinished", fake("unfinished")), \
                     mock.patch.object(corpus, "check_repaired", fake("repaired")), \
                     mock.patch.object(corpus, "check_above", fake("above")), \
@@ -1237,11 +1268,11 @@ class Losses(unittest.TestCase):
 
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
-        every = ["lost", "rescue", "parts", "parts", "counts", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "one disk",
+        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "one disk",
                  "unplugged"]
-        self.assertEqual(self.run_check(rows), (every, 0, "14"))
+        self.assertEqual(self.run_check(rows), (every, 0, "15"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[2:-1], 0, "11"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-1], 0, "11"))
         self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "unfinished", "repaired", "unchecked"], 0, "5"))
 
 

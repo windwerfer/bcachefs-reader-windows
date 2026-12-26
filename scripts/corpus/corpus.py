@@ -566,13 +566,14 @@ COUNTED = [
     (rb"files? skipped that cannot be read, or not be verified", rb"files? that cannot be read, or not be verified"),
     (rb"files? skipped: (?:its|their) last changes? w.*", rb"files? whose last change was not finished .*"),
     (rb"folders? that may hold more files than were found",) * 2,
+    (rb"subvolumes? or snapshots? that no folder leads to: .*",) * 2,
     (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
     (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
 ]
 WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
-JUDGED = rb"(?m)^bcw: (?:not read|not verified|not finished|note: the last|the image is) ?.*$"  # what both say in the same words
+JUDGED = rb"(?m)^bcw: (?:not read|not verified|not finished|not reached|note: the last|the image is) ?.*$"  # what both say in the same words
 PAST_LIMIT = rb"(?m)^bcw: too large: (.*): \d+ bytes, more than "
-MORE = re.compile(rb"bcw: not (?:read|verified|finished): more, only counted from here on\r?$")
+MORE = re.compile(rb"bcw: not (?:read|verified|finished|reached): more, only counted from here on\r?$")
 
 
 def whole_files(a):
@@ -604,7 +605,7 @@ def disagreement(export, check):
     if large:  # the check has read them: they are of any kind, and named if they are not whole
         want, got = [sum(want[:5]) + large], [sum(got[:5])]
         left_out = tuple(b"bcw: not %s: %s: " % (kind, path) for path in re.findall(PAST_LIMIT, export.stderr)
-                         for kind in (b"read", b"verified", b"finished"))
+                         for kind in (b"read", b"verified", b"finished", b"reached"))
         says = [line for line in says if not line.startswith(left_out)]
         if any(map(MORE.match, said + says)):  # with them it comes to the most lines sooner
             says = said
@@ -1208,7 +1209,7 @@ def list_of(a):
     """The sha256 of the list that bcw's answer @a must have written: every line that names an unread entry or one that was being
     changed, then those that cannot be verified, those past the output limit, then the symlinks and special files. For at
     most 100 of each, as past that stderr names no more."""
-    return sha(b"".join(line + b"\n" for kind in (rb"not (?:read|finished)", rb"not verified", rb"too large", rb"not supported")
+    return sha(b"".join(line + b"\n" for kind in (rb"not (?:read|finished|reached)", rb"not verified", rb"too large", rb"not supported")
                         for line in re.findall(rb"(?m)^bcw: (%s: .*?)\r?$" % kind, a.stderr)))
 
 
@@ -1635,6 +1636,35 @@ def check_unchecked(t, p, scratch):
     return good
 
 
+LONE = b"snaps/s1"  # a snapshot of DAMAGED_BASE
+
+
+def check_unreached(t, img, p, scratch):
+    """A copy of the image @img of DAMAGED_BASE without the entry of its directory that leads to the snapshot LONE, which is
+    still there: said by every command, with exit 6, and all else is as it was."""
+    base, copy = p.native(EXPORT, [img], out=os.path.join(scratch, "base")), os.path.join(scratch, "unreached.img")
+    entry = re.search(rb"(?m) type dirent (\S+) len .*: %s -> \d+ -> (\d+) type subvol" % os.path.basename(LONE),
+                      p.oracle(["list", "-b", "dirents", IMGS], [img]).stdout)
+    if not t.check(entry, "unreached: no entry leads to %r" % LONE):
+        return False
+    shutil.copyfile(img, copy)
+    at, number = entry[1].replace(b"U32_MAX", b"4294967295").decode(), entry[2]
+    made = p.oracle(["kvdb", "--rw", "-c", "set -r dirents %s deleted" % at, IMGS], [copy])
+    good = t.check(made.returncode == 0, "unreached: kvdb: exit %d: %s" % (made.returncode, made.stderr[-300:]))
+    said = b"bcw: not reached: subvolume %s: no folder leads to it" % number
+    rest = {f: s for f, s in base.files.items() if not f.startswith(LONE + b"/")}
+    lines = [line.replace(b"/" + LONE, b"(no folder leads to it)") for line in subvolumes_golden(DAMAGED_BASE).splitlines()]
+    for args in (EXPORT, LIST, SUBVOLUMES):
+        for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+            right = {"export": a.files == {**rest, SKIPPED: list_of(a)}, "list": LONE + b"/" not in a.stdout and b"snaps/s2/" in a.stdout,
+                     "subvolumes": a.stdout.splitlines() == lines}[args[0]]
+            good &= t.check(a.returncode == Exit.READ and right and a.stderr.count(said) == 1 and b"ENOENT" not in a.stdout + a.stderr,
+                            "unreached: %s: %s: exit %d, want %d; the rest %s: %s"
+                            % (asked(args), who, a.returncode, Exit.READ, "right" if right else "wrong", a.stderr[-300:]))
+    print("%-14s %s" % ("unreached", ok(good)))
+    return good
+
+
 OLDER = rb": files may be missing, or be an older version\."
 NO_DISK = (rb"(?s)\nbcw: Export finished, but a disk of this file system is missing \(1 of 2 given\)" + OLDER + rb"\n.*"
            rb"\nGive all its image files together, joined by `[:;]`\. Then export again into an empty folder\.\r?\n\Z")
@@ -1763,7 +1793,7 @@ def check_losses(t, built, p, work, fixture=None):
     there if a row that needs it was built."""
     def own(check):
         return lambda t, img, p, scratch: check(t, p, scratch)
-    checks = [(DAMAGED_BASE, check_lost), (DAMAGED_BASE, check_rescue),
+    checks = [(DAMAGED_BASE, check_lost), (DAMAGED_BASE, check_rescue), (DAMAGED_BASE, check_unreached),
               *((row, functools.partial(check_parts, row=row)) for row in PARTS),
               ("v1.40-plain", check_counts), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
               ("unclean", check_journal),

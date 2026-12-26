@@ -56,6 +56,7 @@ pub struct TestTree {
     nodes: HashMap<u64, Node>,
     next: u64,
     damaged: bool,
+    unreached: Vec<SubvolInum>,
     disk_missing: bool,
     reads: Cell<u64>,
     /// What cuts() says, if not the truth.
@@ -72,6 +73,7 @@ impl TestTree {
             nodes: HashMap::from([(SubvolInum::ROOT.inum, root)]),
             next: SubvolInum::ROOT.inum + 1,
             damaged: false,
+            unreached: Vec::new(),
             disk_missing: false,
             reads: Cell::new(0),
             cuts: None,
@@ -223,6 +225,21 @@ impl TestTree {
         self
     }
 
+    /// It says that no folder leads to subvolume 2, 3 and so on, and to @found, which one
+    /// does.
+    pub fn unreached(mut self, lost: u32, found: &str) -> Self {
+        let root = |n| SubvolInum {
+            subvol: 2 + n,
+            inum: SubvolInum::ROOT.inum,
+        };
+        let found = SubvolInum {
+            inum: self.find(found),
+            ..SubvolInum::ROOT
+        };
+        self.unreached = (0..lost).map(root).chain([found]).collect();
+        self
+    }
+
     /// Not all its disks were given.
     pub fn without_a_disk(mut self) -> Self {
         self.disk_missing = true;
@@ -326,6 +343,10 @@ impl Tree for TestTree {
 
     fn damaged(&self) -> bool {
         self.damaged
+    }
+
+    fn unreached(&self) -> Result<Vec<SubvolInum>> {
+        Ok(self.unreached.clone())
     }
 
     fn disk_missing(&self) -> bool {

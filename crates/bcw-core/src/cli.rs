@@ -56,9 +56,9 @@ check tells what export would skip and copies nothing: it reads each file, and t
 part of the index that leads to it, and ends with how many are whole, damaged, or
 cannot be verified. It names those that are not whole as export does; --list FILE
 makes a new file with all of them (empty if there are none). All subvolumes and
-snapshots are read: a file that is in several counts, and is read, once in each. It
-does not check free space, second copies, what no file leads to, or whether what a
-symlink points to is there. It
+snapshots are read: a file that is in several counts, and is read, once in each. One
+that no folder leads to is named, but cannot be read. It does not check free space,
+second copies, what no file leads to, or whether what a symlink points to is there. It
 writes nothing else, so names that Windows cannot hold and large files do not stop it.
 A folder whose path is longer than Windows can hold is not entered, and that is said.
 

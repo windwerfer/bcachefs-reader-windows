@@ -168,3 +168,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-26 bcw: a file that was being cut when the disk was unplugged is given as Linux finishes it, no longer called damaged; one whose data was being moved is `not finished`, exit 6 (second review, 5).
 - 2026-12-26 bcw: a file whose inode counts other sectors than its extents hold is damaged on any image (owner, 2026-12-26); with it a verdict no longer depends on the order of reading (second review, 2).
 - 2026-12-26 bcw: with a disk missing every command ends with exit 6 and says that files may be missing or be an older version (second review, 3; it replaces the note and exit 0 of 2026-12-25).
+- 2026-12-26 bcw: a snapshot or subvolume that no folder leads to is named and ends with exit 6, and `subvolumes` says it in words (second review, 4).

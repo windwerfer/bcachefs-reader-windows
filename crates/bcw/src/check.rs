@@ -110,6 +110,7 @@ mod tests {
             "bcw: not read: ",
             "bcw: not verified: ",
             "bcw: not finished: ",
+            "bcw: not reached: ",
         ];
         let lines = said.lines();
         lines
@@ -199,6 +200,7 @@ mod tests {
             new().file_cut("a", b"1", 0).without_a_disk(),
             new().file("a", LARGE).moved("a"),
             new().file("a", b"1").moved("a").unverified("a"),
+            new().dir("d").unreached(2, "d"),
             new().cut_dir(""),
         ];
         for (n, img) in trees.iter().enumerate() {
@@ -283,6 +285,21 @@ mod tests {
             ),
             "{said}"
         );
+    }
+
+    #[test]
+    fn r1_a_snapshot_that_no_folder_leads_to_is_said() {
+        let named =
+            "bcw: not reached: subvolume 2: no folder leads to it, so nothing in it is given\n";
+        let (code, said) = checked(&TestTree::new().dir("d").file("d/a", b"1").unreached(1, "d"));
+        assert_eq!(code, 6);
+        assert!(said.starts_with(named), "{said}");
+        assert!(said.contains(
+            "\nbcw: Check finished: damage was found.\n  1 file whole\n  1 subvolume or snapshot \
+             that no folder leads to: nothing in it was read\n"
+        ), "{said}");
+        // nothing but it
+        assert_eq!(checked(&TestTree::new().dir("d").unreached(1, "d")).0, 6);
     }
 
     #[test]

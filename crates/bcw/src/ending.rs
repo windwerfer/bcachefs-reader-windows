@@ -36,6 +36,8 @@ pub struct Ending {
     pub unfinished_parts: u64,
     /// Directories that could not be read to their end.
     pub folders: u64,
+    /// Subvolumes that no folder leads to.
+    pub unreached: u64,
     /// What the target did not take, or not as it should.
     pub unwritten: u64,
     /// The name of the list of all that is not there, or why there is none.
@@ -72,7 +74,7 @@ fn lines(kinds: impl IntoIterator<Item = Kind>, text: &mut String) {
 
 impl Ending {
     fn any_damage(&self) -> bool {
-        self.damaged + self.unverified + self.folders != 0
+        self.damaged + self.unverified + self.folders + self.unreached != 0
     }
 
     fn any_lost(&self) -> bool {
@@ -337,12 +339,17 @@ impl Ending {
         ]
     }
 
-    fn other_kinds(&self) -> [Kind; 2] {
+    fn other_kinds(&self) -> [Kind; 3] {
         [
             (
                 self.folders,
                 "folder that may hold more files than were found",
                 "folders that may hold more files than were found",
+            ),
+            (
+                self.unreached,
+                "subvolume or snapshot that no folder leads to: nothing in it was read",
+                "subvolumes or snapshots that no folder leads to: nothing in them was read",
             ),
             (
                 self.unwritten,

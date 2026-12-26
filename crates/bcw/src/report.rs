@@ -37,6 +37,8 @@ pub struct Report<'a> {
     unfinished: u64,
     unfinished_parts: u64,
     unwritten: u64,
+    /// Subvolumes that no folder leads to.
+    unreached: u64,
     /// Files past the output limit.
     too_large: u64,
     unsupported: u64,
@@ -162,6 +164,7 @@ impl<'a> Report<'a> {
             unfinished: 0,
             unfinished_parts: 0,
             unwritten: 0,
+            unreached: 0,
             too_large: 0,
             unsupported: 0,
             check: false,
@@ -218,6 +221,14 @@ impl<'a> Report<'a> {
     pub fn unread_folder(&mut self, path: &str, why: impl Display) {
         self.folders += 1;
         self.unread(path, why);
+    }
+
+    /// No folder leads to subvolume @id, which holds files.
+    pub fn unreached(&mut self, id: u32) {
+        self.unreached += 1;
+        let which = format!("subvolume {id}");
+        let why = "no folder leads to it, so nothing in it is given";
+        self.name("not reached", self.unreached, &which, why, LOST);
     }
 
     /// @path of the image was not written to the host, or not whole.
@@ -337,6 +348,7 @@ impl<'a> Report<'a> {
             parts: self.parts,
             folders: self.folders,
             unwritten: self.unwritten,
+            unreached: self.unreached,
             check: self.check,
             too_long: self.too_long,
             hard_links: self.hard_links,
@@ -346,7 +358,7 @@ impl<'a> Report<'a> {
 
     /// Whether something of the image could not be read, or not be trusted.
     pub fn any_unread(&self) -> bool {
-        self.unread + self.unverified + self.unfinished + self.too_large != 0
+        self.unread + self.unverified + self.unfinished + self.unreached + self.too_large != 0
     }
 
     /// What reading @path gave; an entry the image does not give is noted, for
@@ -397,6 +409,12 @@ impl<'a> Report<'a> {
                 words.push(format!(
                     "not read, in all: {}. What is in an unreadable directory is not counted.",
                     self.unread
+                ));
+            }
+            if self.unreached != 0 {
+                words.push(format!(
+                    "subvolumes that no folder leads to, in all: {}. What is in them is not given.",
+                    self.unreached
                 ));
             }
             words.extend(damage.map(|d| d.to_string()));

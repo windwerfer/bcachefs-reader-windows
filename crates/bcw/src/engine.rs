@@ -338,7 +338,7 @@ impl Image {
     }
 
     /// Every subvolume, by ID, with the path of its root as upstream's
-    /// inum_to_path() finds it (a note in it when the walk up stopped).
+    /// inum_to_path() finds it. Where the walk up stopped that begins with a note.
     pub fn subvolumes(&self) -> Result<Vec<Subvol>> {
         let fs = self.fs();
         let trans = bcachefs_kernel::btree_trans!(fs);
@@ -381,7 +381,8 @@ impl Image {
                 },
                 creation_parent: v.creation_parent.get(),
                 fs_path_parent: v.fs_path_parent.get(),
-                path: path.as_bytes().to_vec(),
+                inode: root.inum,
+                path: Some(path.as_bytes().to_vec()).filter(|p| p.starts_with(b"/")),
             });
         }
         Ok(out)
@@ -540,6 +541,17 @@ impl Tree for Image {
 
     fn damaged(&self) -> bool {
         self.damage().is_some_and(|d| d.met())
+    }
+
+    fn unreached(&self) -> Result<Vec<SubvolInum>> {
+        let all = self.subvolumes()?;
+        let unreached = all.iter().filter(|s| s.is_unreached());
+        Ok(unreached
+            .map(|s| SubvolInum {
+                subvol: s.id,
+                inum: s.inode,
+            })
+            .collect())
     }
 
     fn disk_missing(&self) -> bool {

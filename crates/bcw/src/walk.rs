@@ -40,6 +40,10 @@ pub trait Tree {
     /// Whether what was read so far may be wrong: also sizes, then.
     fn damaged(&self) -> bool;
 
+    /// The roots of the subvolumes and snapshots that hold files and that, by what
+    /// they say themselves, no folder leads to.
+    fn unreached(&self) -> Result<Vec<SubvolInum>>;
+
     /// Whether one of its disks was not given: what cannot be read may be there.
     fn disk_missing(&self) -> bool;
 
@@ -191,7 +195,8 @@ fn child(img: &dyn Tree, (dir, dir_u): File<'_>, name: &[u8], path: Vec<u8>) -> 
 /// noted in @report and the walk goes on; but there is none without @top. Each
 /// directory is entered once: one reached twice is damage, not a reason to loop.
 /// The paths of deep ones would take memory by the square of the depth, so the
-/// walk ends where Windows' paths do. The paths of the entries that could not be
+/// walk ends where Windows' paths do. A subvolume that a walk of all does not come to
+/// is noted too. The paths of the entries that could not be
 /// read are given back.
 pub fn walk(
     img: &dyn Tree,
@@ -207,7 +212,8 @@ pub fn walk(
     while let Some((dir_path, dir, dir_u)) = stack.pop() {
         let (entries, read) = img.readdir(dir, &dir_u);
         if dir_path.is_empty() && entries.is_empty() {
-            return read.map(|()| unread).map_err(|e| of(at, e));
+            read.map_err(|e| of(at, e))?;
+            break;
         }
         report.past_unread(&below(at, &dir_path), read, true)?;
         let mut subdirs = Vec::new();
@@ -246,6 +252,13 @@ pub fn walk(
             }
         }
         stack.extend(subdirs.into_iter().rev());
+    }
+    if recursive && at.is_empty() {
+        let lost = img.unreached().map(|roots| {
+            let lost = roots.iter().filter(|r| !seen.contains(&(r.subvol, r.inum)));
+            lost.for_each(|r| report.unreached(r.subvol));
+        });
+        report.past_unread("/", lost, true)?;
     }
     Ok(unread)
 }

@@ -120,10 +120,21 @@ pub struct Subvol {
     pub creation_parent: u32,
     /// The subvolume its dirent lives in; 0 for the first.
     pub fs_path_parent: u32,
-    pub path: Vec<u8>,
+    /// Its root's inode number.
+    pub inode: u64,
+    /// None if no folder leads to it: usual for one that is not live.
+    pub path: Option<Vec<u8>>,
 }
 
+/// What stands in place of a path; one begins with a slash.
+const NO_PATH: &str = "(no folder leads to it)";
+
 impl Subvol {
+    /// Whether it holds files that cannot be reached: one that is deleted holds none.
+    pub fn is_unreached(&self) -> bool {
+        self.path.is_none() && self.state == SubvolState::Live
+    }
+
     pub fn line(&self) -> String {
         let state = match self.state {
             SubvolState::Live => None,
@@ -149,7 +160,7 @@ impl Subvol {
             },
             self.creation_parent,
             self.fs_path_parent,
-            escape(&self.path)
+            self.path.as_ref().map_or(NO_PATH.into(), |p| escape(p))
         )
     }
 }
@@ -223,7 +234,8 @@ mod tests {
             state: SubvolState::Live,
             creation_parent: 0,
             fs_path_parent: 0,
-            path: b"/".to_vec(),
+            inode: 4096,
+            path: Some(b"/".to_vec()),
         };
         assert_eq!(s.line(), "1 - 0 0 /");
         s = Subvol {
@@ -232,7 +244,8 @@ mod tests {
             snapshot: true,
             creation_parent: 1,
             fs_path_parent: 1,
-            path: b"/snaps/s 1\\\n".to_vec(),
+            inode: 4096,
+            path: Some(b"/snaps/s 1\\\n".to_vec()),
             ..s
         };
         assert_eq!(s.line(), "4 ro,snapshot 1 1 /snaps/s 1\\\\\\x0a");
@@ -248,6 +261,12 @@ mod tests {
             };
             assert_eq!(t.line().split(' ').nth(1), Some(flags));
         }
+        assert!(!s.is_unreached());
+        s.path = None;
+        assert_eq!(s.line(), "4 ro,snapshot 1 1 (no folder leads to it)");
+        assert!(s.is_unreached());
+        s.state = SubvolState::Unlinked;
+        assert!(!s.is_unreached(), "it is being deleted");
     }
 
     #[test]

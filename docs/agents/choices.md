@@ -336,3 +336,5 @@ Entry shape:
 - 2026-12-26, session join: supersedes the entry of 2026-12-25 on a disk that was not given: exit 6 in every command, also if all could be read, with the words that files may be missing or be
   an older version (R1, as the manager decided). A mirror's disk that was left out for a while gave old files with exit 0. No file is called damaged for it. `show-super` too, though what it prints is right:
   one rule for all commands.
+- 2026-12-26, session join: a live subvolume or snapshot that no folder leads to is `not reached`, exit 6, in `check`, `export` and `list -R` of the whole image and in `subvolumes`, which prints `(no folder
+  leads to it)` in place of a path. Counted as damage: `fsck` repairs it, and no power cut leaves it.

@@ -121,9 +121,12 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         Command::Check { source, path, list } => reading(&source, err, |img, report| {
             check(img, &create, &path, list.as_deref(), report)
         }),
-        Command::Subvolumes { source } => reading(&source, err, |img, _| {
+        Command::Subvolumes { source } => reading(&source, err, |img, report| {
             for s in img.subvolumes()? {
                 write_out(out, format!("{}\n", s.line()).as_bytes())?;
+                if s.is_unreached() {
+                    report.unreached(s.id);
+                }
             }
             Ok(())
         }),
