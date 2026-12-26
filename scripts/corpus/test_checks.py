@@ -408,6 +408,7 @@ class CmdCheck(unittest.TestCase):
                     mock.patch.object(corpus, "check_unfinished", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_repaired", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unchecked", lambda *a: True), \
+                    mock.patch.object(corpus, "check_links", lambda *a: True), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 code = corpus.cmd_check(work, "oracle", "native", "bcw.exe", results, "", "fixture",
                                         profile=corpus.SUBSET)
@@ -1158,7 +1159,7 @@ class Own(unittest.TestCase):
     WHOLE = {b"data": corpus.sha(corpus.own_data("data")), b"small": corpus.sha(corpus.own_data("small")), b"empty": "e", b"hole": "h"}
 
     def check(self, check, reader):
-        def format_own(oracle, scratch, options, images, names=()):
+        def format_own(oracle, scratch, options, images, names=(), linked=False):
             self.options = options
             imgs = [os.path.join(scratch, i) for i in images]
             for img in imgs:
@@ -1227,6 +1228,56 @@ class Own(unittest.TestCase):
         self.assertEqual(self.check(corpus.check_one_disk, self.one_disk(code=0)), 12, "nor that more may be on it")
 
 
+class Links(unittest.TestCase):
+    """The filesystem with a symlink and a file of two names: an image that holds what kvdb was to change."""
+    DATA = corpus.own_data("small")
+    NAMES = b"".join(b"u64s 7 type dirent 4096:1:U32_MAX len 0 ver 0  : %s -> %d type x\n" % n
+                     for n in ((b"small", 7), (b"hard", 7), (b"soft", 8)))
+
+    def reader(self, blind=(), cat=6):
+        """bcw; or one that does not see what is wrong with the names @blind, or ends `cat` with exit @cat."""
+        def read(args, imgs, key=b"", timeout=600, **places):
+            with open(imgs[0], "rb") as f:
+                text = f.read().decode()
+            whole = {b"empty": "e", b"hole": "h", b"small": corpus.sha(self.DATA), b"hard": corpus.sha(self.DATA)}
+            bad = [] if not text else [b"soft"] if " 0:8:" in text else [b"small", b"hard"]
+            seen = [n for n in bad if n not in blind]
+            err = not_read(*seen) + b"  (list: %s)\n" % LIST
+            if args[0] == "list":
+                return answer(0 if "sectors" in text else 6, b"")
+            if args[0] == "cat":
+                return answer(corpus.Exit.USAGE if "size" in text else cat, self.DATA if "sectors" in text else b"")
+            files = {f: s for f, s in whole.items() if f not in seen}
+            if args == corpus.RESCUE and "sectors" in text:
+                files.update((f + b".incomplete", whole[f]) for f in seen)
+            return answer(6 if seen else 0, err=err, files={**files, LIST: "l"} if bad else files)
+        return read
+
+    def check(self, windows):
+        def oracle(args, imgs, key=b"", timeout=600, **places):
+            if args[0] == "kvdb":
+                with open(imgs[0], "w") as f:
+                    f.write(args[3])
+            return answer(0, self.NAMES)
+
+        def format_own(oracle, scratch, options, images, names=(), linked=False):
+            self.assertTrue(linked)
+            open(os.path.join(scratch, images[0]), "w").close()
+            return [os.path.join(scratch, images[0])]
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(corpus, "format_own", format_own), \
+                contextlib.redirect_stdout(io.StringIO()):
+            good = corpus.check_links(t, corpus.Programs(oracle, self.reader(), windows, False), d)
+        self.assertEqual((t.checks, good), (37, not t.failures))
+        return len(t.failures)
+
+    def test_every_name_is_damaged(self):
+        self.assertEqual(self.check(self.reader()), 0)
+        self.assertEqual(self.check(self.reader(blind=[b"hard"])), 4, "one name of two")
+        self.assertEqual(self.check(self.reader(blind=[b"soft"])), 4)
+        self.assertEqual(self.check(self.reader(cat=0)), 3)
+
+
 class Losses(unittest.TestCase):
     """That cmd_check runs the checks of lost data, on the rows that were built."""
     def run_check(self, rows, blocked=(), passes=True):
@@ -1252,6 +1303,7 @@ class Losses(unittest.TestCase):
                     mock.patch.object(corpus, "check_parts", fake("parts")), \
                     mock.patch.object(corpus, "check_counts", fake("counts")), \
                     mock.patch.object(corpus, "check_order", fake("order")), \
+                    mock.patch.object(corpus, "check_links", fake("links")), \
                     mock.patch.object(corpus, "check_unreached", fake("unreached")), \
                     mock.patch.object(corpus, "check_unfinished", fake("unfinished")), \
                     mock.patch.object(corpus, "check_repaired", fake("repaired")), \
@@ -1268,12 +1320,12 @@ class Losses(unittest.TestCase):
 
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
-        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "one disk",
+        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
                  "unplugged"]
-        self.assertEqual(self.run_check(rows), (every, 0, "15"))
+        self.assertEqual(self.run_check(rows), (every, 0, "16"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-1], 0, "11"))
-        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "unfinished", "repaired", "unchecked"], 0, "5"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-1], 0, "12"))
+        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "unfinished", "repaired", "unchecked", "links"], 0, "6"))
 
 
 class BtiCalls(unittest.TestCase):

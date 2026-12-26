@@ -1588,14 +1588,18 @@ def own_data(name):
     return random.Random("own " + name).randbytes(OWN[name])
 
 
-def format_own(oracle, scratch, options, images, names=tuple(OWN)):
-    """New @images in @scratch, one filesystem formatted with @options that holds the files @names of OWN and "hole"; their paths."""
+def format_own(oracle, scratch, options, images, names=tuple(OWN), linked=False):
+    """New @images in @scratch, one filesystem formatted with @options that holds the files @names of OWN and "hole"; their paths.
+    If @linked, "small" has a second name, "hard", and "soft" is a symlink to it."""
     src, imgs = os.path.join(scratch, "own"), [os.path.join(scratch, i) for i in images]
     shutil.rmtree(src, ignore_errors=True)
     os.mkdir(src)
     for name in names:
         with open(os.path.join(src, name), "wb") as f:
             f.write(own_data(name))
+    if linked:
+        os.link(os.path.join(src, "small"), os.path.join(src, "hard"))
+        os.symlink("small", os.path.join(src, "soft"))
     for path, size in [(os.path.join(src, "hole"), HOLE), *((i, 64 << 20) for i in imgs)]:
         with open(path, "wb") as f:
             f.truncate(size)
@@ -1634,6 +1638,49 @@ def check_unchecked(t, p, scratch):
                                 "unchecked: %s: %s: %s: exit %d, want 0; %d places changed: %s"
                                 % (options, what, who, a.returncode, changed, a.stderr[-300:]))
     print("%-14s %s" % ("unchecked", ok(good)))
+    return good
+
+
+# What check_links() changes: (what is wrong; the inode of which name, and what kvdb is to make of it; the names that are damaged
+# then; what a rescue saves; whether the file can still be read)
+FIFO, FILE = 0o010644, 0o100644
+FLAWS = [
+    ("a symlink's size cut", "soft", "bi_size=2", {b"soft"}, False),
+    ("a symlink that its inode calls a file", "soft", "bi_mode=%d" % FILE, {b"soft"}, False),
+    ("a file with two names that counts too much", "small", "bi_sectors=26", {b"small", b"hard"}, True),
+    ("a file with two names that its inode calls a pipe", "small", "bi_mode=%d" % FIFO, {b"small", b"hard"}, False),
+]
+
+
+def check_links(t, p, scratch):
+    """A filesystem with a symlink and a file of two names, one inode of it damaged: every name of it is damaged, and not
+    given; `list -R` leaves out what it cannot show, and `cat` of a damaged file does not end well."""
+    img, = format_own(p.oracle, scratch, [], ["links.img"], ("empty", "small"), linked=True)
+    copy, base = os.path.join(scratch, "flaw.img"), p.native(EXPORT, [img], out=img + ".base")
+    names = p.oracle(["list", "-b", "dirents", IMGS], [img]).stdout
+    good = t.check(base.returncode == 0 and base.files.get(b"hard") == base.files.get(b"small") == sha(own_data("small")),
+                   "links: not the filesystem wanted: %s" % base.stderr[-300:])
+    for what, name, change, bad, readable in FLAWS:
+        inum = int(re.search(rb" : %s -> (\d+) type " % name.encode(), names)[1])
+        shutil.copyfile(img, copy)
+        made = p.oracle(["kvdb", "--rw", "-c", "update inodes 0:%d:U32_MAX %s" % (inum, change), IMGS], [copy])
+        good &= t.check(made.returncode == 0, "links: %s: kvdb: exit %d: %s" % (what, made.returncode, made.stderr[-300:]))
+        rest = {f: s for f, s in base.files.items() if f not in bad}
+        saved = {f + b".incomplete": base.files[f] for f in bad if readable}
+        for args in (EXPORT, RESCUE, LIST, ["cat", IMGS, name]):
+            for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+                if args[0] == "export":
+                    kept = {f: s for f, s in a.files.items() if f.endswith(b".incomplete")}
+                    right = {f: s for f, s in a.files.items() if f not in kept and not is_list(a, f)} == rest and all(named(a, f) for f in bad)
+                    right &= not kept if args == EXPORT else not readable or kept == saved
+                else:
+                    right = args == LIST or not readable or a.sha == sha(own_data("small"))
+                code = 0 if args == LIST and readable else Exit.READ
+                if args[0] == "cat" and change == "bi_size=2":
+                    code = Exit.USAGE  # it is a symlink all the same
+                good &= t.check(a.returncode == code and right, "links: %s: %s: %s: exit %d, want %d; the files %s: %s"
+                                % (what, asked(args), who, a.returncode, code, "right" if right else "wrong", a.stderr[-300:]))
+    print("%-14s %s" % ("links", ok(good)))
     return good
 
 
@@ -1798,7 +1845,8 @@ def check_losses(t, built, p, work, fixture=None):
               *((row, functools.partial(check_parts, row=row)) for row in PARTS),
               ("v1.40-plain", check_counts), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
               ("unclean", check_journal),
-              ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("multi-2dev", own(check_one_disk)),
+              ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("v1.40-plain", own(check_links)),
+              ("multi-2dev", own(check_one_disk)),
               (DAMAGED_BASE, own(functools.partial(check_unplugged, fixture=fixture)))]
     passed = 0
     for row, check in checks:

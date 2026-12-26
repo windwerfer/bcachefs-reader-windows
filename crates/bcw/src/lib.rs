@@ -30,6 +30,7 @@ use bcw_core::listing::{Entry, Kind};
 use check::check;
 use engine::Image;
 use export::{How, export};
+use lost::Lost;
 use out::create;
 use report::Report;
 use std::ffi::OsString;
@@ -218,7 +219,16 @@ fn cat(img: &dyn Tree, path: &[Vec<u8>], max_output: u64, out: &mut dyn Write) -
         Kind::File => {
             let advice = advice(img.damaged(), "this size may be wrong; if it looks right");
             within_limit(&shown(path), bi.bi_size, max_output, &advice)?;
-            img.read_file((inum, &bi), &mut |d| write_out(out, d))
+            img.read_file((inum, &bi), &mut |d| write_out(out, d))?;
+            let lost = Lost {
+                evidence: img.evidence((inum, &bi)),
+                disk_missing: img.disk_missing(),
+                ..Lost::default()
+            };
+            match lost.any() {
+                true => Err(of(path, Error::new(Class::Read, lost.skipped()))),
+                false => Ok(()),
+            }
         }
         k => Err(Error::new(
             Class::Usage,
@@ -373,17 +383,26 @@ mod tests {
 
     #[test]
     fn output_over_the_limit_is_refused() {
-        let img = TestTree::new().file("f", b"12345678901");
+        let img = || TestTree::new().file("f", b"12345678901");
         let cat = |img: &TestTree, max| cat(img, &[b"f".to_vec()], max, &mut Vec::new());
-        assert_eq!(cat(&img, 11), Ok(()));
-        let e = cat(&img, 10).unwrap_err();
+        assert_eq!(cat(&img(), 11), Ok(()));
+        let e = cat(&img(), 10).unwrap_err();
         assert_eq!(e.class, Class::TooBig);
         assert!(
             e.msg
                 .ends_with("(raise it with --max-output BYTES, or --no-limit)")
         );
 
-        let e = cat(&img.damaged(), 10).unwrap_err();
+        for img in [
+            img().doubtful("f", 1),
+            img().unverified("f"),
+            img().moved("f"),
+        ] {
+            let e = cat(&img, 11).unwrap_err();
+            assert_eq!(e.class, Class::Read);
+            assert!(e.msg.starts_with("/f: "), "{e}");
+        }
+        let e = cat(&img().damaged(), 10).unwrap_err();
         assert_eq!(e.class, Class::TooBig);
         assert!(
             e.msg

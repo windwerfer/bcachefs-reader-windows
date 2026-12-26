@@ -340,3 +340,5 @@ Entry shape:
   leads to it)` in place of a path. Counted as damage: `fsck` repairs it, and no power cut leaves it.
 - 2026-12-26, session join: supersedes the entry of 2026-12-25 on a folder whose path is longer than Windows can hold: `check` ends with exit 6 too, as `export` and `list -R` do, for its answer is not
   complete (R1). Not 7, which is a name that ends an export before it writes. None of them calls it damage or advises to rescue files for it.
+- 2026-12-26, session join: a symlink whose size does not fit its stored target is damaged, though `fsck` says nothing: the size is the length of the target (or one more, its NUL), and Linux shows a wrong
+  target then. `cat` of a file that `check` calls damaged, not verified or not finished gives what it can read, names the reason and ends with exit 6.

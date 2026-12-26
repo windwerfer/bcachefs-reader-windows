@@ -636,17 +636,12 @@ impl Tree for Image {
     }
 
     /// A symlink's target: its data up to the first NUL, as fusemount's
-    /// readlink().
+    /// readlink(). All that any target can have is read, not only its size, which
+    /// may be what is wrong.
     fn readlink(&self, inum: SubvolInum, bi: &InodeUnpacked) -> Result<Vec<u8>> {
         check_symlink_size(bi.bi_size)?;
-        let mut out = Vec::new();
-        self.read_file((inum, bi), &mut |d| {
-            out.extend_from_slice(d);
-            Ok(())
-        })?;
-        let end = out.iter().position(|&b| b == 0).unwrap_or(out.len());
-        out.truncate(end);
-        Ok(out)
+        let data = self.read((inum, bi), 0..SYMLINK_MAX)?;
+        symlink_target(data, bi.bi_size)
     }
 
     /// Seconds and nanoseconds of @t, an inode time in the filesystem's units.
@@ -654,6 +649,21 @@ impl Tree for Image {
         let ts = self.fs().time_to_timespec(t as i64);
         (ts.tv_sec, ts.tv_nsec as u32)
     }
+}
+
+/// The target in @data, the first bytes of a symlink of @size bytes. Its size is the
+/// target's, or counts a NUL at its end; what is after it is zeroes.
+fn symlink_target(mut data: Vec<u8>, size: u64) -> Result<Vec<u8>> {
+    let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+    data.truncate(end);
+    let len = end as u64;
+    if size == len || size == len + 1 {
+        return Ok(data);
+    }
+    Err(Error::new(
+        Class::Read,
+        format!("its inode counts {size} bytes of a symlink's target, and {len} were found"),
+    ))
 }
 
 fn check_symlink_size(size: u64) -> Result<()> {
@@ -762,6 +772,19 @@ mod tests {
     #[test]
     fn a_symlink_longer_than_any_target_is_refused() {
         assert!(check_symlink_size(0).is_ok());
+        let target = |data: &[u8], size| symlink_target(data.to_vec(), size).ok();
+        for size in [2, 3] {
+            assert_eq!(target(b"ab\0\0", size).unwrap(), b"ab");
+        }
+        assert_eq!(target(b"abcd", 4).unwrap(), b"abcd");
+        for (data, size) in [
+            (b"abcd", 2),
+            (b"ab\0\0", 1),
+            (b"ab\0\0", 4),
+            (b"\0\0\0\0", 4),
+        ] {
+            assert_eq!(target(data, size), None, "{data:?}, {size}");
+        }
         assert!(check_symlink_size(SYMLINK_MAX).is_ok());
         assert_eq!(
             check_symlink_size(SYMLINK_MAX + 1).unwrap_err().class,

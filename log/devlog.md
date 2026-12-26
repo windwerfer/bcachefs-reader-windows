@@ -170,3 +170,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-26 bcw: with a disk missing every command ends with exit 6 and says that files may be missing or be an older version (second review, 3; it replaces the note and exit 0 of 2026-12-25).
 - 2026-12-26 bcw: a snapshot or subvolume that no folder leads to is named and ends with exit 6, and `subvolumes` says it in words (second review, 4).
 - 2026-12-26 bcw: a check that left out a folder, its path being too long for Windows, ends with exit 6, without calling it damage; an export no longer does that either (second review, 6).
+- 2026-12-26 bcw: a symlink whose size was cut is damaged, and `cat` of a file that `check` would not call whole ends with exit 6 (second review, 7). `corpus.py check` has a part `links`.
