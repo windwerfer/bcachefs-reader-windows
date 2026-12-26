@@ -1193,8 +1193,11 @@ def format_early(oracle, img):
 
 
 def journal_only(img):
+    """Which of the btrees every filesystem needs are in the journal alone; none before the filesystem was first started: a
+    reader makes a new one of it then, and has nothing to say."""
     with open(img, "rb") as f:
-        return sorted(NEEDED[b] for b in damage.unwritten(f.read(JOURNAL_END)) if b in NEEDED)
+        data = f.read(JOURNAL_END)
+    return sorted(NEEDED[b] for b in damage.unwritten(data) if b in NEEDED) if damage.initialized(data) else []
 
 
 JOURNAL_END = 4 << 20  # past the first journal entries of a new 64 MiB image

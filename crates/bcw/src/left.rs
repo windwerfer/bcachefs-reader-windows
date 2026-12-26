@@ -48,6 +48,14 @@ pub fn last_mount(devs: &[CString], opts: &OptsGiven) -> Option<u64> {
     usable(&times?, now())
 }
 
+/// Whether the filesystem on @devs was formatted, but never mounted: it was not
+/// shut down, but there is nothing on it to lose. The open makes it whole in memory.
+pub fn never_used(devs: &[CString], opts: &OptsGiven) -> bool {
+    devs.iter().all(|d| {
+        read_super_silent(d, &mut opts.clone()).is_ok_and(|handle| !handle.sb().initialized())
+    })
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

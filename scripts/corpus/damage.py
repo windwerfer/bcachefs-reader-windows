@@ -240,6 +240,11 @@ def members(image, at, end):
     return range(at + MEMBERS, end - size + 1, size)
 
 
+def initialized(image):
+    """Whether the filesystem of @image was ever started, by its first superblock: its format alone does not do it."""
+    return bool(struct.unpack_from("<Q", image, SB_OFFSET + superblock.SB_FLAGS0)[0] & 1)
+
+
 def last_mount(image):
     """When the filesystem of @image was last mounted, by its first superblock: seconds since 1970, 0 if never."""
     o = superblock.offsets(image)[0]

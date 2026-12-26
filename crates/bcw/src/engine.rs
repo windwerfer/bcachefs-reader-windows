@@ -5,7 +5,7 @@
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices, without_a_device};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
-use crate::left::{LastUse, Left, last_mount};
+use crate::left::{LastUse, Left, last_mount, never_used};
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
 use crate::{host, origin, unlock};
@@ -189,7 +189,10 @@ impl Image {
 
     /// How its last use ended, and when that began.
     pub fn last_use(&self) -> LastUse {
-        let left = self.watch.left();
+        let mut left = self.watch.left();
+        if left != Left::ShutDown && never_used(&self.devs, &read_only_opts()) {
+            left = Left::ShutDown;
+        }
         let mounted = (left != Left::ShutDown)
             .then(|| last_mount(&self.devs, &read_only_opts()))
             .flatten();

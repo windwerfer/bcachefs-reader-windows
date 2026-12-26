@@ -91,6 +91,7 @@ def journal_image(entries, size=64 << 10):
     """An image with journal entries (seq, flush, last_seq, items) a block each from 16 KiB on."""
     image = bytearray(size)
     struct.pack_into("<Q", image, 4096 + 40, UUID)
+    image[4096 + superblock.SB_FLAGS0] = 1  # initialized
     for i, (seq, flush, last_seq, held) in enumerate(entries):
         o = (4 + i) * 4096
         struct.pack_into("<QQIIIxxxxQ", image, o + damage.MAGIC, UUID ^ damage.JSET_MAGIC, seq, 0,
@@ -608,6 +609,12 @@ class CheckEarly(unittest.TestCase):
     def test_a_format_that_is_never_caught_is_an_error(self):
         with mock.patch.object(corpus, "EARLY_TRIES", 2), self.assertRaisesRegex(RuntimeError, "no format of 2"):
             self.check((None, None), Format(journal_image(LATE), ends=True))
+
+    def test_a_filesystem_never_started_will_not_do(self):
+        image = journal_image(EARLY)
+        image[4096 + superblock.SB_FLAGS0] = 0
+        with mock.patch.object(corpus, "EARLY_TRIES", 2), self.assertRaisesRegex(RuntimeError, "no format of 2"):
+            self.check((None, None), Format(image, ends=True))
 
 
 UNPLUGGED_LIST = b"".join(b"d 0755 0 1.000000000 %s\n" % path for path in sorted(corpus.FOUND))
