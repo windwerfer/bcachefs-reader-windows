@@ -19,10 +19,11 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. What 
   ends with `wineserver -k`, which kills the Wine programs of any other run. Waiting counts against the 10 minutes of a
   foreground command, so start heavy jobs in the background. Never call plain `flock` on that lock around `cargo` in a
   loaded shell: it would wait for itself.
-- **No `ulimit -v` for what starts `bcw` on Linux; look at its real memory (RSS) instead.** The engine reserves 256 MiB of address space, not memory, for each
+- **No `ulimit -v` for what starts `bcw` or the engine on Linux; look at its real memory (RSS) instead.** The engine reserves 256 MiB of address space, not memory, for each
   thread, and aborts if it cannot ("chunk reserve failed", exit 134 or -6). With 4000000 that is at the start. With 16000000 it comes now and then **after the right last
   words**: closing a filesystem starts up to 60 threads for a moment, most of them `bcachefs_rcu_free`. `check` of `encrypted` on 4 CPUs, 8 at once (2026-12-25): 105 of 400
   runs aborted at 16000000, all after their last words, 0 of 400 without a limit; `export` does it too. If a limit must be, give it 2 CPUs as well (`taskset -c 0,1`).
+  The engine's own tests (`scripts/port-tests.sh native`) run in parallel in one program, which had 64 such threads: 16 GB is too little there (3 of 3 runs, 2026-12-25).
 - **A test that fails only because of a timeout** may just have run at low priority. Report it to the owner; do not weaken it.
 - **Two checkouts must not share a `CARGO_TARGET_DIR`:** the `xtask` binary remembers the checkout it was built in
   and then checks the wrong one. `scripts/env.sh` gives each worktree its own.
@@ -30,8 +31,6 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. What 
   with "failed to load manifest for dependency `bcachefs-kernel`". Run `scripts/apply-patches.sh` there once.
 - **Run `cargo` for `bcachefs-tools` inside that directory,** as `scripts/port-tests.sh native` does. With `--manifest-path` from elsewhere it fails with E0554,
   as `bcachefs-tools/.cargo/config.toml`, which lets three crates use unstable features, is looked for from the current directory upwards.
-- **No `ulimit -v` for `scripts/port-tests.sh native`:** its tests run in parallel in one program, which had 64 threads of 256 MiB of address space each, so 16 GB
-  is too little: SIGABRT, "chunk reserve failed" (3 of 3 runs, 2026-12-25; without the limit it passes).
 - **The corpus is used at the `CORPUS` pin,** not as `../bcachefs-test-images` happens to be. `scripts/env.sh`
   keeps a clone at the pin. `BCW_CORPUS_UNPINNED=1` is only for trying a new corpus commit before moving the pin.
 - **CI fetches the pin from GitHub.** `main` goes red if `CORPUS` names a commit of `bcachefs-test-images` that is
