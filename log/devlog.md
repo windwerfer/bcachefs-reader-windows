@@ -182,3 +182,5 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 bcw: "everything is fine" is no longer said of a state from before the last use: a whole flush of that use that is not read is exit 6, else the note says of what time the state is (fourth review, S1).
 - 2026-12-27 bcw: on a disk that was not shut down a whole newer journal flush is exit 6 also if its time is older than the last mount: the clock may have been set back (fourth review, S2).
 - 2026-12-27 bcw: export gives small files too their name only when they are whole, so a killed one leaves a `NAME.incomplete` and no short file that looks whole.
+- 2026-12-27 bcw: show-super escapes what a terminal takes as a command, in the label its line ends too; a label that is not UTF-8 no longer leaves it empty.
+- 2026-12-27 bcw: a pipe given as the image is refused at once, exit 3, where bcw waited for its other end.

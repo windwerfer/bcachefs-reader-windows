@@ -30,6 +30,7 @@ use bcachefs_kernel::posix::dirent_format::DirentTarget;
 use bcachefs_kernel::posix::inode::{self, InodeUnpacked};
 use bcachefs_kernel::posix::inode_format::InodeFlags;
 use bcachefs_kernel::posix::{dirent, namei, str_hash};
+use bcachefs_kernel::sb::io::{self, SbBuf};
 use bcachefs_kernel::snapshots::format::{Subvolume, SubvolumeState};
 use bcachefs_kernel::snapshots::subvolume::{self, SubvolInum};
 use bcachefs_kernel::util::Printbuf;
@@ -41,6 +42,7 @@ use bcachefs_kernel::util::task::{Join, WaitSync, waiter};
 use bcw_core::cli::Source;
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::{Kind, Place, Subvol, SubvolState};
+use bcw_core::names::{escape, printable};
 use std::ffi::CString;
 use std::ops::{ControlFlow, Range, RangeInclusive};
 use std::path::Path;
@@ -102,9 +104,33 @@ fn device(image: &Path) -> Result<CString> {
         .map_err(|_| Error::new(Class::Usage, "an image path with a NUL byte"))
 }
 
+/// Whether @image is a pipe, found without opening it: that waits for its other end.
+fn is_pipe(image: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    #[cfg(unix)]
+    if let Ok(m) = image.metadata() {
+        return std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type());
+    }
+    // on Windows by the name: \\.\pipe\NAME, or \\COMPUTER\pipe\NAME
+    let Some(Component::Prefix(prefix)) = image.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::DeviceNS(name)
+        | Prefix::Verbatim(name)
+        | Prefix::UNC(_, name)
+        | Prefix::VerbatimUNC(_, name) => name.eq_ignore_ascii_case("pipe"),
+        Prefix::Disk(_) | Prefix::VerbatimDisk(_) => false,
+    }
+}
+
 /// What a missing or unreadable image file looks like, before fs/ says it
 /// differently: a host error, not a damaged filesystem.
 fn check_readable(image: &Path) -> Result<()> {
+    if is_pipe(image) {
+        let why = format!("{}: a pipe, not an image file", host_shown(image));
+        return Err(Error::new(Class::HostIo, why));
+    }
     std::fs::File::open(image)
         .map(drop)
         .map_err(|e| host(host_shown(image), &e))
@@ -214,32 +240,33 @@ impl Image {
     /// list: the default fields, ext and errors.
     pub fn super_text(&self) -> Result<String> {
         use bcachefs_kernel::format::SbFieldTypes;
-        use bcachefs_kernel::sb::{SbFieldType, io};
+        use bcachefs_kernel::sb::SbFieldType;
         let fs = self.fs();
-        let mut buf = Printbuf::new();
-        buf.set_human_readable(true);
-        // upstream's src/wrappers/sb_display.rs
-        buf.tabstop_push(44);
         let fields = SbFieldTypes::ext | SbFieldType::errors;
-        let mut printed = false;
+        let mut text = String::new();
         for ca in fs.online_members() {
-            let sb = {
+            let mut sb = {
                 let lock = fs.sb_lock();
                 let Some(sb) = fs.dev_sb(&lock, &ca) else {
                     continue;
                 };
-                io::SbBuf::from_sb(sb.sb())
+                SbBuf::from_sb(sb.sb())
             };
+            let mut buf = Printbuf::new();
+            buf.set_human_readable(true);
+            // upstream's src/wrappers/sb_display.rs
+            buf.tabstop_push(44);
+            let label = unlabelled(&mut sb);
             io::sb_to_text(&mut buf, Some(fs), sb.sb().as_unvalidated(), false, fields);
-            printed = true;
+            text += &labelled(printable(buf.as_bytes()), &label);
         }
-        if !printed {
+        if text.is_empty() {
             return Err(Error::new(
                 Class::Read,
                 "no device of the filesystem is online",
             ));
         }
-        Ok(buf.to_string())
+        Ok(text)
     }
 
     /// A damaged superblock can say 0, and next_multiple_of(0) panics.
@@ -734,6 +761,24 @@ fn check_symlink_size(size: u64) -> Result<()> {
     Ok(())
 }
 
+/// The label taken out of @sb: a line end in it would make up lines of the text.
+fn unlabelled(sb: &mut SbBuf) -> Vec<u8> {
+    let label = sb.sb().label().to_vec();
+    sb.sb_mut().label.fill(0);
+    label
+}
+
+/// @text of a superblock without a label, and @label put in.
+fn labelled(text: String, label: &[u8]) -> String {
+    match label {
+        [] => text,
+        label => text.replacen(NO_LABEL, &escape(label), 1),
+    }
+}
+
+/// How upstream's text of a superblock says that it has no label.
+const NO_LABEL: &str = "(none)";
+
 /// The kind of what a directory's entry leads to @target, as the entry says it.
 fn listed_kind(target: DirentTarget) -> Option<Kind> {
     match target {
@@ -804,6 +849,54 @@ mod tests {
             "{}",
             e.msg
         );
+    }
+
+    #[test]
+    fn a_label_is_no_command_to_a_terminal_and_makes_no_line() {
+        let text = || "Label:   (none)\nOther:   (none)\n".to_owned();
+        assert_eq!(labelled(text(), b""), text());
+        assert_eq!(
+            labelled(text(), b"\x1b[2Ja\nClean: 1\xff"),
+            "Label:   \\x1b[2Ja\\x0aClean: 1\\xff\nOther:   (none)\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_refused_and_not_waited_for() {
+        let p = std::env::temp_dir().join(format!("bcw-engine-{}-pipe", std::process::id()));
+        let made = std::process::Command::new("mkfifo").arg(&p).status();
+        assert!(made.unwrap().success());
+        let (said, says) = std::sync::mpsc::channel();
+        let image = p.clone();
+        std::thread::spawn(move || said.send(devices(&image)));
+        let e = says.recv_timeout(std::time::Duration::from_secs(10));
+        std::fs::remove_file(p).unwrap();
+        let e = e.unwrap().unwrap_err();
+        assert_eq!(e.class, Class::HostIo);
+        assert!(e.msg.ends_with("-pipe: a pipe, not an image file"), "{e}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pipe_is_known_by_its_name() {
+        for pipe in [
+            r"\\.\pipe\a",
+            r"\\.\PIPE\a",
+            r"//./pipe/a",
+            r"\\?\pipe\a",
+            r"\\there\pipe\a",
+        ] {
+            assert!(is_pipe(Path::new(pipe)), "{pipe}");
+        }
+        for other in [
+            r"\\.\PhysicalDrive1",
+            r"C:\pipe\a.img",
+            r"pipe\a.img",
+            r"\\there\share\pipe\a",
+        ] {
+            assert!(!is_pipe(Path::new(other)), "{other}");
+        }
     }
 
     #[test]

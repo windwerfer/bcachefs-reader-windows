@@ -49,6 +49,17 @@ pub fn escape(name: &[u8]) -> String {
     out
 }
 
+/// @text of several lines, not all of it ours, for a terminal: as escape() but for its
+/// line ends, and a backslash is itself.
+pub fn printable(text: &[u8]) -> String {
+    let line = |line: &[u8]| {
+        let parts: Vec<_> = line.split(|&b| b == b'\\').map(escape).collect();
+        parts.join("\\")
+    };
+    let lines: Vec<_> = text.split(|&b| b == b'\n').map(line).collect();
+    lines.join("\n")
+}
+
 /// @path of the host as escape() shows a name, a file name the image chose may
 /// be in it. On Windows `\` separates names and is in none: it stays as it is.
 pub fn escape_host(path: &Path) -> String {
@@ -123,6 +134,15 @@ mod tests {
     fn printable_names_are_themselves() {
         assert_eq!(escape(b"hello world.txt"), "hello world.txt");
         assert_eq!(escape("café ☕".as_bytes()), "café ☕");
+    }
+
+    #[test]
+    fn a_text_keeps_its_lines_and_backslashes() {
+        assert_eq!(
+            printable(b"a:  1\nb: \\ \x1b[2J\xff\n"),
+            "a:  1\nb: \\ \\x1b[2J\\xff\n"
+        );
+        assert_eq!(printable(b""), "");
     }
 
     #[test]
