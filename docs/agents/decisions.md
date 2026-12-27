@@ -773,3 +773,8 @@ Reason: one `:` in a name stopped a whole export, and screenshots and recordings
 `_`; no file is ever written over another, names that would become equal get an addition; the end says how many names were changed, and a list has the
 old and the new ones. Built after the alpha kit. The [windows-semantics draft](../contracts/windows-semantics.md) plans private-use characters instead of `_`; the owner
 settles it for the mount when that contract is reviewed.
+
+## 2026-12-27 (adopted, owner): nobody is asked to make an exception in their virus scanner
+
+On the owner's decision (Thomas, 2026-12-27). No text, message or installer of ours asks a user to switch Defender or another virus scanner off or to make an exception
+in it, neither for speed nor because `bcw.exe` is held back. Reason: it is not trustworthy. What is slow or blocked is solved on our side, or said as it is.
