@@ -359,8 +359,8 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   buckets `fs/` reads only a part, and a destroyed beginning of a bucket looks like its end; so `bcw` also reads the first block of the next 32 buckets, then of the 64th, 128th ... 2048th,
   unless `fs/` knows them: at most 38 reads. **What it can miss:** a flush behind 32 or more destroyed buckets in a row (8 MiB with buckets of 256 KiB): an older state, exit 0 and the note.
   Torn entries that say they were never flushed are no loss, however many; to find out whether one bit of that is wrong `bcw` takes checksums of up to 256 MiB for each disk, then believes the header.
-  **Called damaged though the answer may be right, exit 6:** a disk pulled out twice, the newest flush torn both times, if the second use wrote only that one flush: 10 of 50 such
-  images (2026-12-27, native, those where the second use wrote a flush and its untorn state read well). `fs/` then begins at the older torn flush, which an earlier recovery
+  **Called damaged though the answer may be right, exit 6:** a disk pulled out twice, the newest flush torn both times, if the second use wrote only that one flush: 32 of 104 such
+  images in two runs (2026-12-27, native, those where the second use wrote a flush and its untorn state read well). `fs/` then begins at the older torn flush, which an earlier recovery
   had set aside. `bcw` cannot tell from outside whether it left out something with that; it needs a change in the engine.
   Not to be told apart from a killed writer, so still the note: a flush of which nothing is left on the disk, also if the one before it is cut off.
   `corpus.py hostile` takes the state before for right on the unclean row only with "were cut off" and only if it is, file by file, what `bcw` reads of a copy
