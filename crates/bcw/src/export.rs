@@ -877,6 +877,36 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_the_target_did_not_take_at_its_end_is_not_left_there() {
+        struct Lost(Box<dyn Out>);
+        impl Out for Lost {
+            fn write(&mut self, data: &[u8]) -> io::Result<()> {
+                self.0.write(data)
+            }
+
+            fn finish(self: Box<Self>) -> io::Result<File> {
+                Err(io::ErrorKind::ConnectionReset.into())
+            }
+        }
+        let lost = |path: &Path| -> io::Result<Box<dyn Out>> {
+            let out = create(path)?;
+            match path.to_string_lossy().contains("lost") {
+                true => Ok(Box::new(Lost(out))),
+                false => Ok(out),
+            }
+        };
+        let img = TestTree::new()
+            .file("a-lost", b"small")
+            .file("b-lost", &data(3 * PIECE))
+            .file("z", b"1");
+        let to = Scratch::new("at-its-end");
+        let (code, said) = exported_by(&lost, &img, &to);
+        assert_eq!(code, 3, "{said}");
+        assert_eq!(to.holds(), ["bcw-skipped.txt", "z"]);
+        assert_eq!(said.matches("not written: /").count(), 2, "{said}");
+    }
+
+    #[test]
     fn a_damaged_file_with_a_size_the_disk_has_no_room_for_does_not_end_the_export() {
         let img = TestTree::new()
             .file_cut("a", &data(3 * PIECE), 0)

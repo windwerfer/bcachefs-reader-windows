@@ -36,10 +36,11 @@ use engine::Image;
 use export::{How, export};
 use left::LastUse;
 use lost::Lost;
-use out::create;
+use out::creator;
 use report::Report;
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::Path;
 use walk::{Tree, kind, leaf, mode, of, resolve, shown, walk};
 
 const UPSTREAM: &str = include_str!("../../../UPSTREAM");
@@ -122,10 +123,12 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
                 rescue,
                 all,
             };
-            export(img, &create, &path, &dir, how, report)
+            export(img, &creator(&dir), &path, &dir, how, report)
         }),
         Command::Check { source, path, list } => reading(&source, err, |img, report| {
-            check(img, &create, &path, list.as_deref(), report)
+            let list = list.as_deref();
+            let create = creator(list.unwrap_or(Path::new("")));
+            check(img, &create, &path, list, report)
         }),
         Command::Subvolumes { source } => reading(&source, err, |img, report| {
             img.subvolumes(&mut |s| {
