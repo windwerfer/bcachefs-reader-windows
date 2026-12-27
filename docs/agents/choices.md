@@ -370,3 +370,6 @@ Entry shape:
 - 2026-12-27, session join: only a file on a network drive is flushed (`sync_all`) before it counts as written; Windows tells such a drive by the full path. Reason: std cannot
   tell the error of a close, a flush of each file costs time, and a local disk reports a failed write at the write. A drive that knows no flush is no error.
 - 2026-12-27, session join: `--passphrase-file` stays as it is: upstream's `format` and `mount` take the whole file too, only UTF-8, without the line ends at its end (`Passphrase::read_from_file`).
+- 2026-12-27, session join: a folder is read in parts of 500 names, about half of what one transaction of the engine has room for; the ways up from the subvolumes of one image are
+  4,194,304 folders at most, some 14 s at the 3.3 µs each took on this computer; past it a place "could not be read". A subvolume whose path is too long for Windows is said only by a walk
+  of all: the walk of a folder names the folder that is too deep.
