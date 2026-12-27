@@ -985,7 +985,7 @@ class Unreached(unittest.TestCase):
     ENTRY = b"u64s 7 type dirent 21:48:4294967293 len 0 ver 0  : s1 -> 1 -> 2 type subvol\n"
     LOST = b"bcw: not reached: subvolume 2: no folder leads to it, so\n"
 
-    def check(self, lost=LOST, unread=b"bcw: not read: /snaps/s1: \n", code=6, entry=ENTRY, path=None):
+    def check(self, lost=LOST, unread=b"bcw: not read: /snaps/s1: \n", code=6, entry=ENTRY, path=None, alone=True):
         def oracle(args, imgs, key=b"", timeout=600, **places):
             if args[0] == "kvdb":
                 self.assertRegex(args[3], "dirents 21:48:4294967293 (deleted|d_parent_subvol=2)$|subvolumes 0:2:0 inode=")
@@ -994,15 +994,19 @@ class Unreached(unittest.TestCase):
             return answer(0, entry)
 
         def bcw(args, imgs, key=b"", timeout=600, **places):
+            part, export = args[-1] == "snaps", args[0] == "export"
             if imgs[0].endswith("a.img"):
-                return answer(0, files={b"a": "1", corpus.LONE + b"/a": "1"})
+                files = {b"s1/a": "1", b"s2/a": "1"} if part else {b"a": "1", corpus.LONE + b"/a": "1"}
+                return answer(0, b"d s1\nf s1/a\nf s2/a\n" if args[0] == "list" else b"", files=files if export else {})
             with open(imgs[0]) as f:
                 rootless = "inode" in f.read()
             place = b"its place could not be read" if rootless else b"no folder leads to it"
             said = unread if rootless and args != corpus.SUBVOLUMES else lost.replace(b"no folder leads to it", place)
             text = corpus.subvolumes_golden(corpus.DAMAGED_BASE).replace(b"/" + corpus.LONE, path or b"(%s)" % place)
             end = b"  (list: %s)\n" % LIST
-            files = {b"a": "1", LIST: corpus.list_of(answer(0, err=said + end))} if args == corpus.EXPORT else {}
+            files = {b"s2/a" if part else b"a": "1", LIST: corpus.list_of(answer(0, err=said + end))} if export else {}
+            if part:
+                return answer(code if alone else 0, b"f s2/a\n" if args[0] == "list" else b"", err=said + end if alone else b"", files=files)
             return answer(code, text if args == corpus.SUBVOLUMES else b"snaps/s2/a\n", err=said + end, files=files)
         t = corpus.Tally()
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
@@ -1014,8 +1018,8 @@ class Unreached(unittest.TestCase):
 
     def test_it_is_said_by_every_command(self):
         self.assertEqual(self.check(), 0)
-        for flaw, wrong in (({"lost": b""}, 14), ({"unread": b""}, 4), ({"unread": self.LOST}, 4), ({"code": 0}, 18),
-                            ({"path": b"(ENOENT)"}, 6), ({"entry": b""}, 1)):
+        for flaw, wrong in (({"lost": b""}, 26), ({"unread": b""}, 10), ({"unread": self.LOST}, 10), ({"code": 0}, 36),
+                            ({"path": b"(ENOENT)"}, 6), ({"entry": b""}, 1), ({"alone": False}, 18)):
             self.assertEqual(self.check(**flaw), wrong, flaw)
 
 

@@ -1761,7 +1761,7 @@ def check_unreached(t, img, p, scratch):
                                 % (what, asked(args), who, a.returncode, Exit.READ, "right" if right else "wrong", a.stderr[-300:]))
         said, other = (unread, lost) if shown else (lost, unread)
         for args, whole in parts:
-            lines = [line for line in whole.stdout.splitlines() if not re.search(rb" %s(/|$)" % LONE, line)]
+            lines = [line for line in whole.stdout.splitlines() if not re.search(rb" %s(/|$)" % os.path.basename(LONE), line)]
             files = {f: s for f, s in whole.files.items() if not f.startswith(os.path.basename(LONE) + b"/")}
             for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
                 right = args[0] == "check" or a.stdout.splitlines() == lines and a.files == ({**files, SKIPPED: list_of(a)} if files else {})
