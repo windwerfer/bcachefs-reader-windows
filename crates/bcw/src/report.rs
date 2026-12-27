@@ -668,7 +668,11 @@ mod tests {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
         met(&mut report);
-        let end = report.end(Ok(()), Some(Damage::of_a_missing_device()), LastUse::default());
+        let end = report.end(
+            Ok(()),
+            Some(Damage::of_a_missing_device()),
+            LastUse::default(),
+        );
         (end.unwrap_err(), String::from_utf8(err).unwrap())
     }
 
