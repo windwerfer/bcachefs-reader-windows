@@ -2632,7 +2632,8 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
         if what:
             s[DIFFERENT] += 1
             s["bad"].append("%s/%s %s" % (row, name, what))
-    before = [file_sha(i) for i in imgs]
+    built = imgs
+    before = read = [file_sha(i) for i in imgs]  # read: of the images the variants are made from, which untimed() changes
     base, failure = hostile_base(exe, imgs, scratch, timeout, secret(row), SPECS[row]["export"])
     if failure:  # nothing to compare with: no variant runs, so the row is short of clean ones
         s[failure[0]] += 1
@@ -2642,6 +2643,7 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
     torn, written = None, False
     if SPECS[row]["unclean"]:
         imgs = [untimed(imgs[0], scratch)] + imgs[1:]
+        read = [file_sha(i) for i in imgs]
         torn, failure = torn_base(exe, imgs[0], scratch, timeout, secret(row))
         written = failure == (WRITTEN, None)
         if failure and not written:  # a finding of its own; the variants are judged without it
@@ -2669,7 +2671,8 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
         if in_a_row >= IN_A_ROW:
             s["bad"].append("%s: stopped after %d crashes or hangs in a row; the rest of the row was not read" % (row, in_a_row))
             break
-    s["unchanged"] = not written and not copy.written and [file_sha(i) for i in [*imgs, copy.path]] == [*before, before[0]]
+    s["unchanged"] = (not written and not copy.written and [file_sha(i) for i in built] == before
+                      and [file_sha(i) for i in [*imgs, copy.path]] == [*read, read[0]])
     if not s["unchanged"]:
         s["bad"].append("%s: the reads changed the image" % row)
     return s

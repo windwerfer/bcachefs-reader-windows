@@ -192,3 +192,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 bcw: the search for flushes of the last use goes by the time of its mount also if that is in the reader's future; a clock behind the writer's switched it off.
 - 2026-12-27 bcw: the way up from a subvolume that led nowhere is not gone again for the next one, and all ways of an image have a limit of 4,194,304 folders (a hostile image took 40 s).
 - 2026-12-27 bcw: `subvolumes` says of a deleted subvolume that no folder leads to it, not that its place could not be read.
+- 2026-12-27 corpus: `verify.sh 1` on d8b795f ended 1, "unclean: the reads changed the image": the script compared its copy without the last mount's time with the image's checksum. Fixed; the row again and the rest of phase 1: 640 of 640 clean, exit 0.

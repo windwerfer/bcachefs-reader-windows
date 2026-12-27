@@ -494,6 +494,33 @@ class TornWrite(unittest.TestCase):
             s = corpus.hostile_shard("unclean", [self.img], "bcw.exe", self.dir.name, 7)
         self.assertEqual((s["unchanged"], s["bad"][-1]), (False, "unclean: the reads changed the image"))
 
+    def unchanged_without_its_time(self, written=None):
+        """Whether the row counts as unchanged if the copy without the last mount's time differs from the image, as
+        a real one does, and the first read of an image whose name ends with @written writes to it."""
+        def forget(image):
+            image[-1] ^= 1
+            return 1
+        real, todo = self.read, [written] if written else []
+
+        def read(args, imgs, *rest, **kw):
+            if todo and imgs[0].endswith(todo[0]):
+                todo.clear()
+                with open(imgs[0], "ab") as f:
+                    f.write(b"!")
+            return real(args, imgs, *rest, **kw)
+        with mock.patch.object(damage, "forget_last_mount", forget), \
+                mock.patch.object(corpus, "windows", lambda exe: read), \
+                contextlib.redirect_stdout(io.StringIO()):
+            s = corpus.hostile_shard("unclean", [self.img], "bcw.exe", self.dir.name, 7)
+        self.assertEqual(todo, [])
+        return s["unchanged"], "unclean: the reads changed the image" in s["bad"]
+
+    def test_the_copy_without_its_time_is_no_change_by_the_reads(self):
+        self.assertEqual(self.unchanged_without_its_time(), (True, False))
+
+    def test_a_write_to_the_image_itself_is_a_finding(self):
+        self.assertEqual(self.unchanged_without_its_time(os.path.basename(self.img)), (False, True))
+
     def test_only_results_of_the_unclean_row_are_judged_again(self):
         old = " answers rescue strict all listed check"
         self.assertTrue(corpus.shard_key("v1.40-plain", [self.img], self.img).endswith(old))
