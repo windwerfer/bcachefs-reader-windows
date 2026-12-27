@@ -205,9 +205,9 @@ fn child(
 /// noted in @report and the walk goes on; but there is none without @top. Each
 /// directory is entered once: one reached twice is damage, not a reason to loop.
 /// The paths of deep ones would take memory by the square of the depth, so the
-/// walk ends where Windows' paths do. A subvolume that a walk of all does not come to
-/// is noted too: nothing but the walk knows that for sure. The paths of the entries that
-/// could not be read are given back.
+/// walk ends where Windows' paths do. A subvolume that belongs there, or may, and that a
+/// walk of all does not come to is noted too: nothing but the walk knows that for sure. The
+/// paths of the entries that could not be read are given back.
 pub fn walk(
     img: &dyn Tree,
     at: &[Vec<u8>],
@@ -265,14 +265,32 @@ pub fn walk(
         }
         stack.extend(subdirs.into_iter().rev());
     }
-    if recursive && at.is_empty() {
+    if recursive {
         let lost = img.live().map(|mut roots| {
             roots.retain(|r| !met.contains(&r.subvol));
-            img.places(&roots, &mut |r, place| report.unreached(r.subvol, &place));
+            img.places(&roots, &mut |r, place| {
+                if may_be_below(&place, at) {
+                    report.unreached(r.subvol, &place);
+                }
+            });
         });
         report.past_unread("/", lost, true)?;
     }
     Ok(unread)
+}
+
+/// Whether what is at @place belongs to the directory @at, or nobody can tell. A path too
+/// long for Windows is said only of a walk from the root: the walk of a directory names the
+/// folder on its way there that is too deep.
+fn may_be_below(place: &Place, at: &[Vec<u8>]) -> bool {
+    match place {
+        Place::At(path) => {
+            let mut names = path.split(|&b| b == b'/').skip(1);
+            at.iter().all(|name| names.next() == Some(name))
+        }
+        Place::Nowhere | Place::Unread => true,
+        Place::TooLong => at.is_empty(),
+    }
 }
 
 /// The path from the root of @rel, below the directory @at, whole and escaped.
@@ -301,6 +319,23 @@ mod tests {
         }
         let last = pieces(u64::MAX, 1 << 63).last();
         assert_eq!(last, Some(1 << 63..u64::MAX));
+    }
+
+    #[test]
+    fn t2_what_belongs_to_a_directory_is_at_it_or_below_it() {
+        let at = [b"a".to_vec(), b"b".to_vec()];
+        for (path, below) in [
+            ("/", false),
+            ("/a", false),
+            ("/a/b", true),
+            ("/a/b/c/d", true),
+            ("/a/bc", false),
+            ("/b/a/b", false),
+        ] {
+            let place = Place::At(path.into());
+            assert_eq!(may_be_below(&place, &at), below, "{path}");
+            assert!(may_be_below(&place, &[]), "{path}");
+        }
     }
 
     #[test]

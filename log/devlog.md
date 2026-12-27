@@ -188,3 +188,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 bcw: on a network drive of Windows each exported file and list is flushed, so a write that failed is an error of that file and not lost at its close.
 - 2026-12-27 docs: the memory of an export of 1,000,000 files (776 MiB) and the price of a rename for each file.
 - 2026-12-27 bcw: a folder with more than about 1000 snapshots or subvolumes is read in parts of 500 names; `list`, `check` and `export` never ended.
+- 2026-12-27 bcw: `check`, `list -R` and `export` of a folder alone name the subvolumes that belong there, or may, and were not reached, exit 6; it was exit 0.

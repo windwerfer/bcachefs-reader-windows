@@ -1734,7 +1734,7 @@ UNREACHED = [
 def check_unreached(t, img, p, scratch):
     """Copies of the image @img of DAMAGED_BASE where the snapshot LONE, which is still there, cannot be come to: its folder's
     entry is gone, or leads there only from another subvolume, which hides it, or the entry is right and the snapshot's root is
-    not there. Said once by every command, with exit 6, and all else is as it was."""
+    not there. Said once by every command, also of the snapshots' folder alone, with exit 6, and all else is as it was."""
     base, copy = p.native(EXPORT, [img], out=os.path.join(scratch, "base")), os.path.join(scratch, "unreached.img")
     entry = re.search(rb"(?m) type dirent (\S+) len .*: %s -> \d+ -> (\d+) type subvol" % os.path.basename(LONE),
                       p.oracle(["list", "-b", "dirents", IMGS], [img]).stdout)
@@ -1742,7 +1742,9 @@ def check_unreached(t, img, p, scratch):
         return False
     at, number, good = entry[1].replace(b"U32_MAX", b"4294967295").decode(), entry[2], True
     rest = {f: s for f, s in base.files.items() if not f.startswith(LONE + b"/")}
-    unread = b"bcw: not read: /%s: " % LONE
+    unread, folder = b"bcw: not read: /%s: " % LONE, os.path.dirname(LONE).decode()
+    parts = [([*args, folder], p.native([*args, folder], [img], out=os.path.join(scratch, "part"))) for args in (LIST, EXPORT, CHECK)]
+    good &= t.check(all(whole.returncode == 0 for _, whole in parts), "unreached: the undamaged folder: exit %s" % [w.returncode for _, w in parts])
     for what, change, shown, place in UNREACHED:
         lines = [line.replace(b"/" + LONE, b"(%s)" % place) for line in subvolumes_golden(DAMAGED_BASE).splitlines()]
         lost = b"bcw: not reached: subvolume %s: %s" % (number, place)
@@ -1754,6 +1756,15 @@ def check_unreached(t, img, p, scratch):
             for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
                 right = {"export": a.files == {**rest, SKIPPED: list_of(a)}, "list": LONE + b"/" not in a.stdout and b"snaps/s2/" in a.stdout,
                          "subvolumes": a.stdout.splitlines() == lines}[args[0]]
+                good &= t.check(a.returncode == Exit.READ and right and a.stderr.count(said) == 1 and other not in a.stderr,
+                                "unreached: %s: %s: %s: exit %d, want %d; the rest %s: %s"
+                                % (what, asked(args), who, a.returncode, Exit.READ, "right" if right else "wrong", a.stderr[-300:]))
+        said, other = (unread, lost) if shown else (lost, unread)
+        for args, whole in parts:
+            lines = [line for line in whole.stdout.splitlines() if not re.search(rb" %s(/|$)" % LONE, line)]
+            files = {f: s for f, s in whole.files.items() if not f.startswith(os.path.basename(LONE) + b"/")}
+            for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+                right = args[0] == "check" or a.stdout.splitlines() == lines and a.files == ({**files, SKIPPED: list_of(a)} if files else {})
                 good &= t.check(a.returncode == Exit.READ and right and a.stderr.count(said) == 1 and other not in a.stderr,
                                 "unreached: %s: %s: %s: exit %d, want %d; the rest %s: %s"
                                 % (what, asked(args), who, a.returncode, Exit.READ, "right" if right else "wrong", a.stderr[-300:]))

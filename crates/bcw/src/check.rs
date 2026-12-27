@@ -319,6 +319,31 @@ mod tests {
     }
 
     #[test]
+    fn t2_a_check_of_a_part_says_which_snapshots_of_it_were_not_reached() {
+        let at = |path: &str| Place::At(path.into());
+        for (place, code) in [
+            (at("/d/s"), 6),
+            (Place::Nowhere, 6),
+            (Place::Unread, 6),
+            (at("/other/s"), 0),
+            (at("/d2"), 0),
+            (Place::TooLong, 0),
+        ] {
+            let img = TestTree::new().dir("d").file("d/a", b"1");
+            let img = img.dir("d/t").subvolume("d/t").unreached(place.clone());
+            let part =
+                |report: &mut Report<'_>| check(&img, &create, &[b"d".to_vec()], None, report);
+            let (got, said) = ended(part);
+            let named = said.matches("not reached: subvolume 3: ").count();
+            assert_eq!(
+                (got, named),
+                (code, usize::from(code == 6)),
+                "{place:?}: {said}"
+            );
+        }
+    }
+
+    #[test]
     fn a_snapshot_whose_entry_cannot_be_read_is_said_once_by_its_path() {
         let img = TestTree::new().file("a", b"1").no_inode("s").subvolume("s");
         let (code, said) = checked(&img);
