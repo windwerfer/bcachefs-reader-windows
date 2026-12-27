@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build bcachefs-tools/ = pinned upstream (UPSTREAM) + patches/*.patch.
 # Clones/fetches the pinned SHA if bcachefs-tools/ is missing; refuses a dirty
-# clone. Never touches real devices.
+# clone, and one whose commits are not patches/. Never touches real devices.
 # usage: scripts/apply-patches.sh
 #   APPLY_UPSTREAM_REF=master scripts/apply-patches.sh   apply on that upstream ref instead of the
 #   pin (the nightly canary, .github/workflows/canary.yml); needs a fresh bcachefs-tools/.
@@ -41,10 +41,18 @@ if [[ -n "$(git -C "$DIR" status --porcelain)" ]]; then
   exit 1
 fi
 
+patch_ids() { git patch-id --stable | cut -d" " -f1; }  # what each patch changes, in order
+
 HEAD=$(git -C "$DIR" rev-parse HEAD)
 if git -C "$DIR" merge-base --is-ancestor "$SHA" HEAD 2>/dev/null && [[ "$HEAD" != "$SHA" ]]; then
-  echo "apply-patches: $DIR is already ahead of the pin ($(git -C "$DIR" rev-list --count "$SHA..HEAD") commits); nothing applied"
-  exit 0
+  ahead=$(git -C "$DIR" rev-list --count "$SHA..HEAD")
+  if [[ "$(git -C "$DIR" format-patch --stdout "$SHA..HEAD" | patch_ids)" = "$(cat patches/*.patch | patch_ids)" ]]; then
+    echo "apply-patches: $DIR has the $ahead patches already; nothing applied"
+    exit 0
+  fi
+  echo "apply-patches: $DIR is $ahead commits ahead of the pin, and they are not patches/: an older series, or work not exported" >&2
+  echo "apply-patches: export that work (scripts/export-patches.sh); or for the series as it is now, first: git -C $DIR checkout --detach $SHA" >&2
+  exit 1
 fi
 [[ "$HEAD" = "$SHA" ]] || { echo "apply-patches: $DIR is at $HEAD, not the pin $SHA" >&2; exit 1; }
 
