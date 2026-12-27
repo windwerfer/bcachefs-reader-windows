@@ -147,9 +147,10 @@ fn used_since_clean(fs: &Fs) -> Option<bool> {
         newest,
         ..Known::default()
     };
+    // of a place that can't be read used_since() can't tell either
     known.since = places
         .iter()
-        .map(|(ca, bucket, _)| {
+        .filter_map(|(ca, bucket, _)| {
             Search::new(Device::new(fs, ca), known.clone()).time_of_newest(*bucket)
         })
         .max()

@@ -3,6 +3,7 @@
 //! the first place it does not know, and of a large journal it reads only the ends of buckets.
 
 use bcachefs_kernel::format::Jset;
+use bcachefs_kernel::journal::journal::JOURNAL_ENTRY_SIZE_MAX;
 use bcachefs_kernel::util::vstructs::{Head, Unvalidated, cast_plain, cast_plain_mut};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,10 +53,10 @@ const READ_WHOLE: usize = 32;
 /// The last bucket after the newest known one that is looked at, if there are as many.
 const FARTHEST: usize = 2048;
 
-/// The bytes a search on a device takes checksums of to find out which bit of a header is
-/// wrong. A hostile journal can be full of damaged entries, and each takes one for every
-/// bit of FLIPS. When they are used up a header is taken at its word.
-const BUDGET: usize = 256 << 20;
+/// The bytes a search on a device reads in whole buckets and takes checksums of. A hostile
+/// journal can be full of entries that each say they fill their bucket, and a damaged one
+/// takes a checksum for every bit of FLIPS. When they are used up nobody can tell.
+const BUDGET: usize = 1 << 30;
 
 pub struct Search<R> {
     ring: R,
@@ -74,6 +75,30 @@ impl<R: Ring> Search<R> {
             seen: BTreeSet::new(),
             newer: Newer::default(),
         }
+    }
+
+    /// Takes @bytes out of the budget; whether they were in it. Once they were not, nothing is.
+    fn spend(&self, bytes: usize) -> bool {
+        let left = self.budget.get().checked_sub(bytes);
+        self.budget.set(left.unwrap_or(0));
+        left.is_some_and(|left| left != 0)
+    }
+
+    fn is_spent(&self) -> bool {
+        self.budget.get() == 0
+    }
+
+    /// Whether the checksum of @j is right: not of one longer than any that is written, nor
+    /// once the budget is used up.
+    fn right(&self, j: &Jset<Unvalidated>) -> bool {
+        let bytes = j.as_bytes().len();
+        bytes <= JOURNAL_ENTRY_SIZE_MAX as usize && self.spend(bytes) && self.ring.right(j)
+    }
+
+    /// The whole of @bucket; None if it can't be read, or the budget is used up.
+    fn bucket(&self, bucket: usize) -> Option<R::Data> {
+        let data = self.ring.read(bucket, true)?;
+        self.spend(data.len()).then_some(data)
     }
 
     /// The bucket @by after @bucket in the ring.
@@ -151,11 +176,15 @@ impl<R: Ring> Search<R> {
     /// is known that something is unread.
     fn on_from(&mut self, mut bucket: usize, mut start: usize) {
         while !self.newer.unread && self.seen.insert(bucket) {
-            let Some(mut data) = self.ring.read(bucket, true) else {
+            let Some(mut data) = self.bucket(bucket) else {
                 self.newer.unread = true;
                 return;
             };
             let mut found = self.scan(&mut data, start);
+            if self.is_spent() {
+                self.newer.unread = true;
+                return;
+            }
             found.retain(|f| self.is_new(f));
             if found.is_empty() {
                 return;
@@ -189,18 +218,14 @@ impl<R: Ring> Search<R> {
 
     /// The entry at the start of @place; None if there is none.
     fn entry(&self, place: &mut [u8]) -> Option<Found> {
-        let (ring, budget) = (&self.ring, &self.budget);
-        let (says, whole) = match look(place, ring.magic(), |j| ring.right(j)) {
+        let ring = &self.ring;
+        let (says, whole) = match look(place, ring.magic(), |j| self.right(j)) {
             Entry::Nothing => return None,
             Entry::Whole(says) => (says, true),
             Entry::Hidden(says) => (says, false),
             Entry::Damaged(says) => {
-                let right = |j: &Jset<Unvalidated>| {
-                    budget.set(budget.get().saturating_sub(j.as_bytes().len()));
-                    budget.get() != 0 && ring.right(j)
-                };
                 return Some(Found {
-                    says: was(place, right).unwrap_or(says),
+                    says: was(place, |j| self.right(j)).unwrap_or(says),
                     whole: false,
                     bytes: None,
                     time: 0,
@@ -216,17 +241,14 @@ impl<R: Ring> Search<R> {
         })
     }
 
-    /// When the entry of the last shutdown was written, if it is in @bucket; 0 if not.
-    pub fn time_of_newest(&self, bucket: usize) -> u64 {
-        let Some(mut data) = self.ring.read(bucket, true) else {
-            return 0;
-        };
+    /// When the entry of the last shutdown was written, if it is in @bucket; 0 if not. None if
+    /// @bucket can't be read.
+    pub fn time_of_newest(&self, bucket: usize) -> Option<u64> {
+        let mut data = self.bucket(bucket)?;
         let newest = self.known.newest;
         let entries = self.scan(&mut data, 0);
-        entries
-            .iter()
-            .find(|f| f.whole && f.says.seq == newest)
-            .map_or(0, |f| f.time)
+        let found = entries.iter().find(|f| f.whole && f.says.seq == newest);
+        (!self.is_spent()).then_some(found.map_or(0, |f| f.time))
     }
 
     /// Whether something was written after the last shutdown, which left the journal @at in
@@ -238,11 +260,14 @@ impl<R: Ring> Search<R> {
         }
         let mut all_read = true;
         for (bucket, at) in [(bucket, at), (self.after(bucket, 1), 0)] {
-            let Some(mut data) = self.ring.read(bucket, true) else {
+            let Some(mut data) = self.bucket(bucket) else {
                 all_read = false;
                 continue;
             };
             let found = data.get_mut(at..).and_then(|place| self.entry(place));
+            if self.is_spent() {
+                return None;
+            }
             if found.is_some_and(|f| self.is_new(&f)) {
                 return Some(true);
             }
@@ -471,6 +496,9 @@ mod tests {
         seqs: Vec<u64>,
         bad: Vec<usize>,
         blocks_read: Cell<usize>,
+        /// The bytes checksums were taken of, in all and at most at once.
+        summed: Cell<usize>,
+        longest: Cell<usize>,
     }
 
     impl Disk {
@@ -480,6 +508,8 @@ mod tests {
                 seqs: vec![0; nr],
                 bad: Vec::new(),
                 blocks_read: 0.into(),
+                summed: 0.into(),
+                longest: 0.into(),
             }
         }
 
@@ -522,6 +552,9 @@ mod tests {
             (!self.bad.contains(&bucket)).then(|| Aligned::new(bytes))
         }
         fn right(&self, j: &Jset<Unvalidated>) -> bool {
+            let bytes = j.as_bytes().len();
+            self.summed.set(self.summed.get() + bytes);
+            self.longest.set(self.longest.get().max(bytes));
             right(j)
         }
         fn time(&self, j: &mut Jset<Unvalidated>) -> u64 {
@@ -697,14 +730,48 @@ mod tests {
     }
 
     #[test]
-    fn a_header_is_taken_at_its_word_when_the_budget_is_used_up() {
+    fn when_the_budget_is_used_up_nobody_can_tell() {
         let mut disk = replayed(8);
         disk.put((5, 1), 21, true, 0);
         disk.change(5, 1, |p| p[SEQ] ^= 16);
         assert_eq!(newer(&disk), lost(&[21], false));
         let mut search = Search::new(&disk, known(20));
         search.budget = Cell::new(1);
-        assert_eq!(search.all(&COPIES), lost(&[], false), "it says 5");
+        assert_eq!(search.all(&COPIES), lost(&[], true));
+        let mut search = Search::new(&disk, known(20));
+        search.budget = Cell::new(1);
+        assert_eq!(search.time_of_newest(5), None);
+        assert_eq!(search.used_since(5, 0), None);
+    }
+
+    /// Every block of the journal but the first starts an entry that says it goes on to the
+    /// end of its bucket.
+    #[test]
+    fn a_hostile_journal_does_not_take_checksums_without_end() {
+        let blocks = (8 << 20) / BLOCK;
+        let mut disk = Disk::new(4, blocks);
+        disk.put((0, 0), 20, true, 0);
+        for (bucket, block) in (0..4).flat_map(|b| (0..blocks - 1).map(move |n| (b, n))) {
+            if (bucket, block) == (0, 0) {
+                continue;
+            }
+            let place = &mut disk.buckets[bucket][block * BLOCK..][..BLOCK];
+            let mut room = Aligned::new(place);
+            let h = cast_plain_mut::<Head<Jset>>(&mut room).unwrap();
+            h.magic.set(MAGIC);
+            h.seq.set(30);
+            h.set_no_flush(true);
+            h.set_csum_type(CsumType::crc32c_nonzero);
+            h.set_u64s(((blocks - block) * BLOCK - size_of::<Head<Jset>>()) / 8);
+            place.copy_from_slice(&room);
+        }
+        assert_eq!(
+            Search::new(&disk, known(20)).all(&[(20, 0, 0)]),
+            lost(&[], true)
+        );
+        let summed = disk.summed.get();
+        assert!(summed <= BUDGET, "{summed}");
+        assert!(disk.longest.get() <= JOURNAL_ENTRY_SIZE_MAX as usize);
     }
 
     #[test]
@@ -729,7 +796,9 @@ mod tests {
         disk.put((5, 1), 20, true, 100);
         found(&mut disk);
         let mut known = known(20);
-        known.since = Search::new(&disk, known.clone()).time_of_newest(5);
+        known.since = Search::new(&disk, known.clone())
+            .time_of_newest(5)
+            .unwrap_or(0);
         assert!(known.since == 100 || disk.bad.contains(&5));
         Search::new(&disk, known).used_since(5, 2 * BLOCK)
     }
