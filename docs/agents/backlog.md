@@ -39,15 +39,8 @@ androidbcachefs switches its image script to `bti` itself. That is that project'
 
 The rules: [decisions](decisions.md), 2026-12-23. In this order:
 
-1. The advice "rescue your files first, repair only a copy" in the end of an export and in the guide. (`export --rescue` itself is done, 2026-12-24.)
-2. **An ordinary torn write often looks like damage:** with the newest flushed journal entry's checksum broken, 46 of 60
-   unclean images ended with exit 6. A trial build with the engine's option `read_entire_journal` gave exit 0 and the note
-   on all 46, without a change in `fs/`. To find out first: are the listings right (compare them with the undamaged
-   image), and what does it cost in memory and time on a large journal? G7, "Torn, but exit 6". The aim is the message
-   "This stick was not removed safely. Everything saved up to 14:32 is fine.", with the time from the journal.
-3. **`bcw check`:** reads all, copies nothing.
-4. **`export --rescue --ignore-checksums`.** First find out in what pieces the engine gives out data with a wrong checksum.
-5. **Points of a review of the reader** (2026-12-25), before the next kit; a worker checked that they hold in `bcw`:
+1. **`export --rescue --ignore-checksums`.** First find out in what pieces the engine gives out data with a wrong checksum.
+2. **Points of a review of the reader** (2026-12-25), before the next kit; a worker checked that they hold in `bcw`:
    small files are written under their real name at once, so an export killed in between leaves a short one (`export.rs`); errors that come only with the
    close of a file are dropped (`out.rs`, `export.rs`); the label in `show-super` reaches the terminal with its escape sequences (`lib.rs`); `export` keeps every
    entry with its full path, memory without a bound (`judge.rs`); `cat` ignores a doubtful index; `--passphrase-file` takes the whole file and only
