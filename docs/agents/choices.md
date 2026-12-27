@@ -364,3 +364,9 @@ Entry shape:
   believed. Reason: believing it is exit 0 on a hostile image, and with the old size 1.6 MiB of torn entries that were never flushed would have been called damage.
 - 2026-12-27, session join: whether `fs/` read a use before the last one is looked for from where the last shutdown left the journal, in at most 32 buckets, not in what `fs/` read: it keeps no entry that it takes
   for older than what it needs, and the last use begins exactly there.
+- 2026-12-27, session join: supersedes "small ones are still written at once" (2026-12-22): every file is `NAME.incomplete` until it is whole. The price, 20,000 files of 3 kB,
+  1000 in a folder, best of three: 7.9 s before and 7.8 s after on Linux (another time 6.7 and 7.4), 13.8 and 27.6 s under Wine; with 20 in a folder 11.5 and 18.6 s under Wine, whose
+  look for a name that is not there grows with the folder. Real Windows is not measured. No cheaper way was found that leaves no short file: std has no rename that refuses, so a look comes first.
+- 2026-12-27, session join: only a file on a network drive is flushed (`sync_all`) before it counts as written; Windows tells such a drive by the full path. Reason: std cannot
+  tell the error of a close, a flush of each file costs time, and a local disk reports a failed write at the write. A drive that knows no flush is no error.
+- 2026-12-27, session join: `--passphrase-file` stays as it is: upstream's `format` and `mount` take the whole file too, only UTF-8, without the line ends at its end (`Passphrase::read_from_file`).
