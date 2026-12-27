@@ -1721,11 +1721,11 @@ LONE = b"snaps/s1"  # a snapshot of DAMAGED_BASE
 
 
 # What check_unreached() does to the snapshot LONE, whose entry is at %(entry)s: (what, kvdb's command, whether its folder still
-# shows an entry for it)
+# shows an entry for it, what is said of its place)
 UNREACHED = [
-    ("no entry", "set -r dirents %(entry)s deleted", False),
-    ("an entry of another subvolume", "update dirents %(entry)s d_parent_subvol=%(id)s", False),
-    ("no root", "update subvolumes 0:%(id)s:0 inode=99999", True),
+    ("no entry", "set -r dirents %(entry)s deleted", False, b"no folder leads to it"),
+    ("an entry of another subvolume", "update dirents %(entry)s d_parent_subvol=%(id)s", False, b"no folder leads to it"),
+    ("no root", "update subvolumes 0:%(id)s:0 inode=99999", True, b"its place could not be read"),
 ]
 
 
@@ -1740,9 +1740,10 @@ def check_unreached(t, img, p, scratch):
         return False
     at, number, good = entry[1].replace(b"U32_MAX", b"4294967295").decode(), entry[2], True
     rest = {f: s for f, s in base.files.items() if not f.startswith(LONE + b"/")}
-    lines = [line.replace(b"/" + LONE, b"(no folder leads to it)") for line in subvolumes_golden(DAMAGED_BASE).splitlines()]
-    lost, unread = b"bcw: not reached: subvolume %s: no folder leads to it" % number, b"bcw: not read: /%s: " % LONE
-    for what, change, shown in UNREACHED:
+    unread = b"bcw: not read: /%s: " % LONE
+    for what, change, shown, place in UNREACHED:
+        lines = [line.replace(b"/" + LONE, b"(%s)" % place) for line in subvolumes_golden(DAMAGED_BASE).splitlines()]
+        lost = b"bcw: not reached: subvolume %s: %s" % (number, place)
         shutil.copyfile(img, copy)
         made = p.oracle(["kvdb", "--rw", "-c", change % {"entry": at, "id": number.decode()}, IMGS], [copy])
         good &= t.check(made.returncode == 0, "unreached: %s: kvdb: exit %d: %s" % (what, made.returncode, made.stderr[-300:]))

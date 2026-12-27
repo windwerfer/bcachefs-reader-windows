@@ -230,6 +230,7 @@ impl<'a> Report<'a> {
                 format!("it belongs at {path}, which was not reached, so nothing in it is given")
             }
             Place::Nowhere => "no folder leads to it, so nothing in it is given".into(),
+            Place::Unread => "its place could not be read, so nothing in it is given".into(),
             Place::TooLong => {
                 let why = "its path is longer than Windows can hold; nothing in it is given";
                 return self.not_entered(&which, Error::new(Class::Read, why));

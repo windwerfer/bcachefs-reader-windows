@@ -295,6 +295,7 @@ mod tests {
         assert_eq!(checked(&sound()).0, 0);
         for (place, why) in [
             (Place::Nowhere, "no folder leads to it"),
+            (Place::Unread, "its place could not be read"),
             (
                 Place::At(b"/snaps/s".to_vec()),
                 "it belongs at /snaps/s, which was not reached",

@@ -16,6 +16,8 @@ pub enum Above {
     Folder(SubvolInum, Vec<u8>),
     /// None that leads to it.
     Nothing,
+    /// Nobody can tell.
+    Unread,
 }
 
 /// The most bytes of paths that are kept to find others by.
@@ -49,6 +51,7 @@ impl<F: FnMut(SubvolInum) -> Above> Places<F> {
             match (self.above)(at) {
                 Above::Top => break Place::At(b"/".to_vec()),
                 Above::Nothing => break Place::Nowhere,
+                Above::Unread => break Place::Unread,
                 Above::Folder(dir, name) => {
                     len += 1 + name.len();
                     if len > MAX_PATH_BYTES {
@@ -171,6 +174,17 @@ mod tests {
         let all: Vec<_> = (0..=400).collect();
         assert_eq!(places("d", &all).1, 401);
         assert_eq!(places("d", &[300; 300]).1, 301);
+    }
+
+    #[test]
+    fn below_what_cannot_be_read_nobody_can_tell() {
+        let mut found = Places::new(|at: SubvolInum| match at.inum {
+            1 => Above::Unread,
+            n => Above::Folder(folder(n - 1), b"a".to_vec()),
+        });
+        for n in 1..=3 {
+            assert_eq!(found.of(folder(n)), Place::Unread, "{n}");
+        }
     }
 
     #[test]

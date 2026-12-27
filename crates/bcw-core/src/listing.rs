@@ -123,6 +123,8 @@ pub enum Place {
     At(Vec<u8>),
     /// Not to it: usual for one that is not live.
     Nowhere,
+    /// Nobody can tell: its root, or a folder above it, could not be read.
+    Unread,
     /// Too deep to be told: Windows cannot hold a path of that length.
     TooLong,
 }
@@ -176,6 +178,7 @@ impl Subvol {
             match &self.place {
                 Place::At(path) => escape(path),
                 Place::Nowhere => "(no folder leads to it)".into(),
+                Place::Unread => "(its place could not be read)".into(),
                 Place::TooLong => "(its path is longer than Windows can hold)".into(),
             }
         )
@@ -281,6 +284,7 @@ mod tests {
         assert!(!s.is_unreached());
         for (place, said) in [
             (Place::TooLong, "(its path is longer than Windows can hold)"),
+            (Place::Unread, "(its place could not be read)"),
             (Place::Nowhere, "(no folder leads to it)"),
         ] {
             s.place = place;

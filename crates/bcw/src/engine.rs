@@ -390,7 +390,8 @@ impl Image {
     }
 
     /// What is above folder @at: the folder that its inode names, if the entry there leads
-    /// to @at, as a lookup from above would find it.
+    /// to @at, as a lookup from above would find it. That there is none is only said if all
+    /// that says so was read.
     fn above(&self, at: SubvolInum) -> Above {
         let trans = bcachefs_kernel::btree_trans!(self.fs());
         let found = trans.lockrestart_do(|t| {
@@ -400,16 +401,25 @@ impl Image {
             if at == SubvolInum::ROOT {
                 return Ok(Above::Top);
             }
+            if inode.bi_dir == 0 {
+                return Ok(Above::Nothing);
+            }
             let subvol = match inode.bi_parent_subvol {
                 0 => at.subvol,
-                parent => parent,
+                parent => subvolume::lookup(t, parent).map(|_| parent)?,
             };
             let inum = inode.bi_dir;
             let dir = SubvolInum { subvol, inum };
             let mut iter = BtreeIter::uninit(t.trans());
-            let entry = namei::inode_get_dirent(t, &mut iter, &inode, &mut snapshot)?;
-            let Some(entry) = dirent::Dirent::new(entry) else {
-                return Ok(Above::Nothing);
+            let entry = match namei::inode_get_dirent(t, &mut iter, &inode, &mut snapshot) {
+                Err(e) if e.matches(Errno::ENOENT) => None,
+                entry => dirent::Dirent::new(entry?),
+            };
+            let Some(entry) = entry else {
+                return Ok(match self.doubtful_names(dir) {
+                    true => Above::Unread,
+                    false => Above::Nothing,
+                });
             };
             let name = entry.name().as_bytes().to_vec();
             let leads = dirent::read_target(t, dir, entry)? == Some(at);
@@ -419,7 +429,7 @@ impl Image {
                 Above::Nothing
             })
         });
-        self.noted(found).unwrap_or(Above::Nothing)
+        self.noted(found).unwrap_or(Above::Unread)
     }
 
     /// What the extents of @inum show against what its inode @bi says, and whether

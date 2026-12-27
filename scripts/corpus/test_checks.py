@@ -985,7 +985,7 @@ class Unreached(unittest.TestCase):
     ENTRY = b"u64s 7 type dirent 21:48:4294967293 len 0 ver 0  : s1 -> 1 -> 2 type subvol\n"
     LOST = b"bcw: not reached: subvolume 2: no folder leads to it, so\n"
 
-    def check(self, lost=LOST, unread=b"bcw: not read: /snaps/s1: \n", code=6, entry=ENTRY, path=b"(no folder leads to it)"):
+    def check(self, lost=LOST, unread=b"bcw: not read: /snaps/s1: \n", code=6, entry=ENTRY, path=None):
         def oracle(args, imgs, key=b"", timeout=600, **places):
             if args[0] == "kvdb":
                 self.assertRegex(args[3], "dirents 21:48:4294967293 (deleted|d_parent_subvol=2)$|subvolumes 0:2:0 inode=")
@@ -997,8 +997,10 @@ class Unreached(unittest.TestCase):
             if imgs[0].endswith("a.img"):
                 return answer(0, files={b"a": "1", corpus.LONE + b"/a": "1"})
             with open(imgs[0]) as f:
-                said = unread if "inode" in f.read() and args != corpus.SUBVOLUMES else lost
-            text = corpus.subvolumes_golden(corpus.DAMAGED_BASE).replace(b"/" + corpus.LONE, path)
+                rootless = "inode" in f.read()
+            place = b"its place could not be read" if rootless else b"no folder leads to it"
+            said = unread if rootless and args != corpus.SUBVOLUMES else lost.replace(b"no folder leads to it", place)
+            text = corpus.subvolumes_golden(corpus.DAMAGED_BASE).replace(b"/" + corpus.LONE, path or b"(%s)" % place)
             end = b"  (list: %s)\n" % LIST
             files = {b"a": "1", LIST: corpus.list_of(answer(0, err=said + end))} if args == corpus.EXPORT else {}
             return answer(code, text if args == corpus.SUBVOLUMES else b"snaps/s2/a\n", err=said + end, files=files)
