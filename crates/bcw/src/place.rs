@@ -4,7 +4,7 @@
 //! tree is too much for.
 
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
-use bcw_core::listing::Place;
+use bcw_core::listing::{Place, SubvolState};
 use bcw_core::winname::{MAX_PATH_BYTES, holds_path};
 use std::collections::{HashMap, HashSet};
 
@@ -48,6 +48,14 @@ impl<F: FnMut(SubvolInum) -> Above> Places<F> {
             known: HashMap::new(),
             room: MAX_KNOWN,
             steps: MOST_STEPS,
+        }
+    }
+
+    /// Where the subvolume with the root @folder is; one that holds no files has no place.
+    pub fn of_subvolume(&mut self, folder: SubvolInum, state: SubvolState) -> Place {
+        match state.holds_files() {
+            true => self.of(folder),
+            false => Place::Nowhere,
         }
     }
 
@@ -257,6 +265,25 @@ mod tests {
         for n in 1..=3 {
             assert_eq!(found.of(folder(n)), Place::Unread, "{n}");
         }
+    }
+
+    #[test]
+    fn t5_a_deleted_subvolume_is_nowhere_and_not_looked_for() {
+        let mut steps = 0;
+        let mut found = Places::new(|_| {
+            steps += 1;
+            Above::Unread
+        });
+        for (state, place) in [
+            (SubvolState::Deleted, Place::Nowhere),
+            (SubvolState::Unlinked, Place::Nowhere),
+            (SubvolState::Live, Place::Unread),
+            (SubvolState::Unknown(7), Place::Unread),
+        ] {
+            assert_eq!(found.of_subvolume(folder(1), state), place, "{state:?}");
+        }
+        drop(found);
+        assert_eq!(steps, 1);
     }
 
     #[test]

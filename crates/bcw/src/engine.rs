@@ -403,7 +403,7 @@ impl Image {
                 creation_parent: v.creation_parent.get(),
                 fs_path_parent: v.fs_path_parent.get(),
                 inode: root.inum,
-                place: places.of(root),
+                place: places.of_subvolume(root, state(&v)),
             })
         })?;
         others
