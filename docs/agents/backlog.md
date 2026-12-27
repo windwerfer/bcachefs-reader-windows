@@ -40,13 +40,15 @@ androidbcachefs switches its image script to `bti` itself. That is that project'
 The rules: [decisions](decisions.md), 2026-12-23. In this order:
 
 1. **`export --rescue --ignore-checksums`.** First find out in what pieces the engine gives out data with a wrong checksum.
-1. **A file made between the look and the rename is overwritten** ([gaps](../gaps.md)): `hard_link` to the name, then the part removed, refuses a taken name; today's way where the target has no hard links.
-2. **`export` and `check` keep every entry in memory**, some 600 bytes each ([G5](../gaps.md#g5-image-reader)): a bound needs a second walk (`judge.rs`).
+2. **A file made between the look and the rename is overwritten** ([gaps](../gaps.md)): `hard_link` to the name, then the part removed, refuses a taken name; today's way where the target has no hard links.
+3. **`export` and `check` keep every entry in memory**, some 600 bytes each ([G5](../gaps.md#g5-image-reader)): a bound needs a second walk (`judge.rs`).
 
 ## 2b. Alpha: one kit for one run on the real Windows PC
 
 Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned: [plan](plan-alpha-kit.md), briefs B1 to B5.
-Next is B1.
+Next is B4.
+
+The first change after the kit: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops ([decision](decisions.md), 2026-12-27; [G8](../gaps.md#g8-windows-semantics)).
 
 ## 3. Small and independent
 

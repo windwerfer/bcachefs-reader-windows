@@ -764,3 +764,12 @@ On the owner's decision (Thomas, 2026-12-26). The inode counts the sectors its f
 image with no other damage: an error (exit 6) **and** a message to the user. By default it is not copied; `--rescue` gives what is there. Upstream's `fsck`
 calls the difference an error too. An inode marked as having an unsure count (`i_sectors_dirty`) is excepted. Changes the row "8 sectors too many" in the
 [test-images contract](../contracts/test-images.md), which said exit 0; the contract changes in the commit that changes `bcw`.
+
+## 2026-12-27 (adopted, owner): export changes names that Windows cannot hold
+
+On the owner's decision (Thomas, 2026-12-27). By default `bcw export` copies everything and changes a name that Windows cannot hold. With a flag,
+`--strict-names`, names stay one to one, and a name that is not possible is an error before anything is written, as it is without the flag until this is built.
+Reason: one `:` in a name stopped a whole export, and screenshots and recordings often have it. How, as told to the owner: a forbidden character becomes
+`_`; no file is ever written over another, names that would become equal get an addition; the end says how many names were changed, and a list has the
+old and the new ones. Built after the alpha kit. The [windows-semantics draft](../contracts/windows-semantics.md) plans private-use characters instead of `_`; the owner
+settles it for the mount when that contract is reviewed.
