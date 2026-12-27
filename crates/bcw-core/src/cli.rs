@@ -69,8 +69,8 @@ line from a pipe or file on stdin; --passphrase-file reads it from FILE.
 An image on several files is given as a list, separated as in PATH (`;` on
 Windows, `:` elsewhere). Paths inside the image are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
-or the image is damaged and files may be missing or wrong in what was read (stderr says
-so), 7 a name Windows cannot hold (export), 8 over the output limit: nothing written.
+or the image is damaged or a disk of it was not given, and files may be missing or wrong
+in what was read (stderr says so), 7 a name Windows cannot hold (export), 8 over the output limit: nothing written.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6.";
 

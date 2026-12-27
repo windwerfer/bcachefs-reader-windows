@@ -172,8 +172,8 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   which names Windows cannot hold, the command line, exit codes, the listing format; in the root
   workspace, 16 unit tests) and `crates/bcw` (its own workspace, linking `bcachefs-tools/fs`, so the
   root workspace builds without the port tree; 4 unit tests; built, linted and tested by the port
-  jobs). Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error or a
-  damaged image (G7), 7 name Windows cannot hold. `export` checks every name first and writes nothing if one cannot be held
+  jobs). Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error, a
+  damaged image or a disk that was not given (G7), 7 name Windows cannot hold. `export` checks every name first and writes nothing if one cannot be held
   (no mangling until the phase 2 mapping, G8); symlinks and special files are skipped, each said
   on stderr. Corpus results: [test-images](contracts/test-images.md), G6.
 - **Rescue (2026-12-22, 2026-12-23):** an entry that cannot be read (its inode, a directory, a symlink's target, a file's data)

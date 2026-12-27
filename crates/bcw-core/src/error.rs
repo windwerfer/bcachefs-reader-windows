@@ -18,8 +18,8 @@ pub enum Class {
     /// A path inside the image does not exist.
     NotFound,
     /// The filesystem opened, but reading metadata or data failed; or all of
-    /// it was read, but part of what it was read from is damaged, so files
-    /// may be missing or wrong.
+    /// it was read, but part of what it was read from is damaged, or a disk
+    /// of it was not given, so files may be missing or wrong.
     Read,
     /// A name inside the image cannot be represented on Windows; nothing was
     /// mangled.
