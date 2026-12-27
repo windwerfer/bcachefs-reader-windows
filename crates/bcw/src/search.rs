@@ -42,8 +42,9 @@ pub struct Known {
     pub newest: u64,
     /// The numbers an earlier recovery skipped: what has one is no loss of now.
     pub skipped: Vec<Range<u64>>,
-    /// An entry written before is of an earlier use, whatever its number: a disk pulled out
-    /// while still marked clean gets the same numbers again. 0 if that isn't known.
+    /// On a disk marked clean, when it was shut down: an entry written before is of an earlier
+    /// use, whatever its number, as a disk pulled out while still marked so gets the same
+    /// numbers again. For flushed_since(), when the last use began. 0 if that isn't known.
     pub since: u64,
 }
 
@@ -188,7 +189,7 @@ impl<R: Ring> Search<R> {
                 self.newer.unread = true;
                 return;
             }
-            found.retain(|f| self.is_new(f));
+            found.retain(|f| self.is_newer(f.says));
             if found.is_empty() {
                 return;
             }
@@ -825,7 +826,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_of_an_earlier_use_is_not_newer() {
+    fn s2_the_time_in_a_newer_flush_does_not_explain_it_away() {
         let mut disk = replayed(8);
         disk.put((5, 2), 22, true, 99);
         let since = |since| {
@@ -833,7 +834,7 @@ mod tests {
             known.since = since;
             Search::new(&disk, known).all(&COPIES)
         };
-        assert_eq!(since(100), lost(&[], false));
+        assert_eq!(since(100), lost(&[], true), "the clock may be set back");
         assert_eq!(since(99), lost(&[], true));
         assert_eq!(since(0), lost(&[], true), "not known");
         disk.put((5, 2), 22, true, 0);

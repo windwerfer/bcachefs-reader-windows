@@ -101,7 +101,7 @@ pub fn journal(fs: &Fs, devs: &[CString], opts: &OptsGiven) -> Journal {
         let known = Known {
             newest,
             skipped: skipped(devs, opts),
-            since: mounted.min(state),
+            since: mounted,
         };
         let mut newer = Newer::default();
         for ca in fs.online_members() {
@@ -123,13 +123,10 @@ pub fn journal(fs: &Fs, devs: &[CString], opts: &OptsGiven) -> Journal {
             newer.cut_off.extend(found.cut_off);
             newer.unread |= found.unread;
             if is_before(state, mounted) {
-                let known = Known {
-                    since: mounted,
-                    ..known.clone()
-                };
                 let replayed: Vec<_> = copies.iter().filter(|c| c.1).map(|c| (c.2, c.3)).collect();
                 newer.unread |= shutdown_at(fs, &ca).is_some_and(|(bucket, at)| {
-                    Search::new(Device::new(fs, &ca), known).flushed_since(bucket, at, &replayed)
+                    Search::new(Device::new(fs, &ca), known.clone())
+                        .flushed_since(bucket, at, &replayed)
                 });
             }
         }

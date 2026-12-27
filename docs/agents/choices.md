@@ -355,8 +355,8 @@ Entry shape:
 - 2026-12-26, session torn-write: "0 files copied" is not given the note a second time: the note is always the line right before it; a test holds that.
 - 2026-12-27, session join: `bcw` looks for lost journal flushes behind blank buckets with at most 38 reads of a block (the next 32 buckets, then the 64th to the 2048th), not in every bucket: on a hard disk each is
   a seek, and there can be 4096. The price is in `docs/gaps.md`, G7.
-- 2026-12-27, session join: whether a journal entry with a newer number is of an earlier use is judged by the time in it, as its number and place can be right by chance. On a disk not shut down it has to be older than the
-  last mount and than the newest entry replayed; only one of them would believe a clock that was set back.
+- 2026-12-27, session join: whether a journal entry with a newer number is of an earlier use is judged by the time in it only on a disk still marked clean. On one not shut down a whole newer flush is
+  "nobody can tell", exit 6, whatever its time (the manager's decision on S2 of the fourth review): before, a clock that was set back hid it.
 - 2026-12-27, session join: whether a subvolume was reached is what the walk itself entered or named, not what upstream's `inum_to_path()` finds (the manager's decision on R1 of the third review). Its
   path, for the message and for `bcw subvolumes`, is found by `place.rs`, one transaction for each folder. `bcw subvolumes` prints `(its path is longer than Windows can hold)` for one that is too
   deep, with exit 6, as its answer is not complete then. A subvolume in a state that no version writes counts as one with files.
