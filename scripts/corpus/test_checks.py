@@ -1323,6 +1323,9 @@ class Links(unittest.TestCase):
 
 class Losses(unittest.TestCase):
     """That cmd_check runs the checks of lost data, on the rows that were built."""
+    CHECKS = ("lost rescue parts counts order links unreached unfinished repaired "
+              "above journal early unchecked one_disk unplugged deep").split()
+
     def run_check(self, rows, blocked=(), passes=True):
         asked = []
 
@@ -1341,21 +1344,7 @@ class Losses(unittest.TestCase):
                     mock.patch.object(corpus, "profile_rows", lambda p: [(r, "image") for r in rows]), \
                     mock.patch.object(corpus, "programs", lambda *a: world.programs()), \
                     mock.patch.object(corpus, "check_images", lambda *a: {"images": len(rows)}), \
-                    mock.patch.object(corpus, "check_lost", fake("lost")), \
-                    mock.patch.object(corpus, "check_rescue", fake("rescue")), \
-                    mock.patch.object(corpus, "check_parts", fake("parts")), \
-                    mock.patch.object(corpus, "check_counts", fake("counts")), \
-                    mock.patch.object(corpus, "check_order", fake("order")), \
-                    mock.patch.object(corpus, "check_links", fake("links")), \
-                    mock.patch.object(corpus, "check_unreached", fake("unreached")), \
-                    mock.patch.object(corpus, "check_unfinished", fake("unfinished")), \
-                    mock.patch.object(corpus, "check_repaired", fake("repaired")), \
-                    mock.patch.object(corpus, "check_above", fake("above")), \
-                    mock.patch.object(corpus, "check_journal", fake("journal")), \
-                    mock.patch.object(corpus, "check_early", fake("early")), \
-                    mock.patch.object(corpus, "check_unchecked", fake("unchecked")), \
-                    mock.patch.object(corpus, "check_one_disk", fake("one disk")), \
-                    mock.patch.multiple(corpus, check_unplugged=fake("unplugged"), check_deep=fake("deep")), \
+                    mock.patch.multiple(corpus, **{"check_" + c: fake(c.replace("_", " ")) for c in self.CHECKS}), \
                     contextlib.redirect_stdout(io.StringIO()):
                 code = corpus.cmd_check(work, "oracle", "native", "bcw.exe", results)
             with open(results) as f:
