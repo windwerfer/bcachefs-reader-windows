@@ -132,8 +132,9 @@ pub fn gone(at: &Path, why: String) -> String {
 pub fn free(to: &Path) -> io::Result<()> {
     match to.symlink_metadata() {
         Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-        // what is wrong with the name, its use says
-        Err(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        // something may be there: a rename would overwrite it
+        Err(e) => Err(e),
     }
 }
 
@@ -164,7 +165,10 @@ pub fn removed(to: &Path, e: io::Error) -> io::Error {
         Ok(()) => e,
         Err(why) => io::Error::new(
             e.kind(),
-            format!("{e}; the file is INCOMPLETE and could not be removed ({why}): delete it"),
+            format!(
+                "{e}; {} is INCOMPLETE and could not be removed ({why}): delete it",
+                host_shown(to)
+            ),
         ),
     }
 }
@@ -183,6 +187,28 @@ pub fn host_time(sec: i64, nsec: u32) -> Option<SystemTime> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_name_that_cannot_be_looked_at_is_not_free() {
+        let dir = std::env::temp_dir().join(format!("bcw-free-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        assert!(free(&dir.join("new")).is_ok());
+        assert_eq!(free(&dir).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        let long = free(&dir.join("n".repeat(300)));
+        std::fs::remove_dir(&dir).unwrap();
+        // Windows says that no such name is there, which is right too
+        assert!(long.is_err() || cfg!(windows));
+    }
+
+    #[test]
+    fn what_could_not_be_removed_is_named() {
+        let gone = std::env::temp_dir().join("bcw-no-such-file.incomplete");
+        let said = removed(&gone, io::ErrorKind::AlreadyExists.into()).to_string();
+        assert!(
+            said.contains("bcw-no-such-file.incomplete is INCOMPLETE"),
+            "{said}"
+        );
+    }
 
     #[test]
     fn a_file_somebody_holds_is_tried_again_for_a_while() {

@@ -40,6 +40,7 @@ androidbcachefs switches its image script to `bti` itself. That is that project'
 The rules: [decisions](decisions.md), 2026-12-23. In this order:
 
 1. **`export --rescue --ignore-checksums`.** First find out in what pieces the engine gives out data with a wrong checksum.
+1. **A file made between the look and the rename is overwritten** ([gaps](../gaps.md)): `hard_link` to the name, then the part removed, refuses a taken name; today's way where the target has no hard links.
 2. **`export` and `check` keep every entry in memory**, some 600 bytes each ([G5](../gaps.md#g5-image-reader)): a bound needs a second walk (`judge.rs`).
 
 ## 2b. Alpha: one kit for one run on the real Windows PC
