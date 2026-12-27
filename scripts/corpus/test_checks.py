@@ -981,17 +981,23 @@ class Counts(unittest.TestCase):
 
 
 class Unreached(unittest.TestCase):
-    """The copy with a snapshot that no folder leads to."""
+    """The copies with a snapshot that cannot be come to: an image that holds what kvdb was to change."""
     ENTRY = b"u64s 7 type dirent 21:48:4294967293 len 0 ver 0  : s1 -> 1 -> 2 type subvol\n"
+    LOST = b"bcw: not reached: subvolume 2: no folder leads to it, so\n"
 
-    def check(self, said=b"bcw: not reached: subvolume 2: no folder leads to it, so\n", code=6, entry=ENTRY, path=b"(no folder leads to it)"):
+    def check(self, lost=LOST, unread=b"bcw: not read: /snaps/s1: \n", code=6, entry=ENTRY, path=b"(no folder leads to it)"):
         def oracle(args, imgs, key=b"", timeout=600, **places):
-            self.assertTrue(args[0] == "list" or "set -r dirents 21:48:4294967293 deleted" in args)
+            if args[0] == "kvdb":
+                self.assertRegex(args[3], "dirents 21:48:4294967293 (deleted|d_parent_subvol=2)$|subvolumes 0:2:0 inode=")
+                with open(imgs[0], "w") as f:
+                    f.write(args[3])
             return answer(0, entry)
 
         def bcw(args, imgs, key=b"", timeout=600, **places):
             if imgs[0].endswith("a.img"):
                 return answer(0, files={b"a": "1", corpus.LONE + b"/a": "1"})
+            with open(imgs[0]) as f:
+                said = unread if "inode" in f.read() and args != corpus.SUBVOLUMES else lost
             text = corpus.subvolumes_golden(corpus.DAMAGED_BASE).replace(b"/" + corpus.LONE, path)
             end = b"  (list: %s)\n" % LIST
             files = {b"a": "1", LIST: corpus.list_of(answer(0, err=said + end))} if args == corpus.EXPORT else {}
@@ -1006,7 +1012,8 @@ class Unreached(unittest.TestCase):
 
     def test_it_is_said_by_every_command(self):
         self.assertEqual(self.check(), 0)
-        for flaw, wrong in (({"said": b""}, 6), ({"code": 0}, 6), ({"path": b"(ENOENT)"}, 2), ({"entry": b""}, 1)):
+        for flaw, wrong in (({"lost": b""}, 14), ({"unread": b""}, 4), ({"unread": self.LOST}, 4), ({"code": 0}, 18),
+                            ({"path": b"(ENOENT)"}, 6), ({"entry": b""}, 1)):
             self.assertEqual(self.check(**flaw), wrong, flaw)
 
 

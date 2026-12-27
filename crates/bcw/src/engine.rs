@@ -389,7 +389,8 @@ impl Image {
             })
     }
 
-    /// What is above folder @at, by what its inode says.
+    /// What is above folder @at: the folder that its inode names, if the entry there leads
+    /// to @at, as a lookup from above would find it.
     fn above(&self, at: SubvolInum) -> Above {
         let trans = bcachefs_kernel::btree_trans!(self.fs());
         let found = trans.lockrestart_do(|t| {
@@ -404,11 +405,18 @@ impl Image {
                 parent => parent,
             };
             let inum = inode.bi_dir;
+            let dir = SubvolInum { subvol, inum };
             let mut iter = BtreeIter::uninit(t.trans());
             let entry = namei::inode_get_dirent(t, &mut iter, &inode, &mut snapshot)?;
-            Ok(match dirent::Dirent::new(entry) {
-                Some(d) => Above::Folder(SubvolInum { subvol, inum }, d.name().as_bytes().to_vec()),
-                None => Above::Nothing,
+            let Some(entry) = dirent::Dirent::new(entry) else {
+                return Ok(Above::Nothing);
+            };
+            let name = entry.name().as_bytes().to_vec();
+            let leads = dirent::read_target(t, dir, entry)? == Some(at);
+            Ok(if leads {
+                Above::Folder(dir, name)
+            } else {
+                Above::Nothing
             })
         });
         self.noted(found).unwrap_or(Above::Nothing)

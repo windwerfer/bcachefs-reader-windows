@@ -407,7 +407,7 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   the same words all the same, of every command (2026-12-26): a disk of a mirror that was left out for a while is whole, but its files are old, and `bcw` cannot see that from it alone. A device removed from the filesystem is not missing.
 - **A snapshot or subvolume that no folder leads to (2026-12-26):** it was left out with exit 0, and `subvolumes` gave an engine error as its path. `check`, `export` and `list -R` of the whole
   image, and `subvolumes`, name it as `not reached` and end with exit 6. Its files cannot be read: `bcw` has no way to name it in a path. One that is marked as unlinked or deleted is none. What was reached is what the walk
-  itself entered (2026-12-27), not what upstream's `namei::inum_to_path()` says: that aborts on a sound image 1000 folders deep (the corpus part `deep`). A path longer than Windows can hold is said to be that. Damage that took
+  itself entered (2026-12-27), not what upstream's `namei::inum_to_path()` says: that aborts on a sound image 1000 folders deep (the corpus part `deep`). Nor does that see an entry its folder hides, for it says that it is in another subvolume. A path longer than Windows can hold is said to be that. Damage that took
   the subvolume's own key too is seen only by the entry of a folder that leads there.
 - **An older state of a file, or none, with a snapshot (2026-12-24, fixed in `bcw`; E17 in bcachefs-shared's `engine-findings.md`, which has the
   details):** on an image that was not shut down, `bcw` missed changes made shortly before a snapshot. A file came out in its old size,

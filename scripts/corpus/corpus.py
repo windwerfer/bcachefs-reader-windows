@@ -1720,28 +1720,40 @@ def check_links(t, p, scratch):
 LONE = b"snaps/s1"  # a snapshot of DAMAGED_BASE
 
 
+# What check_unreached() does to the snapshot LONE, whose entry is at %(entry)s: (what, kvdb's command, whether its folder still
+# shows an entry for it)
+UNREACHED = [
+    ("no entry", "set -r dirents %(entry)s deleted", False),
+    ("an entry of another subvolume", "update dirents %(entry)s d_parent_subvol=%(id)s", False),
+    ("no root", "update subvolumes 0:%(id)s:0 inode=99999", True),
+]
+
+
 def check_unreached(t, img, p, scratch):
-    """A copy of the image @img of DAMAGED_BASE without the entry of its directory that leads to the snapshot LONE, which is
-    still there: said by every command, with exit 6, and all else is as it was."""
+    """Copies of the image @img of DAMAGED_BASE where the snapshot LONE, which is still there, cannot be come to: its folder's
+    entry is gone, or leads there only from another subvolume, which hides it, or the entry is right and the snapshot's root is
+    not there. Said once by every command, with exit 6, and all else is as it was."""
     base, copy = p.native(EXPORT, [img], out=os.path.join(scratch, "base")), os.path.join(scratch, "unreached.img")
     entry = re.search(rb"(?m) type dirent (\S+) len .*: %s -> \d+ -> (\d+) type subvol" % os.path.basename(LONE),
                       p.oracle(["list", "-b", "dirents", IMGS], [img]).stdout)
     if not t.check(entry, "unreached: no entry leads to %r" % LONE):
         return False
-    shutil.copyfile(img, copy)
-    at, number = entry[1].replace(b"U32_MAX", b"4294967295").decode(), entry[2]
-    made = p.oracle(["kvdb", "--rw", "-c", "set -r dirents %s deleted" % at, IMGS], [copy])
-    good = t.check(made.returncode == 0, "unreached: kvdb: exit %d: %s" % (made.returncode, made.stderr[-300:]))
-    said = b"bcw: not reached: subvolume %s: no folder leads to it" % number
+    at, number, good = entry[1].replace(b"U32_MAX", b"4294967295").decode(), entry[2], True
     rest = {f: s for f, s in base.files.items() if not f.startswith(LONE + b"/")}
     lines = [line.replace(b"/" + LONE, b"(no folder leads to it)") for line in subvolumes_golden(DAMAGED_BASE).splitlines()]
-    for args in (EXPORT, LIST, SUBVOLUMES):
-        for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
-            right = {"export": a.files == {**rest, SKIPPED: list_of(a)}, "list": LONE + b"/" not in a.stdout and b"snaps/s2/" in a.stdout,
-                     "subvolumes": a.stdout.splitlines() == lines}[args[0]]
-            good &= t.check(a.returncode == Exit.READ and right and a.stderr.count(said) == 1 and b"ENOENT" not in a.stdout + a.stderr,
-                            "unreached: %s: %s: exit %d, want %d; the rest %s: %s"
-                            % (asked(args), who, a.returncode, Exit.READ, "right" if right else "wrong", a.stderr[-300:]))
+    lost, unread = b"bcw: not reached: subvolume %s: no folder leads to it" % number, b"bcw: not read: /%s: " % LONE
+    for what, change, shown in UNREACHED:
+        shutil.copyfile(img, copy)
+        made = p.oracle(["kvdb", "--rw", "-c", change % {"entry": at, "id": number.decode()}, IMGS], [copy])
+        good &= t.check(made.returncode == 0, "unreached: %s: kvdb: exit %d: %s" % (what, made.returncode, made.stderr[-300:]))
+        for args in (EXPORT, LIST, SUBVOLUMES):
+            said, other = (unread, lost) if shown and args != SUBVOLUMES else (lost, unread)
+            for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+                right = {"export": a.files == {**rest, SKIPPED: list_of(a)}, "list": LONE + b"/" not in a.stdout and b"snaps/s2/" in a.stdout,
+                         "subvolumes": a.stdout.splitlines() == lines}[args[0]]
+                good &= t.check(a.returncode == Exit.READ and right and a.stderr.count(said) == 1 and other not in a.stderr,
+                                "unreached: %s: %s: %s: exit %d, want %d; the rest %s: %s"
+                                % (what, asked(args), who, a.returncode, Exit.READ, "right" if right else "wrong", a.stderr[-300:]))
     print("%-14s %s" % ("unreached", ok(good)))
     return good
 
