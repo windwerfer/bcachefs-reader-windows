@@ -179,3 +179,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 bcw: a file that two unfinished changes are noted for is `not finished`, exit 6, with the words that nobody can tell what it was to be; before, the first of the two was taken, and `fsck -y` takes the last (third review, R3).
 - 2026-12-27 bcw: a hostile journal no longer keeps it busy for minutes: no checksum of an entry longer than 4 MiB, at most 1 GiB read and summed for each disk, then exit 6 (fourth review, S3).
 - 2026-12-27 bcw: a disk still marked clean gets the note also if the clock of the computer that used it last was behind, when its first journal entry has the very next number (fourth review, S4).
+- 2026-12-27 bcw: "everything is fine" is no longer said of a state from before the last use: a whole flush of that use that is not read is exit 6, else the note says of what time the state is (fourth review, S1).

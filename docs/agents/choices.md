@@ -362,3 +362,5 @@ Entry shape:
   deep, with exit 6, as its answer is not complete then. A subvolume in a state that no version writes counts as one with files.
 - 2026-12-27, session join: the search for lost journal flushes stops after 1 GiB read and summed for each disk and then says that nobody can tell (exit 6); it was 256 MiB, after which the header was
   believed. Reason: believing it is exit 0 on a hostile image, and with the old size 1.6 MiB of torn entries that were never flushed would have been called damage.
+- 2026-12-27, session join: whether `fs/` read a use before the last one is looked for from where the last shutdown left the journal, in at most 32 buckets, not in what `fs/` read: it keeps no entry that it takes
+  for older than what it needs, and the last use begins exactly there.
