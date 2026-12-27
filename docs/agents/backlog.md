@@ -50,9 +50,16 @@ Next is B4.
 
 The first change after the kit: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops ([decision](decisions.md), 2026-12-27; [G8](../gaps.md#g8-windows-semantics)).
 
-**`export` of many small files is slow on Windows.** 20,000 files (32 MB) in the VM, 2026-12-27, one run each, in this order, Defender on: robocopy 44 s (Defender
-24 s of CPU), `tar` unpacking 27 s (18 s), `bcw export` 182 s (285 s); a first `bcw export` after a fresh start 386 s. Not known why Defender does so much more for `bcw`: to try apart are the
-name `.incomplete` and its rename, the look at each name, how the file is opened, and that the program is not known to Defender. To be tried in the VM (`scripts/winvm`). Telling users to make an exception in Defender is no solution.
+**`export` of many small files is slow on Windows.** In the VM on 2026-12-27 (2 processors, Defender on, the computer otherwise idle), 2,000 small files, two runs each: `tar.exe` of
+Windows 3.6 to 3.8 s, `bcw export` 14 to 15 s, whether Defender had seen the content or not. No measurement for [performance](../performance.md). What it is:
+
+- **Where the program is.** The same `tar.exe` copied to another folder, its signature still valid: 8 to 9 s instead of 3. Python, signed too: 6 to 11 s. So a signature alone does not help.
+  To be tried: `bcw.exe` in `C:\Program Files`.
+- **The rest is ours, perhaps.** A test program that only creates, writes and closes: 7 to 8 s, half of `bcw`. The name `.incomplete` with its rename is the first to look at; an
+  earlier test of it was too noisy to tell.
+- Several files at once gained nothing with 2 processors.
+
+First again on a real PC with more processors: if it hardly shows there, leave it. Telling users to make an exception in Defender is no solution.
 
 ## 3. Small and independent
 
