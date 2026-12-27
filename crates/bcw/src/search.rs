@@ -92,10 +92,11 @@ impl<R: Ring> Search<R> {
         let from = last.map_or(0, |c| c.0.min(self.known.newest));
         let mut starts = BTreeMap::<usize, usize>::new();
         for &(_, bucket, at) in copies.iter().filter(|c| c.0 >= from) {
-            starts
-                .entry(bucket)
-                .and_modify(|start| *start = at.min(*start))
-                .or_insert(at);
+            // an entry that fs/ doesn't know can be the first one of the next bucket
+            for (bucket, at) in [(bucket, at), (self.after(bucket, 1), 0)] {
+                let start = starts.entry(bucket).or_insert(at);
+                *start = at.min(*start);
+            }
         }
         for (bucket, start) in starts {
             self.on_from(bucket, start);
@@ -568,6 +569,34 @@ mod tests {
         assert_eq!(newer(&disk), lost(&[22], false), "the newest, torn");
         disk.put((6, 2), 23, true, 0);
         assert_eq!(newer(&disk), lost(&[22], true), "in the next one");
+    }
+
+    #[test]
+    fn a_flush_without_its_magic_is_found_at_the_start_of_the_next_bucket() {
+        let mut disk = replayed(8);
+        disk.put((6, 0), 21, true, 0);
+        disk.change(6, 0, |p| p[16] ^= 1);
+        disk.put((6, 1), 22, false, 0);
+        let copies = [(20, 5, 0), (22, 6, BLOCK)];
+        let newer = Search::new(&disk, known(20)).all(&copies);
+        assert_eq!(newer, lost(&[21], false));
+    }
+
+    #[test]
+    fn entries_never_flushed_lead_on_to_the_next_bucket() {
+        let mut disk = replayed(8);
+        disk.put((6, 0), 21, false, 0);
+        disk.put((7, 0), 22, false, 0);
+        disk.put((0, 1), 23, true, 0);
+        assert_eq!(newer(&disk), lost(&[], true));
+        disk.tear(0, 1);
+        assert_eq!(newer(&disk), lost(&[23], false));
+        disk.put((6, 0), 19, false, 0);
+        assert_eq!(
+            newer(&disk),
+            lost(&[], false),
+            "nothing newer in the next one"
+        );
     }
 
     #[test]
