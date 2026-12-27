@@ -50,6 +50,10 @@ Next is B4.
 
 The first change after the kit: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops ([decision](decisions.md), 2026-12-27; [G8](../gaps.md#g8-windows-semantics)).
 
+**`export` of many small files is slow on Windows.** 20,000 files (32 MB) in the VM, 2026-12-27, one run each, in this order, Defender on: robocopy 44 s (Defender
+24 s of CPU), `tar` unpacking 27 s (18 s), `bcw export` 182 s (285 s); a first `bcw export` after a fresh start 386 s. Not known why Defender does so much more for `bcw`: to try apart are the
+name `.incomplete` and its rename, the look at each name, how the file is opened, and that the program is not known to Defender. To be tried in the VM (`scripts/winvm`). Telling users to make an exception in Defender is no solution.
+
 ## 3. Small and independent
 
 - **Fuzzing:** the `extent` and `dirent` targets do not make the checksums again yet ([G7](../gaps.md#g7-hostile-images)). See the
