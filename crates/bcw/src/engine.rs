@@ -617,18 +617,10 @@ impl Tree for Image {
             }
         };
         let mut entries = Vec::new();
-        let read = self
-            .noted(dirent::readdir(
-                fs,
-                dir,
-                &mut hash,
-                // 0 and 1 are `.` and `..`, which readdir's caller adds
-                &mut Entries {
-                    pos: 2,
-                    entries: &mut entries,
-                },
-            ))
-            .map_err(|e| engine_error(Class::Read, "reading a directory", &e));
+        let read = in_parts(&mut entries, |part| {
+            self.noted(dirent::readdir(fs, dir, &mut hash, part))
+        })
+        .map_err(|e| engine_error(Class::Read, "reading a directory", &e));
         entries.sort();
         (entries, read)
     }
@@ -804,8 +796,16 @@ fn listed_kind(target: DirentTarget) -> Option<Kind> {
     }
 }
 
+/// The entries of a directory that one readdir() gives. It looks up each subvolume in the
+/// same transaction, which has room for some 1000 of them.
+const PART: usize = 500;
+
+/// Where the names that one readdir() gives go. It ends at the entry that is one too many,
+/// and the next one begins there.
 struct Entries<'a> {
     pos: u64,
+    room: usize,
+    more: bool,
     entries: &'a mut Vec<Vec<u8>>,
 }
 
@@ -819,15 +819,83 @@ impl dirent::DirEmit for Entries<'_> {
     }
 
     fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, _type: dirent::DType) -> bool {
-        self.entries.push(name.to_vec());
-        true
+        self.more = self.room == 0;
+        if !self.more {
+            self.room -= 1;
+            self.entries.push(name.to_vec());
+        }
+        !self.more
     }
+}
+
+/// All names of a directory to @entries, by as many calls of @readdir as that takes.
+fn in_parts<E>(
+    entries: &mut Vec<Vec<u8>>,
+    mut readdir: impl FnMut(&mut Entries<'_>) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    // 0 and 1 are `.` and `..`, which readdir's caller adds
+    let (mut pos, mut more) = (2, true);
+    while more {
+        let mut part = Entries {
+            pos,
+            room: PART,
+            more: false,
+            entries,
+        };
+        readdir(&mut part)?;
+        (pos, more) = (part.pos, part.more);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bcachefs_kernel::errcode::Errcode;
+    use dirent::DirEmit;
+
+    /// As dirent::readdir() of a directory with entries at @offsets: how many it looked at.
+    fn readdir(offsets: &[u64], part: &mut Entries<'_>) -> usize {
+        let (mut seen, from) = (0, part.pos);
+        for &at in offsets.iter().filter(|&&at| at >= from) {
+            seen += 1;
+            part.set_pos(at);
+            if !part.emit(at.to_string().as_bytes(), at, 0, dirent::DType::reg) {
+                break;
+            }
+            part.set_pos(at + 1);
+        }
+        seen
+    }
+
+    #[test]
+    fn t1_a_large_directory_is_read_in_parts_and_each_entry_once() {
+        for nr in [0, 1, PART - 1, PART, PART + 1, 2 * PART, 5000] {
+            // names of one hash are next to one another
+            for apart in [1, 7] {
+                let offsets: Vec<_> = (0..nr as u64).map(|n| 2 + n * apart).collect();
+                let (mut entries, mut most) = (Vec::new(), 0);
+                let read = in_parts(&mut entries, |part| {
+                    most = most.max(readdir(&offsets, part));
+                    Ok::<_, ()>(())
+                });
+                let want: Vec<_> = offsets.iter().map(|o| o.to_string().into_bytes()).collect();
+                assert_eq!((read, entries), (Ok(()), want), "{nr}");
+                assert!(most <= PART + 1, "{most}");
+            }
+        }
+    }
+
+    #[test]
+    fn t1_what_was_read_before_an_error_is_kept() {
+        let (mut entries, mut calls) = (Vec::new(), 0);
+        let read = in_parts(&mut entries, |part| {
+            calls += 1;
+            readdir(&Vec::from_iter(2..2000), part);
+            if calls == 2 { Err("a node") } else { Ok(()) }
+        });
+        assert_eq!((read, entries.len()), (Err("a node"), 2 * PART));
+    }
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("bcw-engine-{}-{name}", std::process::id()));

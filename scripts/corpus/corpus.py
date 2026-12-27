@@ -58,6 +58,7 @@ they are reproducible without stored images (the unclean row excepted: where the
 row is judged against the Linux build, not the generator).
 """
 
+import collections
 import concurrent.futures
 import contextlib
 import dataclasses
@@ -1941,18 +1942,23 @@ def check_unplugged(t, p, scratch, fixture):
     return good
 
 
-# Sound filesystems that are deep: (what, what the writer does, the deepest folder, whether bcw.exe exports it too: Wine takes
-# minutes to make 1000 folders in one another)
+# Sound filesystems that are deep, or have many snapshots in one folder: (what, what the writer does, the paths that are looked
+# for, whether each is a snapshot with the file small in it, whether bcw.exe exports it too: Wine takes minutes to make 1000
+# folders in one another)
 DEEP = [
-    ("folders with a snapshot at their bottom", ["mkdir " + "/d" * n for n in range(1, 1001)] + ["snapshot / " + "/d" * 1000 + "/s"], "d/" * 1000 + "s", False),
-    ("subvolumes in one another", ["subvol " + "/v" * n for n in range(1, 401)], "/".join("v" * 400), True),
+    ("folders with a snapshot at their bottom", ["mkdir " + "/d" * n for n in range(1, 1001)] + ["snapshot / " + "/d" * 1000 + "/s"],
+     ["d/" * 1000 + "s"], True, False),
+    ("subvolumes in one another", ["subvol " + "/v" * n for n in range(1, 401)], ["/".join("v" * 400)], False, True),
+    # the engine has room to look up some 1020 at once
+    ("snapshots side by side", ["mkdir /s"] + ["snapshot / /s/h%d ro" % n for n in range(1100)], ["s/h%d" % n for n in range(1100)], True, True),
 ]
 
 
 def check_deep(t, p, scratch, fixture):
-    """Filesystems with nothing wrong but how deep they are: every command gives all of it, with exit 0."""
-    good, ops = True, os.path.join(scratch, "deep.ops")
-    for what, lines, deepest, on_windows in DEEP:
+    """Filesystems with nothing wrong but how deep they are, or how many snapshots are in a folder: every command gives all of
+    it, each once, with exit 0."""
+    good, ops, small = True, os.path.join(scratch, "deep.ops"), sha(own_data("small"))
+    for what, lines, paths, copies, on_windows in DEEP:
         img, = format_own(p.oracle, scratch, [], ["deep.img"], ("small",))
         with open(ops, "w") as f:
             f.write("\n".join(lines) + "\n")
@@ -1960,13 +1966,19 @@ def check_deep(t, p, scratch, fixture):
         if not t.check(made.returncode == 0, "deep: %s: bc-fixture exited %d: %s" % (what, made.returncode, made.stderr[-300:])):
             good = False
             continue
+        files = ["small"] + ["%s/small" % path for path in paths if copies]
         for args in (CHECK, LIST, EXPORT, SUBVOLUMES):
             both = run_both(args, [img], img, p) if args != EXPORT or on_windows else (None, p.native(args, [img], out=img + ".out"))
             for who, a in zip(("bcw.exe", "native"), both):
                 if a is None:
                     continue
-                right = {"check": b"no damage found" in a.stderr, "export": a.files.get(b"small") == sha(own_data("small"))}.get(
-                    args[0], any(line.endswith(deepest.encode()) for line in a.stdout.splitlines()))
+                if args == CHECK:
+                    right = b"no damage found" in a.stderr
+                elif args == EXPORT:
+                    right = all(a.files.get(path.encode()) == small for path in files)
+                else:
+                    given = collections.Counter(line.split()[-1].lstrip(b"/") for line in a.stdout.splitlines() if line)
+                    right = all(given[path.encode()] == 1 for path in paths)
                 good &= t.check(a.returncode == 0 and right, "deep: %s: %s: %s: exit %d, want 0; the answer %s: %s"
                                 % (what, asked(args), who, a.returncode, "right" if right else "wrong", a.stderr[-300:]))
     print("%-14s %s" % ("deep", ok(good)))

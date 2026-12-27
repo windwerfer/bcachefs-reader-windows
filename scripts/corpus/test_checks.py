@@ -1020,14 +1020,16 @@ class Unreached(unittest.TestCase):
 
 
 class Deep(unittest.TestCase):
-    """The filesystems that are only deep."""
-    def check(self, code=0, deepest=True, small=corpus.sha(corpus.own_data("small")), made=0):
+    """The filesystems that are only deep, or have many snapshots in a folder."""
+    def check(self, code=0, last=1, small=corpus.sha(corpus.own_data("small")), made=0):
         def bcw(args, imgs, key=b"", timeout=600, **places):
             with open(os.path.join(os.path.dirname(imgs[0]), "deep.ops")) as f:
-                last = f.read().split()[-1].encode()
-            out = b"x " + (last if deepest else b"/d") + b"\n" if args[0] in ("list", "subvolumes") else b""
+                paths = [line.removesuffix(" ro\n").split()[-1].encode() for line in f]
+            paths = paths[:-1] + paths[-1:] * last
+            out = b"".join(b"x %s\n" % path for path in paths) if args[0] in ("list", "subvolumes") else b""
             err = b"bcw: Check finished: no damage found in 1 file.\n" if args[0] == "check" else b""
-            return answer(code, out, err, files={b"small": small} if args[0] == "export" else {})
+            files = {path[1:] + b"/small": small for path in paths} | {b"small": corpus.sha(corpus.own_data("small"))}
+            return answer(code, out, err, files=files if args[0] == "export" else {})
 
         def format_own(oracle, scratch, options, images, names=()):
             return [os.path.join(scratch, images[0])]
@@ -1041,7 +1043,7 @@ class Deep(unittest.TestCase):
 
     def test_all_of_it_is_given(self):
         self.assertEqual(self.check(), 0)
-        for flaw, wrong in (({"code": 134}, 15), ({"deepest": False}, 8), ({"small": "0"}, 3), ({"made": 1}, 2)):
+        for flaw, wrong in (({"code": 134}, 23), ({"last": 0}, 15), ({"last": 2}, 12), ({"small": "0"}, 3), ({"made": 1}, 3)):
             self.assertEqual(self.check(**flaw), wrong, flaw)
 
 
