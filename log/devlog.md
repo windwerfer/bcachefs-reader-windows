@@ -184,3 +184,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 bcw: export gives small files too their name only when they are whole, so a killed one leaves a `NAME.incomplete` and no short file that looks whole.
 - 2026-12-27 bcw: show-super escapes what a terminal takes as a command, in the label its line ends too; a label that is not UTF-8 no longer leaves it empty.
 - 2026-12-27 bcw: a pipe given as the image is refused at once, exit 3, where bcw waited for its other end.
+- 2026-12-27 bcw: subvolumes and the walk of all files say a key among the subvolumes that is none, exit 6; it was skipped, exit 0.

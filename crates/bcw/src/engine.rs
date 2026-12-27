@@ -377,47 +377,36 @@ impl Image {
         Ok(buf[..len].to_vec())
     }
 
-    /// The root of every subvolume, by ID, and its key.
-    fn subvolume_keys(&self) -> Result<Vec<(SubvolInum, Subvolume)>> {
+    /// roots() of the filesystem's subvolumes.
+    fn subvolume_keys(&self) -> Result<(Vec<Root>, Result<()>)> {
         let trans = bcachefs_kernel::btree_trans!(self.fs());
-        let mut keys: Vec<(u64, Subvolume)> = Vec::new();
+        let mut keys = Vec::new();
         let mut iter = BtreeIter::new(&trans, Btree::subvolumes, POS_MIN, BtreeIterFlags::empty());
         iter.for_each(&trans, |_, _, k| {
-            if let Some(v) = subvolume::val(k) {
-                keys.push((k.k.p.offset, v));
-            }
+            keys.push((k.k.p.offset, subvolume::val(k)));
             Ok(())
         })
         .map_err(|e| engine_error(Class::Read, "reading the subvolumes", &e))?;
-        let rooted = keys.into_iter().map(|(id, v)| {
-            let not_an_id = |_| {
-                let why = format!("subvolume {id}: not an ID: the image is damaged");
-                Error::new(Class::Read, why)
-            };
-            let subvol = u32::try_from(id).map_err(not_an_id)?;
-            let inum = v.inode.get();
-            Ok((SubvolInum { subvol, inum }, v))
-        });
-        rooted.collect()
+        Ok(roots(keys))
     }
 
-    /// Every subvolume, by ID, given to @each.
+    /// Every subvolume, by ID, given to @each; then an error if there are others.
     pub fn subvolumes(&self, each: &mut dyn FnMut(Subvol) -> Result<()>) -> Result<()> {
         let mut places = Places::new(|at| self.above(at));
-        self.subvolume_keys()?
-            .into_iter()
-            .try_for_each(|(root, v)| {
-                each(Subvol {
-                    id: root.subvol,
-                    ro: v.ro(),
-                    snapshot: v.snap(),
-                    state: state(&v),
-                    creation_parent: v.creation_parent.get(),
-                    fs_path_parent: v.fs_path_parent.get(),
-                    inode: root.inum,
-                    place: places.of(root),
-                })
+        let (all, others) = self.subvolume_keys()?;
+        all.into_iter().try_for_each(|(root, v)| {
+            each(Subvol {
+                id: root.subvol,
+                ro: v.ro(),
+                snapshot: v.snap(),
+                state: state(&v),
+                creation_parent: v.creation_parent.get(),
+                fs_path_parent: v.fs_path_parent.get(),
+                inode: root.inum,
+                place: places.of(root),
             })
+        })?;
+        others
     }
 
     /// What is above folder @at: the folder that its inode names, if the entry there leads
@@ -536,6 +525,32 @@ fn no_checksum(fs: &Fs, k: BkeySC<'_>) -> bool {
     !k.extent_is_reservation(fs) && k.arm::<Ptrs>().is_some_and(none)
 }
 
+/// The root of a subvolume, and its key.
+type Root = (SubvolInum, Subvolume);
+
+/// The subvolumes in @keys, by their offsets; an error names the first that is none.
+fn roots(keys: Vec<(u64, Option<Subvolume>)>) -> (Vec<Root>, Result<()>) {
+    let (mut roots, mut others) = (Vec::new(), Ok(()));
+    for (id, v) in keys {
+        match (u32::try_from(id), v) {
+            (Ok(subvol), Some(v)) => {
+                let inum = v.inode.get();
+                roots.push((SubvolInum { subvol, inum }, v));
+            }
+            (subvol, _) if others.is_ok() => {
+                let why = match subvol {
+                    Ok(_) => "its key is not that of a subvolume",
+                    Err(_) => "not an ID",
+                };
+                let why = format!("subvolume {id}: {why}: the image is damaged");
+                others = Err(Error::new(Class::Read, why));
+            }
+            _ => {}
+        }
+    }
+    (roots, others)
+}
+
 fn state(v: &Subvolume) -> SubvolState {
     match v.state_compat() {
         SubvolumeState::live => SubvolState::Live,
@@ -627,7 +642,8 @@ impl Tree for Image {
     }
 
     fn live(&self) -> Result<Vec<SubvolInum>> {
-        let mut all = self.subvolume_keys()?;
+        let (mut all, others) = self.subvolume_keys()?;
+        others?;
         all.retain(|(_, v)| state(v).holds_files());
         Ok(all.into_iter().map(|(root, _)| root).collect())
     }
@@ -897,6 +913,31 @@ mod tests {
         ] {
             assert!(!is_pipe(Path::new(other)), "{other}");
         }
+    }
+
+    #[test]
+    fn a_key_that_is_no_subvolume_s_is_said_and_hides_no_other() {
+        let v = || Some(Subvolume::default());
+        let ids = |keys| {
+            let (all, others) = roots(keys);
+            let ids: Vec<_> = all.iter().map(|r| r.0.subvol).collect();
+            (ids, others.map_err(|e| (e.class, e.msg)))
+        };
+        assert_eq!(ids(vec![(1, v()), (2, v())]), (vec![1, 2], Ok(())));
+        let said = |why: &str| {
+            Err((
+                Class::Read,
+                format!("subvolume {why}: the image is damaged"),
+            ))
+        };
+        assert_eq!(
+            ids(vec![(1, v()), (2, None), (3, None), (4, v())]),
+            (vec![1, 4], said("2: its key is not that of a subvolume"))
+        );
+        assert_eq!(
+            ids(vec![(1 << 32, v()), (u64::MAX, None)]),
+            (vec![], said("4294967296: not an ID"))
+        );
     }
 
     #[test]
