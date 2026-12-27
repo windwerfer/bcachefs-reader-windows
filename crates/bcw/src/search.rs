@@ -58,6 +58,9 @@ const FARTHEST: usize = 2048;
 /// takes a checksum for every bit of FLIPS. When they are used up nobody can tell.
 const BUDGET: usize = 1 << 30;
 
+/// The buckets flushed_since() reads before it says that nobody can tell.
+const MOST_OF_A_USE: usize = 32;
+
 pub struct Search<R> {
     ring: R,
     known: Known,
@@ -206,7 +209,10 @@ impl<R: Ring> Search<R> {
         let mut entries = Vec::new();
         let mut next = Some(start);
         while let Some(at) = next {
-            let found = bucket.get_mut(at..).and_then(|place| self.entry(place));
+            let mut found = bucket.get_mut(at..).and_then(|place| self.entry(place));
+            if let Some(found) = &mut found {
+                found.at = at;
+            }
             next = match found.as_ref().and_then(|f| f.bytes) {
                 Some(bytes) => Some(at + bytes),
                 None => next_magic(bucket, at, self.ring.block(), self.ring.magic()),
@@ -225,6 +231,7 @@ impl<R: Ring> Search<R> {
             Entry::Hidden(says) => (says, false),
             Entry::Damaged(says) => {
                 return Some(Found {
+                    at: 0,
                     says: was(place, |j| self.right(j)).unwrap_or(says),
                     whole: false,
                     bytes: None,
@@ -235,12 +242,47 @@ impl<R: Ring> Search<R> {
         };
         let j = Jset::<Unvalidated>::from_bytes_mut(place).ok()?;
         Some(Found {
+            at: 0,
             says,
             whole,
             bytes: Some(j.as_bytes().len().next_multiple_of(ring.block())),
             time: ring.time(j),
             alone: says.flush && j.last_seq == j.seq,
         })
+    }
+
+    /// Whether there may be a whole flush written since known.since that is not one of those
+    /// @replayed, each as (bucket, bytes into it), whatever its number. A disk pulled out while
+    /// still marked clean is used again from the last shutdown on, which left the journal @at in
+    /// @bucket: `fs/` then replays the use before, if that one got to higher numbers. Looked at
+    /// are that bucket, the next one, and more as long as one has an entry of that time.
+    pub fn flushed_since(&self, bucket: usize, at: usize, replayed: &[(usize, usize)]) -> bool {
+        let nr = self.ring.seqs().len();
+        if bucket >= nr {
+            return false;
+        }
+        for step in 0..nr {
+            if step == MOST_OF_A_USE {
+                return true;
+            }
+            let bucket = self.after(bucket, step);
+            let Some(mut data) = self.bucket(bucket) else {
+                return true;
+            };
+            let mut found = self.scan(&mut data, if step == 0 { at } else { 0 });
+            if self.is_spent() {
+                return true;
+            }
+            found.retain(|f| f.time != 0 && f.time >= self.known.since);
+            let missed = |f: &Found| f.whole && f.says.flush && !replayed.contains(&(bucket, f.at));
+            if found.iter().any(missed) {
+                return true;
+            }
+            if step != 0 && found.is_empty() {
+                return false;
+            }
+        }
+        false
     }
 
     /// When the entry of the last shutdown was written, if it is in @bucket; 0 if not. None if
@@ -283,6 +325,8 @@ impl<R: Ring> Search<R> {
 /// A journal entry on a device.
 #[derive(Debug)]
 struct Found {
+    /// Where in its bucket scan() met it.
+    at: usize,
     says: Says,
     whole: bool,
     /// Its room; None if it is damaged, as then its size may be what is wrong.
@@ -794,6 +838,58 @@ mod tests {
         assert_eq!(since(0), lost(&[], true), "not known");
         disk.put((5, 2), 22, true, 0);
         assert_eq!(newer(&disk), lost(&[], true), "it does not say");
+    }
+
+    /// Shut down in block 1 of bucket 5; the last use began at 100.
+    fn flushed_since(disk: &Disk, replayed: &[(usize, usize)]) -> bool {
+        let known = Known {
+            since: 100,
+            ..known(40)
+        };
+        Search::new(disk, known).flushed_since(5, BLOCK, replayed)
+    }
+
+    #[test]
+    fn s1_a_whole_flush_of_the_last_use_counts_whatever_its_number() {
+        let before = || {
+            let mut disk = Disk::new(8, 4);
+            disk.put((5, 0), 20, true, 101);
+            disk.put((5, 2), 22, true, 99);
+            disk.put((6, 0), 40, true, 99);
+            disk
+        };
+        assert!(!flushed_since(&before(), &[]), "only what is older");
+        for place in [(5, 1), (5, 3), (6, 0), (6, 3)] {
+            let mut disk = before();
+            disk.put(place, 21, false, 100);
+            assert!(!flushed_since(&disk, &[]), "{place:?}: never flushed");
+            disk.put(place, 21, true, 100);
+            assert!(flushed_since(&disk, &[]), "{place:?}");
+            let replayed = [(place.0, place.1 * BLOCK)];
+            assert!(!flushed_since(&disk, &replayed), "{place:?}: replayed");
+            disk.tear(place.0, place.1);
+            assert!(!flushed_since(&disk, &[]), "{place:?}: torn");
+        }
+        let mut disk = before();
+        disk.put((7, 0), 24, true, 100);
+        assert!(!flushed_since(&disk, &[]), "nothing of that use before it");
+        disk.put((6, 1), 23, false, 100);
+        assert!(flushed_since(&disk, &[]));
+    }
+
+    #[test]
+    fn s1_the_search_for_the_last_use_ends() {
+        let mut disk = Disk::new(64, 4);
+        for step in 0..MOST_OF_A_USE {
+            assert!(!flushed_since(&disk, &[]), "{step}");
+            disk.put(((5 + step) % 64, 1), 21, false, 100);
+        }
+        assert!(flushed_since(&disk, &[]), "nobody can tell");
+        for bad in [5, 6] {
+            let mut disk = Disk::new(8, 4);
+            disk.bad.push(bad);
+            assert!(flushed_since(&disk, &[]), "{bad} can't be read");
+        }
     }
 
     /// Shut down at 20, its entry in block 1 of bucket 5, and what is @found after it.

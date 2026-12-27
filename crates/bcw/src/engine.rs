@@ -190,14 +190,18 @@ impl Image {
 
     /// How its last use ended, and when that began.
     pub fn last_use(&self) -> LastUse {
-        let mut left = self.watch.left();
+        let (mut left, state) = self.watch.left();
         if left != Left::ShutDown && never_used(&self.devs, &read_only_opts()) {
             left = Left::ShutDown;
         }
         let mounted = (left != Left::ShutDown)
             .then(|| last_mount(&self.devs, &read_only_opts()))
             .flatten();
-        LastUse { left, mounted }
+        LastUse {
+            left,
+            mounted,
+            state,
+        }
     }
 
     /// @r, a read's: whether it met damage noted.

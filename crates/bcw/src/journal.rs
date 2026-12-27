@@ -2,7 +2,7 @@
 //! What the journal of an open filesystem says of how it was left.
 
 use crate::damage::devices_given;
-use crate::left::{Left, last_mount};
+use crate::left::{Left, is_before, last_mount};
 use crate::search::{Known, Newer, Ring, Search};
 use bcachefs_kernel::c;
 use bcachefs_kernel::errcode::BchError;
@@ -25,6 +25,9 @@ pub struct Journal {
     /// flushes that are lost, if that is more than the newest one, cut off.
     pub unverified: usize,
     pub left: Left,
+    /// When the newest entry replayed was written, on a disk that was not shut down; 0 if
+    /// that is not known.
+    pub state: u64,
 }
 
 impl Journal {
@@ -34,6 +37,7 @@ impl Journal {
     /// them may have a whole copy.
     fn new(
         entries: &[(u64, bool, bool)],
+        state: u64,
         devices: (usize, usize),
         newer: impl FnOnce(u64) -> Newer,
     ) -> Self {
@@ -57,6 +61,7 @@ impl Journal {
             } else {
                 Left::InUse
             },
+            state,
         }
     }
 
@@ -70,6 +75,7 @@ impl Journal {
             } else {
                 Left::ShutDown
             },
+            state: 0,
         }
     }
 }
@@ -86,28 +92,59 @@ pub fn journal(fs: &Fs, devs: &[CString], opts: &OptsGiven) -> Journal {
     let entries: Vec<_> = replays()
         .map(|(i, j)| (j.seq.get(), !i.ignored(), i.csum_good))
         .collect();
-    Journal::new(&entries, devices_given(fs), |newest| {
-        let time = replays()
-            .find(|(i, j)| !i.ignored() && j.seq.get() == newest)
-            .map_or(0, |(i, _)| i.datetime());
+    let state = replays()
+        .filter(|(i, _)| !i.ignored())
+        .max_by_key(|(_, j)| j.seq.get())
+        .map_or(0, |(i, _)| i.datetime());
+    Journal::new(&entries, state, devices_given(fs), |newest| {
+        let mounted = last_mount(devs, opts).unwrap_or(0);
         let known = Known {
             newest,
             skipped: skipped(devs, opts),
-            since: last_mount(devs, opts).map_or(0, |mounted| mounted.min(time)),
+            since: mounted.min(state),
         };
         let mut newer = Newer::default();
         for ca in fs.online_members() {
+            // each as (seq, whether it is replayed, bucket, bytes into it)
             let copies: Vec<_> = replays()
-                .flat_map(|(i, j)| i.ptrs().iter().map(move |p| (j.seq.get(), p)))
-                .filter(|(_, p)| p.dev == ca.dev_idx)
-                .map(|(seq, p)| (seq, p.bucket as usize, (p.bucket_offset as usize) << 9))
+                .flat_map(|(i, j)| i.ptrs().iter().map(move |p| (j.seq.get(), !i.ignored(), p)))
+                .filter(|(.., p)| p.dev == ca.dev_idx)
+                .map(|(seq, used, p)| {
+                    (
+                        seq,
+                        used,
+                        p.bucket as usize,
+                        (p.bucket_offset as usize) << 9,
+                    )
+                })
                 .collect();
-            let found = Search::new(Device::new(fs, &ca), known.clone()).all(&copies);
+            let places: Vec<_> = copies.iter().map(|c| (c.0, c.2, c.3)).collect();
+            let found = Search::new(Device::new(fs, &ca), known.clone()).all(&places);
             newer.cut_off.extend(found.cut_off);
             newer.unread |= found.unread;
+            if is_before(state, mounted) {
+                let known = Known {
+                    since: mounted,
+                    ..known.clone()
+                };
+                let replayed: Vec<_> = copies.iter().filter(|c| c.1).map(|c| (c.2, c.3)).collect();
+                newer.unread |= shutdown_at(fs, &ca).is_some_and(|(bucket, at)| {
+                    Search::new(Device::new(fs, &ca), known).flushed_since(bucket, at, &replayed)
+                });
+            }
         }
         newer
     })
+}
+
+/// Where the last shutdown left the journal of @ca: the bucket, and the bytes into it.
+fn shutdown_at(fs: &Fs, ca: &DevIoRef<DevReadRefKind>) -> Option<(usize, usize)> {
+    let sb = fs.sb_lock();
+    let m = sb_member(sb.sb(), ca.dev_idx.into())?;
+    Some((
+        m.last_journal_bucket.get() as usize,
+        (m.last_journal_bucket_offset.get() as usize) << 9,
+    ))
 }
 
 /// The journal sequence numbers the superblocks on @devs say an earlier
@@ -130,18 +167,17 @@ fn skipped(devs: &[CString], opts: &OptsGiven) -> Vec<Range<u64>> {
 /// before has lost what was changed. `fs/` then reads the clean state, not the
 /// journal; the mark says where the journal goes on. None if nobody can tell.
 fn used_since_clean(fs: &Fs) -> Option<bool> {
-    let sb = fs.sb_lock();
-    let Some(newest) = sb.sb().field::<SbFieldClean>().map(|c| c.journal_seq.get()) else {
+    let clean = fs
+        .sb_lock()
+        .sb()
+        .field::<SbFieldClean>()
+        .map(|c| c.journal_seq.get());
+    let Some(newest) = clean else {
         return Some(false);
     };
     let places: Vec<_> = fs
         .online_members()
-        .filter_map(|ca| {
-            let m = sb_member(sb.sb(), ca.dev_idx.into())?;
-            let bucket = m.last_journal_bucket.get() as usize;
-            let at = (m.last_journal_bucket_offset.get() as usize) << 9;
-            Some((ca, bucket, at))
-        })
+        .filter_map(|ca| shutdown_at(fs, &ca).map(|(bucket, at)| (ca, bucket, at)))
         .collect();
     let mut known = Known {
         newest,
@@ -260,7 +296,7 @@ mod tests {
                 ((vec![16, 17], false), 2, Left::InUse),
                 ((vec![16, 17], true), 3, Left::InUse),
             ] {
-                let j = Journal::new(&entries, (1, 1), |n| {
+                let j = Journal::new(&entries, 7, (1, 1), |n| {
                     assert_eq!(n, newest, "{entries:?}");
                     Newer {
                         cut_off: newer.0.into_iter().collect(),
@@ -268,7 +304,12 @@ mod tests {
                     }
                 });
                 let unverified = unverified + more;
-                assert_eq!(j, Journal { unverified, left }, "{entries:?}");
+                let want = Journal {
+                    unverified,
+                    left,
+                    state: 7,
+                };
+                assert_eq!(j, want, "{entries:?}");
             }
         }
     }
@@ -276,7 +317,7 @@ mod tests {
     #[test]
     fn without_all_devices_nothing_is_said_of_newer_flushes() {
         let entries = [(14, true, true)];
-        let j = Journal::new(&entries, (1, 2), |_| panic!("one may have a whole copy"));
+        let j = Journal::new(&entries, 7, (1, 2), |_| panic!("one may have a whole copy"));
         assert_eq!((j.unverified, j.left), (0, Left::InUse));
     }
 
@@ -287,7 +328,12 @@ mod tests {
             (Some(true), 0, Left::InUse),
             (None, 1, Left::ShutDown),
         ] {
-            assert_eq!(Journal::of_clean(used), Journal { unverified, left });
+            let want = Journal {
+                unverified,
+                left,
+                state: 0,
+            };
+            assert_eq!(Journal::of_clean(used), want);
         }
     }
 }

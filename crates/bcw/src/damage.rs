@@ -159,9 +159,9 @@ impl Watch {
         self.rootless & bit(btree) != 0
     }
 
-    /// How the last computer that wrote to the filesystem left it.
-    pub fn left(&self) -> Left {
-        self.journal.left
+    /// How the last computer that wrote to the filesystem left it, and [`Journal::state`].
+    pub fn left(&self) -> (Left, u64) {
+        (self.journal.left, self.journal.state)
     }
 
     fn look(&self, fs: &Fs) {

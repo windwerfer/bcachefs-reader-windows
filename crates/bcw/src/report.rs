@@ -653,6 +653,7 @@ mod tests {
         let last = LastUse {
             left: Left::InUse,
             mounted: None,
+            state: 0,
         };
         let said = |read: &dyn Fn(&mut Report<'_>) -> Result<()>, damage| {
             let mut err = Vec::new();
@@ -761,6 +762,7 @@ mod tests {
             let last_use = LastUse {
                 left,
                 mounted: None,
+                state: 0,
             };
             assert_eq!(report.end(Ok(()), None, last_use), Ok(()));
             assert_eq!(

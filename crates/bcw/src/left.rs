@@ -25,6 +25,14 @@ pub struct LastUse {
     pub left: Left,
     /// When it began, if that can be relied on: seconds since 1970.
     pub mounted: Option<u64>,
+    /// When the state that is read was written: seconds since 1970, 0 if not known.
+    pub state: u64,
+}
+
+/// Whether the state read, of the time @state, is from before the last use, which began at
+/// @mounted: nothing of that use is in it, and it need not have begun with it. 0 is not known.
+pub fn is_before(state: u64, mounted: u64) -> bool {
+    state != 0 && state < mounted
 }
 
 /// 2015-01-01, before which there was no bcachefs: a clock that was not set.
@@ -118,6 +126,10 @@ impl LastUse {
         };
         let rest = match self.mounted {
             _ if !whole => String::new(),
+            Some(time) if is_before(self.state, time) => format!(
+                " What is read is its state of {}. What was saved later may be missing.",
+                shown(self.state, now)
+            ),
             Some(time) => format!(
                 " Everything that was on it at {}, when it was last plugged in, and was not \
                  changed since is fine. Newer or changed files may be missing, empty or cut off.",
@@ -185,7 +197,24 @@ mod tests {
         const TIMED: &str = "note: This disk was not removed safely. Everything that was on it at \
                              14:05 UTC, when it was last plugged in, and was not changed since is \
                              fine. Newer or changed files may be missing, empty or cut off.";
+        const OLDER: &str = "note: This disk was not removed safely. What is read is its state of 13:05 \
+                             UTC. What was saved later may be missing.";
         const DAMAGED: &str = "note: This disk was not removed safely.";
+        for (state, whole, want) in [
+            (0, true, TIMED),
+            (TIME, true, TIMED),
+            (TIME - 3600, true, OLDER),
+            (TIME - 3600, false, DAMAGED),
+        ] {
+            for left in [Left::InUse, Left::CutOff] {
+                let last = LastUse {
+                    left,
+                    mounted: Some(TIME),
+                    state,
+                };
+                assert_eq!(last.note_at(whole, TIME).as_deref(), Some(want), "{state}");
+            }
+        }
         for (left, mounted, whole, want) in [
             (Left::CutOff, None, true, Some(CUT)),
             (Left::InUse, None, true, Some(MAY)),
@@ -196,7 +225,12 @@ mod tests {
             (Left::ShutDown, Some(TIME), true, None),
             (Left::ShutDown, None, false, None),
         ] {
-            let said = LastUse { left, mounted }.note_at(whole, TIME);
+            let said = LastUse {
+                left,
+                mounted,
+                state: 0,
+            }
+            .note_at(whole, TIME);
             assert_eq!(said.as_deref(), want, "{left:?} {mounted:?} {whole}");
         }
     }
