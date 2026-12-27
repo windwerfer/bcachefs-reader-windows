@@ -229,6 +229,7 @@ impl<R: Ring> Search<R> {
                     whole: false,
                     bytes: None,
                     time: 0,
+                    alone: false,
                 });
             }
         };
@@ -238,6 +239,7 @@ impl<R: Ring> Search<R> {
             whole,
             bytes: Some(j.as_bytes().len().next_multiple_of(ring.block())),
             time: ring.time(j),
+            alone: says.flush && j.last_seq == j.seq,
         })
     }
 
@@ -252,8 +254,9 @@ impl<R: Ring> Search<R> {
     }
 
     /// Whether something was written after the last shutdown, which left the journal @at in
-    /// @bucket: there the next entry is, or at the start of the next bucket. None if one of
-    /// them can't be read and the other doesn't tell.
+    /// @bucket: there the next entry is, or at the start of the next bucket. The very next
+    /// number in the first entry after a mount is that whatever its time: the clock may be
+    /// behind. None if one of them can't be read and the other doesn't tell.
     pub fn used_since(&self, bucket: usize, at: usize) -> Option<bool> {
         if bucket >= self.ring.seqs().len() {
             return Some(false);
@@ -268,7 +271,8 @@ impl<R: Ring> Search<R> {
             if self.is_spent() {
                 return None;
             }
-            if found.is_some_and(|f| self.is_new(&f)) {
+            let next = |f: &Found| f.alone && self.known.newest.checked_add(1) == Some(f.says.seq);
+            if found.is_some_and(|f| next(&f) || self.is_new(&f)) {
                 return Some(true);
             }
         }
@@ -285,6 +289,8 @@ struct Found {
     bytes: Option<usize>,
     /// When it was written; 0 if that is not known.
     time: u64,
+    /// Whether it is a flush that needs no entry before it, as the first one after a mount.
+    alone: bool,
 }
 
 /// What the header at the start of @block says, if it has @magic.
@@ -817,6 +823,25 @@ mod tests {
             for flush in [false, true] {
                 assert_eq!(used_since(|d| d.put(place, 27, flush, 99)), Some(false));
             }
+        }
+    }
+
+    #[test]
+    fn s4_the_first_entry_of_a_use_counts_though_the_clock_was_behind() {
+        for place in [(5, 2), (6, 0)] {
+            let next = |seq, flush, last: u64| {
+                used_since(|d| {
+                    d.put(place, seq, flush, 99);
+                    d.change(place.0, place.1, |p| {
+                        cast_plain_mut::<Head<Jset>>(p).unwrap().last_seq.set(last);
+                        entry(p, seq, flush);
+                    });
+                })
+            };
+            assert_eq!(next(21, true, 21), Some(true));
+            assert_eq!(next(21, true, 18), Some(false), "not the first one");
+            assert_eq!(next(21, false, 21), Some(false), "never flushed");
+            assert_eq!(next(22, true, 22), Some(false), "not the next number");
         }
     }
 
