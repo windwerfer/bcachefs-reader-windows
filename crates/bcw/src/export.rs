@@ -362,7 +362,12 @@ impl Export<'_> {
             let dir = to.parent().unwrap_or(self.dir);
             std::fs::create_dir_all(dir).map_err(Failed::Host)?;
         }
-        match self.part_file(e, to).map_err(Failed::Host)? {
+        // before all of it is read for nothing; but the good file of an export before does
+        // no harm: @to is not made
+        if self.how.good() {
+            free(to).map_err(Failed::Host)?;
+        }
+        match self.part_file(e, to) {
             Some((at, out)) => self.in_pieces(e, to, (at, out), report),
             None => self.at_once(e, to, report),
         }
@@ -377,7 +382,7 @@ impl Export<'_> {
         data: &[u8],
         report: &mut Report<'_>,
     ) -> std::result::Result<(), Failed> {
-        let (at, out) = match self.part_file(e, to).map_err(Failed::Host)? {
+        let (at, out) = match self.part_file(e, to) {
             Some((place, out)) => (place.path, out),
             None => (to.into(), (self.create)(to).map_err(Failed::Host)?),
         };
@@ -387,7 +392,10 @@ impl Export<'_> {
         drop(f);
         match at == to {
             true => Ok(()),
-            false => named(&at, to).map_err(|why| Failed::Unnamed(why, at)),
+            false => named(&at, to).map_err(|why| match why.kind() {
+                io::ErrorKind::AlreadyExists => Failed::Host(removed(&at, why)),
+                _ => Failed::Unnamed(why, at),
+            }),
         }
     }
 
@@ -571,20 +579,16 @@ impl Export<'_> {
 
     /// A new file for the parts of @e beside @to, under a name no entry of the
     /// image has. None if there can be none, as on a disk that takes only short
-    /// names. An error if @to is taken, before all of @e is read for nothing.
-    fn part_file(&self, e: &Entry, to: &Path) -> io::Result<Option<(Place, Box<dyn Out>)>> {
-        // the good file of an export before does no harm: @to is not made
-        if self.how.good() {
-            free(to)?;
-        }
+    /// names.
+    fn part_file(&self, e: &Entry, to: &Path) -> Option<(Place, Box<dyn Out>)> {
         for place in self.places(e, to, Verdict::Damaged) {
             match (self.create)(&place.path) {
-                Ok(out) => return Ok(Some((place, out))),
+                Ok(out) => return Some((place, out)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(_) => return Ok(None),
+                Err(_) => return None,
             }
         }
-        Ok(None)
+        None
     }
 }
 
