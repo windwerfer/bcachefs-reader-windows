@@ -12,9 +12,12 @@ use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::journal::read::entry_type;
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::rcu;
+use bcachefs_kernel::sb::errors_format::{SbErrorId, SbFieldErrors, SbFieldErrorsV2};
 use bcachefs_kernel::sb::io::read_super_silent;
 use bcachefs_kernel::sb::members_format::MemberErrorType;
+use bcachefs_kernel::util::Printbuf;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fmt;
 use std::sync::atomic::Ordering::Relaxed;
@@ -112,7 +115,9 @@ impl Watch {
         let explained = fs.flags.get(FsFlag::clean_recovery)
             && (0..BTREES).any(|b| fs.btree_lost_data(Btree(b)));
         let watch = Watch {
-            repaired: fs.flags.get(FsFlag::errors_fixed) && !explained,
+            repaired: fs.flags.get(FsFlag::errors_fixed)
+                && !explained
+                && !only_marks(fs, devs, opts),
             journal: journal(fs, devs, opts),
             rootless: rootless(fs),
             unverified: Cell::new(0),
@@ -239,6 +244,51 @@ fn marked(devs: &[CString], opts: &OptsGiven) -> u64 {
         .filter_map(|h| h.sb().field::<SbFieldExt>().map(|e| e.btrees_lost_data()))
         .flat_map(|lost| (0..BTREES).filter(move |&b| lost.has(Btree(b))))
         .fold(0, |bits, b| bits | 1 << b)
+}
+
+/// Whether all that the open of @fs from @devs counted as an error is that the superblock
+/// didn't say on which devices a journal entry is: the writer was killed before all of them
+/// had it. To fix that adds the mark and changes no answer.
+fn only_marks(fs: &Fs, devs: &[CString], opts: &OptsGiven) -> bool {
+    let superblocks = devs
+        .iter()
+        .filter_map(|d| read_super_silent(d, &mut opts.clone()).ok());
+    // the open adds to the counts of the newest one
+    let Some(newest) = superblocks.max_by_key(|h| h.sb().seq.get()) else {
+        return false;
+    };
+    let sb = newest.sb();
+    let v1 = sb.field::<SbFieldErrors>().into_iter();
+    let v1 = v1.flat_map(|f| f.entries.iter().map(|e| (e.v.id(), e.v.nr())));
+    let v2 = sb.field::<SbFieldErrorsV2>().into_iter();
+    let v2 = v2.flat_map(|f| f.entries.iter().map(|e| (e.v.id(), e.v.nr().into())));
+    let mut before = BTreeMap::<String, u64>::new();
+    for (id, nr) in v1.chain(v2) {
+        *before.entry(id.to_string()).or_default() += nr;
+    }
+    let mut now = Printbuf::new();
+    fs.errors_to_text(&mut now);
+    counted_only(
+        &String::from_utf8_lossy(now.as_bytes()),
+        &before,
+        &SbErrorId::journal_entry_replicas_not_marked.to_string(),
+    )
+}
+
+/// Whether of the errors in @now, which `fs/` gives out only as text, a line "name count
+/// times" each, @id has a higher count than @before and no other one has.
+fn counted_only(now: &str, before: &BTreeMap<String, u64>, id: &str) -> bool {
+    let mut counted = now
+        .lines()
+        .filter(|line| {
+            let mut words = line.split_whitespace();
+            let earlier = words.next().and_then(|name| before.get(name));
+            let nr = words.next().and_then(|nr| nr.parse::<u64>().ok());
+            nr.is_none_or(|nr| nr > earlier.copied().unwrap_or(0))
+        })
+        .map(|line| line.split_whitespace().next())
+        .peekable();
+    counted.peek().is_some() && counted.all(|name| name == Some(id))
 }
 
 fn checksum_errors(fs: &Fs) -> i64 {
@@ -506,6 +556,25 @@ mod tests {
     fn bucket_generations_matter_where_there_can_be_a_cached_copy() {
         for b in [Btree::alloc, Btree::bucket_gens] {
             assert!(!matters(b, 1, false) && matters(b, 2, true), "{b}");
+        }
+    }
+
+    #[test]
+    fn f4_a_mark_of_a_journal_entrys_devices_is_no_repair() {
+        let before = BTreeMap::from([("mark".to_owned(), 2), ("old".to_owned(), 7)]);
+        for (now, want) in [
+            ("mark  3  2026 2026\nold  7  2026 2026\n", true),
+            ("mark  3  2026 2026\nold  8  2026 2026\n", false),
+            ("mark  3  2026 2026\nother  1  2026 2026\n", false),
+            (
+                "mark  3  2026 2026\n(unknown error 999)  1  2026 2026\n",
+                false,
+            ),
+            // a repair that was not counted
+            ("mark  2  2026 2026\nold  7  2026 2026\n", false),
+            ("", false),
+        ] {
+            assert_eq!(counted_only(now, &before, "mark"), want, "{now}");
         }
     }
 
