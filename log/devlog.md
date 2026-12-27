@@ -195,3 +195,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 corpus: `verify.sh 1` on d8b795f ended 1, "unclean: the reads changed the image": the script compared its copy without the last mount's time with the image's checksum. Fixed; the row again and the rest of phase 1: 640 of 640 clean, exit 0.
 - 2026-12-27 corpus: CI was red on d289479: `test_checks.py` had more than 20 nested blocks, which Python 3.12 refuses ("too many statically nested blocks") and the 3.13 here does not.
 - 2026-12-27 patches: `apply-patches.sh` ends 1 if the clone's commits are not `patches/`; after a merge it had left an older series there with "nothing applied" and exit 0.
+- 2026-12-27 kit: B4, the kit of d289479 passed in the Windows VM: self-test 33, bundle 16 images, hostile 640 of 640; 81 minutes.
