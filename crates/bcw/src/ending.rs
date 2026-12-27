@@ -36,7 +36,7 @@ pub struct Ending {
     pub unfinished_parts: u64,
     /// Directories that could not be read to their end.
     pub folders: u64,
-    /// Subvolumes that no folder leads to.
+    /// Subvolumes that were not come to.
     pub unreached: u64,
     /// Directories whose path Windows cannot hold: not read.
     pub too_long: u64,
@@ -343,8 +343,8 @@ impl Ending {
             ),
             (
                 self.unreached,
-                "subvolume or snapshot that no folder leads to: nothing in it was read",
-                "subvolumes or snapshots that no folder leads to: nothing in them was read",
+                "subvolume or snapshot that was not reached: nothing in it was read",
+                "subvolumes or snapshots that were not reached: nothing in them was read",
             ),
             (
                 self.too_long,

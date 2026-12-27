@@ -1010,6 +1010,32 @@ class Unreached(unittest.TestCase):
             self.assertEqual(self.check(**flaw), wrong, flaw)
 
 
+class Deep(unittest.TestCase):
+    """The filesystems that are only deep."""
+    def check(self, code=0, deepest=True, small=corpus.sha(corpus.own_data("small")), made=0):
+        def bcw(args, imgs, key=b"", timeout=600, **places):
+            with open(os.path.join(os.path.dirname(imgs[0]), "deep.ops")) as f:
+                last = f.read().split()[-1].encode()
+            out = b"x " + (last if deepest else b"/d") + b"\n" if args[0] in ("list", "subvolumes") else b""
+            err = b"bcw: Check finished: no damage found in 1 file.\n" if args[0] == "check" else b""
+            return answer(code, out, err, files={b"small": small} if args[0] == "export" else {})
+
+        def format_own(oracle, scratch, options, images, names=()):
+            return [os.path.join(scratch, images[0])]
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(corpus, "format_own", format_own), \
+                mock.patch.object(corpus, "run", return_value=mock.Mock(returncode=made, stderr=b"")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            good = corpus.check_deep(t, corpus.Programs(None, bcw, bcw, False), d, "bc-fixture")
+        self.assertEqual(good, not t.failures)
+        return len(t.failures)
+
+    def test_all_of_it_is_given(self):
+        self.assertEqual(self.check(), 0)
+        for flaw, wrong in (({"code": 134}, 15), ({"deepest": False}, 8), ({"small": "0"}, 3), ({"made": 1}, 2)):
+            self.assertEqual(self.check(**flaw), wrong, flaw)
+
+
 class Order(unittest.TestCase):
     """The copy whose first file lost its data, on an image that shows damage only later."""
     def check(self, windows, leaves=True, names=b"u64s 8 type dirent 1:2:3 len 0 ver 0  : entry-00000- -> 77 type reg\n"):
@@ -1312,7 +1338,7 @@ class Losses(unittest.TestCase):
                     mock.patch.object(corpus, "check_early", fake("early")), \
                     mock.patch.object(corpus, "check_unchecked", fake("unchecked")), \
                     mock.patch.object(corpus, "check_one_disk", fake("one disk")), \
-                    mock.patch.object(corpus, "check_unplugged", fake("unplugged")), \
+                    mock.patch.multiple(corpus, check_unplugged=fake("unplugged"), check_deep=fake("deep")), \
                     contextlib.redirect_stdout(io.StringIO()):
                 code = corpus.cmd_check(work, "oracle", "native", "bcw.exe", results)
             with open(results) as f:
@@ -1321,10 +1347,10 @@ class Losses(unittest.TestCase):
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
         every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
-                 "unplugged"]
-        self.assertEqual(self.run_check(rows), (every, 0, "16"))
+                 "unplugged", "deep"]
+        self.assertEqual(self.run_check(rows), (every, 0, "17"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-1], 0, "12"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-2], 0, "12"))
         self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "unfinished", "repaired", "unchecked", "links"], 0, "6"))
 
 

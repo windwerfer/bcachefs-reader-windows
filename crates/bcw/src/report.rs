@@ -7,7 +7,8 @@ use crate::doubt::Verdict;
 use crate::ending::{Ending, Good};
 use crate::left::LastUse;
 use bcw_core::error::{Class, Error, Result};
-use bcw_core::names::shorten;
+use bcw_core::listing::Place;
+use bcw_core::names::{escape, shorten};
 use std::fmt::Display;
 use std::io::Write;
 
@@ -33,7 +34,7 @@ pub struct Report<'a> {
     unfinished: u64,
     unfinished_parts: u64,
     unwritten: u64,
-    /// Subvolumes that no folder leads to.
+    /// Subvolumes that were not come to.
     unreached: u64,
     /// Files past the output limit.
     too_large: u64,
@@ -220,11 +221,21 @@ impl<'a> Report<'a> {
         self.unread(path, why);
     }
 
-    /// No folder leads to subvolume @id, which holds files.
-    pub fn unreached(&mut self, id: u32) {
-        self.unreached += 1;
+    /// Subvolume @id, which holds files, was not come to; its place is @place.
+    pub fn unreached(&mut self, id: u32, place: &Place) {
         let which = format!("subvolume {id}");
-        let why = "no folder leads to it, so nothing in it is given";
+        let why = match place {
+            Place::At(path) => {
+                let path = shorten(escape(path));
+                format!("it belongs at {path}, which was not reached, so nothing in it is given")
+            }
+            Place::Nowhere => "no folder leads to it, so nothing in it is given".into(),
+            Place::TooLong => {
+                let why = "its path is longer than Windows can hold; nothing in it is given";
+                return self.not_entered(&which, Error::new(Class::Read, why));
+            }
+        };
+        self.unreached += 1;
         self.name("not reached", self.unreached, &which, why, LOST);
     }
 
@@ -421,7 +432,7 @@ impl<'a> Report<'a> {
             }
             if self.unreached != 0 {
                 words.push(format!(
-                    "subvolumes that no folder leads to, in all: {}. What is in them is not given.",
+                    "subvolumes that were not reached, in all: {}. What is in them is not given.",
                     self.unreached
                 ));
             }

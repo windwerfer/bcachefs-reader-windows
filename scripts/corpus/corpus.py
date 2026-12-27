@@ -582,7 +582,7 @@ COUNTED = [
     (rb"files? skipped that cannot be read, or not be verified", rb"files? that cannot be read, or not be verified"),
     (rb"files? skipped: (?:its|their) last changes? w.*", rb"files? whose last change was not finished .*"),
     (rb"folders? that may hold more files than were found",) * 2,
-    (rb"subvolumes? or snapshots? that no folder leads to: .*",) * 2,
+    (rb"subvolumes? or snapshots? that (?:was|were) not reached: .*",) * 2,
     (rb"folders? (?:was|were) not read: .*",) * 2,
     (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
     (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
@@ -1927,6 +1927,38 @@ def check_unplugged(t, p, scratch, fixture):
     return good
 
 
+# Sound filesystems that are deep: (what, what the writer does, the deepest folder, whether bcw.exe exports it too: Wine takes
+# minutes to make 1000 folders in one another)
+DEEP = [
+    ("folders with a snapshot at their bottom", ["mkdir " + "/d" * n for n in range(1, 1001)] + ["snapshot / " + "/d" * 1000 + "/s"], "d/" * 1000 + "s", False),
+    ("subvolumes in one another", ["subvol " + "/v" * n for n in range(1, 401)], "/".join("v" * 400), True),
+]
+
+
+def check_deep(t, p, scratch, fixture):
+    """Filesystems with nothing wrong but how deep they are: every command gives all of it, with exit 0."""
+    good, ops = True, os.path.join(scratch, "deep.ops")
+    for what, lines, deepest, on_windows in DEEP:
+        img, = format_own(p.oracle, scratch, [], ["deep.img"], ("small",))
+        with open(ops, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        made = run([fixture, img, ops])
+        if not t.check(made.returncode == 0, "deep: %s: bc-fixture exited %d: %s" % (what, made.returncode, made.stderr[-300:])):
+            good = False
+            continue
+        for args in (CHECK, LIST, EXPORT, SUBVOLUMES):
+            both = run_both(args, [img], img, p) if args != EXPORT or on_windows else (None, p.native(args, [img], out=img + ".out"))
+            for who, a in zip(("bcw.exe", "native"), both):
+                if a is None:
+                    continue
+                right = {"check": b"no damage found" in a.stderr, "export": a.files.get(b"small") == sha(own_data("small"))}.get(
+                    args[0], any(line.endswith(deepest.encode()) for line in a.stdout.splitlines()))
+                good &= t.check(a.returncode == 0 and right, "deep: %s: %s: %s: exit %d, want 0; the answer %s: %s"
+                                % (what, asked(args), who, a.returncode, "right" if right else "wrong", a.stderr[-300:]))
+    print("%-14s %s" % ("deep", ok(good)))
+    return good
+
+
 def check_losses(t, built, p, work, fixture=None):
     """The checks of what fs/ loses and reads past, on the rows that were built; how many passed whole. @fixture is
     there if a row that needs it was built."""
@@ -1938,7 +1970,8 @@ def check_losses(t, built, p, work, fixture=None):
               ("unclean", check_journal),
               ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("v1.40-plain", own(check_links)),
               ("multi-2dev", own(check_one_disk)),
-              (DAMAGED_BASE, own(functools.partial(check_unplugged, fixture=fixture)))]
+              (DAMAGED_BASE, own(functools.partial(check_unplugged, fixture=fixture))),
+              (DAMAGED_BASE, own(functools.partial(check_deep, fixture=fixture)))]
     passed = 0
     for row, check in checks:
         if row not in built.rows or row in built.blocked():

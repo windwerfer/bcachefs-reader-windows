@@ -64,6 +64,10 @@ fn is_device(name: &str) -> bool {
 /// The most UTF-16 units of a path on Windows, `\\?\` ones included.
 const MAX_PATH: usize = 32_767;
 
+/// No path of more bytes than this is one that Windows can hold: three bytes at most are
+/// one unit.
+pub const MAX_PATH_BYTES: usize = 3 * MAX_PATH;
+
 /// Whether Windows can hold @path, by its length: the names are problem()'s.
 pub fn holds_path(path: &[u8]) -> bool {
     // no byte makes more than one unit

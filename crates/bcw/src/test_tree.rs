@@ -9,7 +9,7 @@ use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::mode::umode_t;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::error::{Class, Error, Result};
-use bcw_core::listing::Kind;
+use bcw_core::listing::{Kind, Place};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::File;
@@ -56,7 +56,8 @@ pub struct TestTree {
     nodes: HashMap<u64, Node>,
     next: u64,
     damaged: bool,
-    unreached: Vec<SubvolInum>,
+    /// The live subvolumes, and where each is.
+    subvolumes: Vec<(SubvolInum, Place)>,
     disk_missing: bool,
     reads: Cell<u64>,
     /// What cuts() says, if not the truth.
@@ -73,7 +74,7 @@ impl TestTree {
             nodes: HashMap::from([(SubvolInum::ROOT.inum, root)]),
             next: SubvolInum::ROOT.inum + 1,
             damaged: false,
-            unreached: Vec::new(),
+            subvolumes: vec![(SubvolInum::ROOT, Place::At(b"/".to_vec()))],
             disk_missing: false,
             reads: Cell::new(0),
             cuts: None,
@@ -225,19 +226,23 @@ impl TestTree {
         self
     }
 
-    /// It says that no folder leads to subvolume 2, 3 and so on, and to @found, which one
-    /// does.
-    pub fn unreached(mut self, lost: u32, found: &str) -> Self {
-        let root = |n| SubvolInum {
-            subvol: 2 + n,
-            inum: SubvolInum::ROOT.inum,
-        };
-        let found = SubvolInum {
-            inum: self.find(found),
-            ..SubvolInum::ROOT
-        };
-        self.unreached = (0..lost).map(root).chain([found]).collect();
+    /// The directory at @path is the root of a subvolume of its own.
+    pub fn subvolume(mut self, path: &str) -> Self {
+        let inum = self.find(path);
+        self.add_subvolume(inum, Place::At(format!("/{path}").into_bytes()));
         self
+    }
+
+    /// A subvolume that no entry leads to, though it may say that it is at @place.
+    pub fn unreached(mut self, place: Place) -> Self {
+        self.next += 1;
+        self.add_subvolume(self.next - 1, place);
+        self
+    }
+
+    fn add_subvolume(&mut self, inum: u64, place: Place) {
+        let subvol = self.subvolumes.len() as u32 + 1;
+        self.subvolumes.push((SubvolInum { subvol, inum }, place));
     }
 
     /// Not all its disks were given.
@@ -322,7 +327,8 @@ impl Tree for TestTree {
         let mut entries = self.node(dir)?.entries.iter();
         let kind = |n: &Node| n.listed.or(Kind::from_mode(n.mode.into()));
         Ok(entries.find(|e| e.0 == name).map(|&(_, inum)| {
-            let subvol = dir.subvol;
+            let root = self.subvolumes.iter().find(|s| s.0.inum == inum);
+            let subvol = root.map_or(dir.subvol, |s| s.0.subvol);
             (
                 SubvolInum { subvol, inum },
                 self.nodes.get(&inum).and_then(kind),
@@ -345,8 +351,14 @@ impl Tree for TestTree {
         self.damaged
     }
 
-    fn unreached(&self) -> Result<Vec<SubvolInum>> {
-        Ok(self.unreached.clone())
+    fn live(&self) -> Result<Vec<SubvolInum>> {
+        Ok(self.subvolumes.iter().map(|s| s.0).collect())
+    }
+
+    fn places(&self, roots: &[SubvolInum], each: &mut dyn FnMut(SubvolInum, Place)) {
+        let of = |r: &&(SubvolInum, Place)| roots.contains(&r.0);
+        let places = self.subvolumes.iter().filter(of);
+        places.for_each(|(root, place)| each(*root, place.clone()));
     }
 
     fn disk_missing(&self) -> bool {

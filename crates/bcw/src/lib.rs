@@ -16,6 +16,7 @@ mod left;
 mod lost;
 mod origin;
 mod out;
+mod place;
 mod report;
 mod rescue;
 mod search;
@@ -127,13 +128,12 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
             check(img, &create, &path, list.as_deref(), report)
         }),
         Command::Subvolumes { source } => reading(&source, err, |img, report| {
-            for s in img.subvolumes()? {
-                write_out(out, format!("{}\n", s.line()).as_bytes())?;
+            img.subvolumes(&mut |s| {
                 if s.is_unreached() {
-                    report.unreached(s.id);
+                    report.unreached(s.id, &s.place);
                 }
-            }
-            Ok(())
+                write_out(out, format!("{}\n", s.line()).as_bytes())
+            })
         }),
     }
 }

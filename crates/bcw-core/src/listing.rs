@@ -9,8 +9,7 @@
 //!
 //! And one line per subvolume, the format `bcw subvolumes` prints: ID, flags,
 //! the subvolume it was made from, the one its dirent lives in, and the path
-//! of its root (the escaped bytes upstream's inum_to_path finds, with its
-//! note when the walk up did not reach the root).
+//! of its root, escaped, or in brackets why there is none.
 //!
 //! `4 ro,snapshot 1 1 /snaps/s1`
 
@@ -110,6 +109,24 @@ pub enum SubvolState {
     Unknown(u32),
 }
 
+impl SubvolState {
+    /// Whether it says that there are files in it: one that is deleted holds none.
+    pub fn holds_files(self) -> bool {
+        !matches!(self, SubvolState::Unlinked | SubvolState::Deleted)
+    }
+}
+
+/// Where the folders lead to a subvolume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// To this path, which begins with a slash.
+    At(Vec<u8>),
+    /// Not to it: usual for one that is not live.
+    Nowhere,
+    /// Too deep to be told: Windows cannot hold a path of that length.
+    TooLong,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Subvol {
     pub id: u32,
@@ -122,17 +139,13 @@ pub struct Subvol {
     pub fs_path_parent: u32,
     /// Its root's inode number.
     pub inode: u64,
-    /// None if no folder leads to it: usual for one that is not live.
-    pub path: Option<Vec<u8>>,
+    pub place: Place,
 }
 
-/// What stands in place of a path; one begins with a slash.
-const NO_PATH: &str = "(no folder leads to it)";
-
 impl Subvol {
-    /// Whether it holds files that cannot be reached: one that is deleted holds none.
+    /// Whether it holds files that cannot be reached.
     pub fn is_unreached(&self) -> bool {
-        self.path.is_none() && self.state == SubvolState::Live
+        self.state.holds_files() && !matches!(self.place, Place::At(_))
     }
 
     pub fn line(&self) -> String {
@@ -160,7 +173,11 @@ impl Subvol {
             },
             self.creation_parent,
             self.fs_path_parent,
-            self.path.as_ref().map_or(NO_PATH.into(), |p| escape(p))
+            match &self.place {
+                Place::At(path) => escape(path),
+                Place::Nowhere => "(no folder leads to it)".into(),
+                Place::TooLong => "(its path is longer than Windows can hold)".into(),
+            }
         )
     }
 }
@@ -235,7 +252,7 @@ mod tests {
             creation_parent: 0,
             fs_path_parent: 0,
             inode: 4096,
-            path: Some(b"/".to_vec()),
+            place: Place::At(b"/".to_vec()),
         };
         assert_eq!(s.line(), "1 - 0 0 /");
         s = Subvol {
@@ -245,7 +262,7 @@ mod tests {
             creation_parent: 1,
             fs_path_parent: 1,
             inode: 4096,
-            path: Some(b"/snaps/s 1\\\n".to_vec()),
+            place: Place::At(b"/snaps/s 1\\\n".to_vec()),
             ..s
         };
         assert_eq!(s.line(), "4 ro,snapshot 1 1 /snaps/s 1\\\\\\x0a");
@@ -262,9 +279,16 @@ mod tests {
             assert_eq!(t.line().split(' ').nth(1), Some(flags));
         }
         assert!(!s.is_unreached());
-        s.path = None;
-        assert_eq!(s.line(), "4 ro,snapshot 1 1 (no folder leads to it)");
-        assert!(s.is_unreached());
+        for (place, said) in [
+            (Place::TooLong, "(its path is longer than Windows can hold)"),
+            (Place::Nowhere, "(no folder leads to it)"),
+        ] {
+            s.place = place;
+            assert_eq!(s.line(), format!("4 ro,snapshot 1 1 {said}"));
+            assert!(s.is_unreached());
+        }
+        s.state = SubvolState::Unknown(7);
+        assert!(s.is_unreached(), "nothing says that it is deleted");
         s.state = SubvolState::Unlinked;
         assert!(!s.is_unreached(), "it is being deleted");
     }

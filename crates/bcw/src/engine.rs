@@ -6,6 +6,7 @@
 use crate::damage::{Damage, Watch, devices_given, missing_devices, without_a_device};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
 use crate::left::{LastUse, Left, last_mount, never_used};
+use crate::place::{Above, Places};
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
 use crate::{host, origin, unlock};
@@ -39,7 +40,7 @@ use bcachefs_kernel::util::sleep::Sleep;
 use bcachefs_kernel::util::task::{Join, WaitSync, waiter};
 use bcw_core::cli::Source;
 use bcw_core::error::{Class, Error, Result};
-use bcw_core::listing::{Kind, Subvol, SubvolState};
+use bcw_core::listing::{Kind, Place, Subvol, SubvolState};
 use std::ffi::CString;
 use std::ops::{ControlFlow, Range, RangeInclusive};
 use std::path::Path;
@@ -345,11 +346,9 @@ impl Image {
         Ok(buf[..len].to_vec())
     }
 
-    /// Every subvolume, by ID, with the path of its root as upstream's
-    /// inum_to_path() finds it. Where the walk up stopped that begins with a note.
-    pub fn subvolumes(&self) -> Result<Vec<Subvol>> {
-        let fs = self.fs();
-        let trans = bcachefs_kernel::btree_trans!(fs);
+    /// The root of every subvolume, by ID, and its key.
+    fn subvolume_keys(&self) -> Result<Vec<(SubvolInum, Subvolume)>> {
+        let trans = bcachefs_kernel::btree_trans!(self.fs());
         let mut keys: Vec<(u64, Subvolume)> = Vec::new();
         let mut iter = BtreeIter::new(&trans, Btree::subvolumes, POS_MIN, BtreeIterFlags::empty());
         iter.for_each(&trans, |_, _, k| {
@@ -359,41 +358,60 @@ impl Image {
             Ok(())
         })
         .map_err(|e| engine_error(Class::Read, "reading the subvolumes", &e))?;
-        drop(iter);
-        let mut out = Vec::with_capacity(keys.len());
-        for (id, v) in keys {
-            let id = u32::try_from(id).map_err(|_| {
-                Error::new(
-                    Class::Read,
-                    format!("subvolume {id}: not an ID: the image is damaged"),
-                )
-            })?;
-            let root = SubvolInum {
-                subvol: id,
-                inum: v.inode.get(),
+        let rooted = keys.into_iter().map(|(id, v)| {
+            let not_an_id = |_| {
+                let why = format!("subvolume {id}: not an ID: the image is damaged");
+                Error::new(Class::Read, why)
             };
-            let mut path = Printbuf::new();
-            trans
-                .lockrestart_do(|t| namei::inum_to_path(t, root, &mut path))
-                .map_err(|e| engine_error(Class::Read, &format!("subvolume {id}'s path"), &e))?;
-            let state = v.state_compat();
-            out.push(Subvol {
-                id,
-                ro: v.ro(),
-                snapshot: v.snap(),
-                state: match state {
-                    SubvolumeState::live => SubvolState::Live,
-                    SubvolumeState::unlinked => SubvolState::Unlinked,
-                    SubvolumeState::deleted => SubvolState::Deleted,
-                    s => SubvolState::Unknown(s.0),
-                },
-                creation_parent: v.creation_parent.get(),
-                fs_path_parent: v.fs_path_parent.get(),
-                inode: root.inum,
-                path: Some(path.as_bytes().to_vec()).filter(|p| p.starts_with(b"/")),
-            });
-        }
-        Ok(out)
+            let subvol = u32::try_from(id).map_err(not_an_id)?;
+            let inum = v.inode.get();
+            Ok((SubvolInum { subvol, inum }, v))
+        });
+        rooted.collect()
+    }
+
+    /// Every subvolume, by ID, given to @each.
+    pub fn subvolumes(&self, each: &mut dyn FnMut(Subvol) -> Result<()>) -> Result<()> {
+        let mut places = Places::new(|at| self.above(at));
+        self.subvolume_keys()?
+            .into_iter()
+            .try_for_each(|(root, v)| {
+                each(Subvol {
+                    id: root.subvol,
+                    ro: v.ro(),
+                    snapshot: v.snap(),
+                    state: state(&v),
+                    creation_parent: v.creation_parent.get(),
+                    fs_path_parent: v.fs_path_parent.get(),
+                    inode: root.inum,
+                    place: places.of(root),
+                })
+            })
+    }
+
+    /// What is above folder @at, by what its inode says.
+    fn above(&self, at: SubvolInum) -> Above {
+        let trans = bcachefs_kernel::btree_trans!(self.fs());
+        let found = trans.lockrestart_do(|t| {
+            let mut snapshot = subvolume::lookup(t, at.subvol)?.snapshot();
+            let inode =
+                inode::find_by_inum_snapshot(t, at.inum, snapshot, BtreeIterFlags::empty())?;
+            if at == SubvolInum::ROOT {
+                return Ok(Above::Top);
+            }
+            let subvol = match inode.bi_parent_subvol {
+                0 => at.subvol,
+                parent => parent,
+            };
+            let inum = inode.bi_dir;
+            let mut iter = BtreeIter::uninit(t.trans());
+            let entry = namei::inode_get_dirent(t, &mut iter, &inode, &mut snapshot)?;
+            Ok(match dirent::Dirent::new(entry) {
+                Some(d) => Above::Folder(SubvolInum { subvol, inum }, d.name().as_bytes().to_vec()),
+                None => Above::Nothing,
+            })
+        });
+        self.noted(found).unwrap_or(Above::Nothing)
     }
 
     /// What the extents of @inum show against what its inode @bi says, and whether
@@ -468,6 +486,15 @@ fn no_checksum(fs: &Fs, k: BkeySC<'_>) -> bool {
             .any(|d| d.p.crc.csum_type == CsumType::none)
     };
     !k.extent_is_reservation(fs) && k.arm::<Ptrs>().is_some_and(none)
+}
+
+fn state(v: &Subvolume) -> SubvolState {
+    match v.state_compat() {
+        SubvolumeState::live => SubvolState::Live,
+        SubvolumeState::unlinked => SubvolState::Unlinked,
+        SubvolumeState::deleted => SubvolState::Deleted,
+        s => SubvolState::Unknown(s.0),
+    }
 }
 
 impl Tree for Image {
@@ -551,15 +578,15 @@ impl Tree for Image {
         self.damage().is_some_and(|d| d.met())
     }
 
-    fn unreached(&self) -> Result<Vec<SubvolInum>> {
-        let all = self.subvolumes()?;
-        let unreached = all.iter().filter(|s| s.is_unreached());
-        Ok(unreached
-            .map(|s| SubvolInum {
-                subvol: s.id,
-                inum: s.inode,
-            })
-            .collect())
+    fn live(&self) -> Result<Vec<SubvolInum>> {
+        let mut all = self.subvolume_keys()?;
+        all.retain(|(_, v)| state(v).holds_files());
+        Ok(all.into_iter().map(|(root, _)| root).collect())
+    }
+
+    fn places(&self, roots: &[SubvolInum], each: &mut dyn FnMut(SubvolInum, Place)) {
+        let mut places = Places::new(|at| self.above(at));
+        roots.iter().for_each(|&root| each(root, places.of(root)));
     }
 
     fn disk_missing(&self) -> bool {

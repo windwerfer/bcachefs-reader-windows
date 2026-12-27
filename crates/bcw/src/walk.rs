@@ -7,7 +7,7 @@ use crate::report::Report;
 use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::error::{Class, Error, Result};
-use bcw_core::listing::{Kind, join};
+use bcw_core::listing::{Kind, Place, join};
 use bcw_core::names::{escape, escape_host, shorten};
 use bcw_core::winname;
 use std::collections::HashSet;
@@ -40,9 +40,11 @@ pub trait Tree {
     /// Whether what was read so far may be wrong: also sizes, then.
     fn damaged(&self) -> bool;
 
-    /// The roots of the subvolumes and snapshots that hold files and that, by what
-    /// they say themselves, no folder leads to.
-    fn unreached(&self) -> Result<Vec<SubvolInum>>;
+    /// The roots of the subvolumes and snapshots that hold files.
+    fn live(&self) -> Result<Vec<SubvolInum>>;
+
+    /// Each of @roots given to @each, with where the folders lead to it.
+    fn places(&self, roots: &[SubvolInum], each: &mut dyn FnMut(SubvolInum, Place));
 
     /// Whether one of its disks was not given: what cannot be read may be there.
     fn disk_missing(&self) -> bool;
@@ -175,11 +177,19 @@ impl Entry {
     }
 }
 
-/// The entry @name, at @path, of directory @dir.
-fn child(img: &dyn Tree, (dir, dir_u): File<'_>, name: &[u8], path: Vec<u8>) -> Result<Entry> {
+/// The entry @name, at @path, of directory @dir. The subvolume it leads to is noted in
+/// @met, also if the entry cannot be read.
+fn child(
+    img: &dyn Tree,
+    (dir, dir_u): File<'_>,
+    name: &[u8],
+    path: Vec<u8>,
+    met: &mut HashSet<u32>,
+) -> Result<Entry> {
     let (inum, listed) = img
         .lookup(dir, dir_u, name)?
         .ok_or_else(|| Error::new(Class::Read, "listed but not found"))?;
+    met.insert(inum.subvol);
     let inode = img.inode(inum)?;
     Ok(Entry {
         path,
@@ -196,8 +206,8 @@ fn child(img: &dyn Tree, (dir, dir_u): File<'_>, name: &[u8], path: Vec<u8>) -> 
 /// directory is entered once: one reached twice is damage, not a reason to loop.
 /// The paths of deep ones would take memory by the square of the depth, so the
 /// walk ends where Windows' paths do. A subvolume that a walk of all does not come to
-/// is noted too. The paths of the entries that could not be
-/// read are given back.
+/// is noted too: nothing but the walk knows that for sure. The paths of the entries that
+/// could not be read are given back.
 pub fn walk(
     img: &dyn Tree,
     at: &[Vec<u8>],
@@ -208,6 +218,8 @@ pub fn walk(
 ) -> Result<Vec<Vec<u8>>> {
     let mut unread = Vec::new();
     let mut seen = HashSet::from([(top.0.subvol, top.0.inum)]);
+    // each was entered, or is noted by its path
+    let mut met = HashSet::from([top.0.subvol]);
     let mut stack = vec![(Vec::new(), top.0, top.1)];
     while let Some((dir_path, dir, dir_u)) = stack.pop() {
         let (entries, read) = img.readdir(dir, &dir_u);
@@ -221,7 +233,7 @@ pub fn walk(
             let path = join(&dir_path, &name);
             let shown = below(at, &path);
             let (mut folder, mut too_long) = (false, false);
-            let visited = child(img, (dir, &dir_u), &name, path).and_then(|e| {
+            let visited = child(img, (dir, &dir_u), &name, path, &mut met).and_then(|e| {
                 folder = e.kind == Kind::Dir;
                 too_long = recursive && folder && !winname::holds_path(&e.path);
                 if too_long {
@@ -254,9 +266,9 @@ pub fn walk(
         stack.extend(subdirs.into_iter().rev());
     }
     if recursive && at.is_empty() {
-        let lost = img.unreached().map(|roots| {
-            let lost = roots.iter().filter(|r| !seen.contains(&(r.subvol, r.inum)));
-            lost.for_each(|r| report.unreached(r.subvol));
+        let lost = img.live().map(|mut roots| {
+            roots.retain(|r| !met.contains(&r.subvol));
+            img.places(&roots, &mut |r, place| report.unreached(r.subvol, &place));
         });
         report.past_unread("/", lost, true)?;
     }
