@@ -190,3 +190,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 bcw: a folder with more than about 1000 snapshots or subvolumes is read in parts of 500 names; `list`, `check` and `export` never ended.
 - 2026-12-27 bcw: `check`, `list -R` and `export` of a folder alone name the subvolumes that belong there, or may, and were not reached, exit 6; it was exit 0.
 - 2026-12-27 bcw: the search for flushes of the last use goes by the time of its mount also if that is in the reader's future; a clock behind the writer's switched it off.
+- 2026-12-27 bcw: the way up from a subvolume that led nowhere is not gone again for the next one, and all ways of an image have a limit of 4,194,304 folders (a hostile image took 40 s).
