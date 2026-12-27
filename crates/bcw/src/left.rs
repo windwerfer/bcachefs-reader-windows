@@ -42,18 +42,26 @@ const TOO_OLD: u64 = 1_420_070_400;
 const ONE_MOUNT: u64 = 60;
 
 /// When the filesystem on @devs was last mounted, by the clock of the computer
-/// that did it. Read from the devices: the open puts the time of now in memory.
-/// None if a device was not there at that mount.
+/// that did it, which may be ahead of ours. Read from the devices: the open puts the time of
+/// now in memory. None if a device was not there at that mount.
 pub fn last_mount(devs: &[CString], opts: &OptsGiven) -> Option<u64> {
-    let times: Option<Vec<u64>> = devs
-        .iter()
+    of_one_mount(&mounts(devs, opts)?)
+}
+
+/// last_mount(), if that can be right by our clock too: for people to read.
+pub fn last_mount_told(devs: &[CString], opts: &OptsGiven) -> Option<u64> {
+    told(&mounts(devs, opts)?, now())
+}
+
+/// When each of @devs was last mounted.
+fn mounts(devs: &[CString], opts: &OptsGiven) -> Option<Vec<u64>> {
+    devs.iter()
         .map(|d| {
             let handle = read_super_silent(d, &mut opts.clone()).ok()?;
             let sb = handle.sb();
             Some(sb_member(sb, sb.dev_idx.into())?.last_mount.get())
         })
-        .collect();
-    usable(&times?, now())
+        .collect()
 }
 
 /// Whether the filesystem on @devs was formatted, but never mounted: it was not
@@ -71,10 +79,14 @@ fn now() -> u64 {
 }
 
 /// The oldest of @times, which is true for each device, if they are of one mount
-/// and can be right.
-fn usable(times: &[u64], now: u64) -> Option<u64> {
+/// and of a clock that was set.
+fn of_one_mount(times: &[u64]) -> Option<u64> {
     let (first, last) = (*times.iter().min()?, *times.iter().max()?);
-    (first >= TOO_OLD && last <= now && last - first <= ONE_MOUNT).then_some(first)
+    (first >= TOO_OLD && last - first <= ONE_MOUNT).then_some(first)
+}
+
+fn told(times: &[u64], now: u64) -> Option<u64> {
+    of_one_mount(times).filter(|_| times.iter().all(|&t| t <= now))
 }
 
 /// @time as UTC, with its date if that is not @now's. Local time needs a call
@@ -162,11 +174,18 @@ mod tests {
             (vec![TOO_OLD - 1], None),
             (vec![TOO_OLD], Some(TOO_OLD)),
             (vec![now], Some(now)),
-            (vec![now + 1], None),
-            (vec![u64::MAX], None),
             (vec![], None),
         ] {
-            assert_eq!(usable(&times, now), want, "{times:?}");
+            assert_eq!(of_one_mount(&times), want, "{times:?}");
+            assert_eq!(told(&times, now), want, "{times:?}");
+        }
+    }
+
+    #[test]
+    fn t3_a_mount_in_our_future_is_not_told_but_known() {
+        for times in [vec![TIME + 1], vec![TIME, TIME + 1], vec![TIME + 7200]] {
+            assert_eq!(of_one_mount(&times), Some(times[0]), "{times:?}");
+            assert_eq!(told(&times, TIME), None, "{times:?}");
         }
     }
 

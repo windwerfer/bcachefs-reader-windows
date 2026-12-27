@@ -5,7 +5,7 @@
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices, without_a_device};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
-use crate::left::{LastUse, Left, last_mount, never_used};
+use crate::left::{LastUse, Left, last_mount_told, never_used};
 use crate::place::{Above, Places};
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
@@ -221,7 +221,7 @@ impl Image {
             left = Left::ShutDown;
         }
         let mounted = (left != Left::ShutDown)
-            .then(|| last_mount(&self.devs, &read_only_opts()))
+            .then(|| last_mount_told(&self.devs, &read_only_opts()))
             .flatten();
         LastUse {
             left,
