@@ -18,6 +18,7 @@ mod origin;
 mod out;
 mod report;
 mod rescue;
+mod search;
 #[cfg(test)]
 mod test_tree;
 mod unfinished;

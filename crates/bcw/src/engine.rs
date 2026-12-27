@@ -162,7 +162,7 @@ impl Image {
         };
         let fs = OpenFs::open(devs.iter().map(|d| d.as_c_str()), &mut opts, key.as_ref())
             .map_err(not_opened)?;
-        let watch = Watch::new(&fs);
+        let watch = Watch::new(&fs, &devs, &read_only_opts());
         Ok(Image {
             fs,
             devs,
