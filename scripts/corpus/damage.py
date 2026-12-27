@@ -290,6 +290,10 @@ def lengthen_field(image, kind):
     return changed
 
 
+SECTOR = 512
+DATETIME = 12  # an item's type
+
+
 class Entry(typing.NamedTuple):
     seq: int
     at: int  # in bytes
@@ -469,21 +473,64 @@ def missing_last(image):
     missing_newest(image)
 
 
+def flushes_behind(found):
+    """(older, flush, the end of their bucket) for each of the entries @found that is in one bucket with a flush after it; the
+    newest flush first, and for each the nearest older entry first."""
+    for flush in reversed([e for e in found if e.flush]):
+        end = (flush.at // BUCKET + 1) * BUCKET
+        for older in reversed([e for e in found if e.seq < flush.seq and end - BUCKET <= e.at < flush.at]):
+            yield older, flush, end
+
+
+def nothing_after(image, flush, found):
+    for later in (e for e in found if e.seq > flush.seq):
+        image[later.at:later.end] = bytes(later.end - later.at)
+
+
 def hide_newest(image):
     """@image, a bytearray of an unclean image, as it was at a flush that has an older entry before it in its bucket: what is
     newer is gone. One bit of that older entry's size is wrong: it seems to end behind the flush."""
     found = entries(image)
-    for newest in reversed([e for e in found if e.flush]):
-        end = (newest.at // BUCKET + 1) * BUCKET
-        for entry in reversed([e for e in found if e.seq < newest.seq and end - BUCKET <= e.at < newest.at]):
-            u64s, = struct.unpack_from("<I", image, entry.at + U64S)
-            for wrong in (u64s | 1 << bit for bit in range(32)):
-                if newest.at < entry.at + START + 8 * wrong <= end:
-                    struct.pack_into("<I", image, entry.at + U64S, wrong)
-                    for later in (e for e in found if e.seq > newest.seq):
-                        image[later.at:later.end] = bytes(later.end - later.at)
-                    return
+    for older, flush, end in flushes_behind(found):
+        u64s, = struct.unpack_from("<I", image, older.at + U64S)
+        for wrong in (u64s | 1 << bit for bit in range(32)):
+            if flush.at < older.at + START + 8 * wrong <= end:
+                struct.pack_into("<I", image, older.at + U64S, wrong)
+                nothing_after(image, flush, found)
+                return
     raise ValueError("no flushed journal entry has another before it in its bucket: %s" % [e.seq for e in found])
+
+
+def blank_before_newest(image):
+    """hide_newest(), but the first sector of the older entry is lost: fs/ takes it for the end of the bucket's entries."""
+    found = entries(image)
+    for older, flush, _ in flushes_behind(found):
+        image[older.at:older.at + SECTOR] = bytes(SECTOR)
+        nothing_after(image, flush, found)
+        return
+    raise ValueError("no flushed journal entry has another before it in its bucket: %s" % [e.seq for e in found])
+
+
+def written_at(image, entry):
+    """When @entry of @image was written, in seconds since 1970; 0 if it doesn't say."""
+    return next((struct.unpack_from("<Q", image, at + 8)[0] for at, _, _, kind in items(image, entry.at + START, entry.end)
+                 if kind == DATETIME), 0)
+
+
+def leave_behind(image):
+    """@image, a bytearray of an image that was shut down, with an entry of an earlier use where its journal would go on: that
+    has the next number, and an older time. A first use from a disk pulled out while still marked clean leaves such ones."""
+    found = entries(image)
+    last = found[-1]
+    old = next((e for e in found if 0 < written_at(image, e) < written_at(image, last)
+                and e.end - e.at <= SECTOR), None)
+    if old is None:
+        raise ValueError("no small journal entry is older than the last: %s" % [e.seq for e in found])
+    at = last.at + -(-(last.end - last.at) // SECTOR) * SECTOR  # the next bucket's start, if this one is full
+    entry = Entry(last.seq + 1, at, at + old.end - old.at, old.flush, old.last_seq)
+    image[entry.at:entry.end] = image[old.at:old.end]
+    struct.pack_into("<Q", image, entry.at + SEQ, entry.seq)
+    struct.pack_into("<I", image, entry.at + CSUM, crc32c(image[entry.at + MAGIC:entry.end]))
 
 
 def break_two(image):

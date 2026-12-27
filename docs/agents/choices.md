@@ -353,3 +353,7 @@ Entry shape:
 - 2026-12-26, session torn-write: two or more newer flushes that are not whole are damage, a gap in the numbers alone is not (rule agreed with the macOS port). The price: a power
   cut that tears two flushes that were being written at the same time gives exit 6; whether that happens was not seen or tested.
 - 2026-12-26, session torn-write: "0 files copied" is not given the note a second time: the note is always the line right before it; a test holds that.
+- 2026-12-27, session join: `bcw` looks for lost journal flushes behind blank buckets with at most 38 reads of a block (the next 32 buckets, then the 64th to the 2048th), not in every bucket: on a hard disk each is
+  a seek, and there can be 4096. The price is in `docs/gaps.md`, G7.
+- 2026-12-27, session join: whether a journal entry with a newer number is of an earlier use is judged by the time in it, as its number and place can be right by chance. On a disk not shut down it has to be older than the
+  last mount and than the newest entry replayed; only one of them would believe a clock that was set back.

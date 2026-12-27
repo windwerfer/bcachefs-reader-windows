@@ -349,6 +349,29 @@ class Journal(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "has another before it in its bucket: \\[10, 11\\]"):
             damage.hide_newest(journal_image([(10, True, 10, LRU), (11, False, 10, LRU)]))
 
+    def test_a_flush_is_behind_a_lost_sector(self):
+        image = journal_image([(n, n in (12, 13), n, LRU) for n in range(10, 15)])
+        older, newest = damage.entries(image)[2:4]
+        whole = bytes(image)
+        damage.blank_before_newest(image)
+        self.assertEqual([e.seq for e in damage.entries(image)], [10, 11, 13])
+        self.assertFalse(any(image[older.at:older.at + 512]))
+        self.assertEqual(image[older.at + 512:newest.end], whole[older.at + 512:newest.end])
+        with self.assertRaisesRegex(ValueError, "has another before it in its bucket: \\[10, 11\\]"):
+            damage.blank_before_newest(journal_image([(10, True, 10, LRU), (11, False, 10, LRU)]))
+
+    def test_an_entry_of_an_earlier_use_is_after_the_last(self):
+        def at(time):
+            return struct.pack("<HBBBxxxQ", 1, 0, 0, damage.DATETIME, time)
+        image = journal_image([(10, True, 10, at(100)), (11, True, 11, at(200))])
+        last = damage.entries(image)[-1]
+        damage.leave_behind(image)
+        left = damage.entries(image)[-1]
+        self.assertEqual((left.seq, left.at, damage.written_at(image, left)), (12, last.at + 512, 100))
+        for times in ((200, 200), (0, 200)):
+            with self.assertRaisesRegex(ValueError, "no small journal entry is older"):
+                damage.leave_behind(journal_image([(10 + i, True, 10, at(t)) for i, t in enumerate(times)]))
+
     def test_the_two_newest_flushed_entries_are_gone(self):
         image = journal_image([(n, n != 13, n, LRU) for n in range(10, 15)])
         damage.break_two(image)
@@ -626,6 +649,7 @@ class CheckUnplugged(unittest.TestCase):
         without_superblock(self, MOUNT)
 
     def check(self, answer, fsck=0, first=0, ends=False, replays=5, recovered=UNPLUGGED_LIST, clean=None,
+              again=reply(0, b"d 0755 0 1.000000000 again\n"),
               older=lambda gone: reply(6, b"", DAMAGED.replace(b"entries: 1", b"entries: %d" % gone))):
         t = corpus.Tally()
         held = b"".join(made(name, i + 1) for i, name in enumerate(sorted(corpus.CHANGED)))
@@ -636,6 +660,8 @@ class CheckUnplugged(unittest.TestCase):
             if "older" in imgs[0]:
                 with open(imgs[0], "rb") as f:
                     return older(sum(e.flush for e in damage.entries(whole)) - sum(e.flush for e in damage.entries(f.read())))
+            if "again" in imgs[0]:
+                return again
             if "still-clean" in imgs[0]:
                 return clean or reply(0, b"", MOUNTED)
             return reply(0, recovered) if "recovered" in imgs[0] else reply(0, b"") if "before" in imgs[0] else answer
@@ -647,7 +673,7 @@ class CheckUnplugged(unittest.TestCase):
                 f.write("#!/bin/sh\n[ $(wc -l < $2) -gt 100 ] || exit %d\n%s\n" % (first, "" if ends else "exec sleep 60"))
             os.chmod(writer, 0o755)
             p = corpus.Programs(lambda args, imgs: reply(fsck, b""), native, native, False)
-            with mock.patch.object(corpus, "format_own", lambda *a: [img]):
+            with mock.patch.object(corpus, "format_own", lambda *a: [img]), mock.patch.object(damage, "leave_behind"):
                 good = corpus.check_unplugged(t, p, d, writer)
         return good, t.failures
 
@@ -665,13 +691,21 @@ class CheckUnplugged(unittest.TestCase):
             self.assertFalse(good)
             self.assertTrue(failures[0].startswith("marked clean: list"), failures[0])
 
+    def test_after_a_shutdown_there_is_no_note(self):
+        there = b"d 0755 0 1.000000000 again\n"
+        for wrong in (reply(0, there, MOUNTED), reply(0, there, IN_USE), reply(6, there), reply(0, b"")):
+            good, failures = self.check(reply(0, UNPLUGGED_LIST, MOUNTED), again=wrong)
+            self.assertFalse(good)
+            self.assertEqual([f.partition(": exit")[0] for f in failures], ["shut down again: bcw.exe", "shut down again: native"])
+
     def test_more_than_the_newest_flush_lost_is_damage(self):
         for wrong in (reply(0, b"", MOUNTED), reply(0, b"", DAMAGED), reply(6, b"", MOUNTED),
                       corpus.Answer(6, b"", DAMAGED, corpus.sha(b""), {b"a": "1"})):
             good, failures = self.check(reply(0, UNPLUGGED_LIST, MOUNTED), older=lambda gone: wrong)
             self.assertFalse(good)
-            self.assertEqual(len(failures), 8)
-            for failure, what in ((failures[0], "a hidden flush"), (failures[4], "two flushes gone")):
+            self.assertEqual(len(failures), 12)
+            for failure, what in ((failures[0], "a hidden flush"), (failures[4], "a flush behind a lost sector"),
+                                  (failures[8], "two flushes gone")):
                 self.assertTrue(failure.startswith(what + ": list -R: bcw.exe: exit "), failure)
 
     def test_a_recovery_that_fails_or_lacks_the_changes_proves_nothing(self):

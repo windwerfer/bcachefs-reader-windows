@@ -1844,6 +1844,7 @@ def format_unplugged(oracle, scratch, fixture):
             if data:
                 damage.not_written_since(data, damage.INODES)
                 damage.hide_newest(bytearray(data))
+                damage.blank_before_newest(bytearray(data))
                 damage.break_two(bytearray(data))
                 with open(img, "wb") as f:
                     f.write(data)
@@ -1870,10 +1871,31 @@ def same_answers(t, what, img, like, how, p):
     return good
 
 
+def shut_down_again(t, pulled, p, scratch, fixture):
+    """The image @pulled, pulled out while still marked clean, then used and shut down: no note, though what the first use left behind
+    in the journal has newer numbers than the shutdown."""
+    img, ops = (os.path.join(scratch, "again" + kind) for kind in (".img", ".ops"))
+    shutil.copyfile(pulled, img)
+    with open(ops, "w") as f:
+        f.write("mkdir /again\n")
+    r = run([fixture, img, ops])
+    good = t.check(r.returncode == 0, "shut down again: bc-fixture: exit %d: %s" % (r.returncode, r.stderr[-300:]))
+    with open(img, "r+b") as f:
+        data = bytearray(f.read())
+        damage.leave_behind(data)
+        f.seek(0)
+        f.write(data)
+    for who, a in zip(("bcw.exe", "native"), run_both(LIST, [img], img, p)):
+        good &= t.check(a.returncode == 0 and b"again" in parse_listing(a.stdout.decode()) and re.search(NOT_SAFELY, a.stderr) is None,
+                        "shut down again: %s: exit %d, want 0 and no note: %s" % (who, a.returncode, a.stderr[-300:]))
+    return good
+
+
 def check_unplugged(t, p, scratch, fixture):
     """A filesystem that was not shut down after snapshots were taken: every answer, dates too, is that of a copy that Linux
     has recovered. And with the superblocks of before, still marked clean, as a disk is that was pulled out right after a mount:
-    the state of before, and the note. And with a whole flush that one wrong bit in the entry before it hides from fs/, and with
+    the state of before, and the note; none any more once it was used again and shut down. And with a whole flush that one wrong bit
+    in the entry before it, or that one's lost first sector, hides from fs/, and with
     the two newest flushes gone: what fs/ then reads is not the state right before the newest flush, so that is damage."""
     (img, before), copy = format_unplugged(p.oracle, scratch, fixture), os.path.join(scratch, "recovered.img")
     shutil.copyfile(img, copy)
@@ -1887,8 +1909,10 @@ def check_unplugged(t, p, scratch, fixture):
         damage.with_superblocks(data, g.read())
         out.write(data)
     good &= same_answers(t, "marked clean", still_clean, before, "as before the mount", p)
+    good &= shut_down_again(t, still_clean, p, scratch, fixture)
     older = os.path.join(scratch, "older.img")
-    for what, change, lost in (("a hidden flush", damage.hide_newest, 1), ("two flushes gone", damage.break_two, 2)):
+    for what, change, lost in (("a hidden flush", damage.hide_newest, 1),
+                               ("a flush behind a lost sector", damage.blank_before_newest, 1), ("two flushes gone", damage.break_two, 2)):
         with open(img, "rb") as f, open(older, "wb") as out:
             data = bytearray(f.read())
             change(data)
