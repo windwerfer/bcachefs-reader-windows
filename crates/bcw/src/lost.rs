@@ -4,10 +4,6 @@
 use crate::doubt::{Evidence, Verdict};
 use bcw_core::error::Error;
 
-/// Why a file is not given whose data was being moved.
-const MOVED: &str = "a part was being cut out of it or put into it when the disk was unplugged, \
-                     and Linux finishes that when it next mounts the disk";
-
 /// What there is against a file.
 #[derive(Default)]
 pub struct Lost {
@@ -25,7 +21,7 @@ impl Lost {
     pub fn verdict(&self) -> Option<Verdict> {
         if self.why.is_some() || self.evidence.damage.is_some() {
             Some(Verdict::Damaged)
-        } else if self.evidence.moved {
+        } else if self.evidence.unfinished.is_some() {
             Some(Verdict::Unfinished)
         } else {
             let index = self.evidence.index.as_ref();
@@ -49,9 +45,7 @@ impl Lost {
         let index = self.evidence.index.iter();
         let mut why: Vec<_> = self.why.iter().map(Error::to_string).collect();
         why.extend(self.evidence.damage.iter().map(|d| d.why.clone()));
-        if self.evidence.moved {
-            why.push(MOVED.into());
-        }
+        why.extend(self.evidence.unfinished.map(String::from));
         why.extend(index.map(|i| {
             let damaged = self.damaged();
             format!("the index that leads to it is {damaged} ({i})")
@@ -72,7 +66,7 @@ impl Lost {
     pub fn kept(&self, size: u64, part: &str) -> String {
         let why = self.skipped();
         let Evidence { damage, index, .. } = &self.evidence;
-        let certain = damage.is_none() && index.is_none() && !self.evidence.moved;
+        let certain = damage.is_none() && index.is_none() && self.evidence.unfinished.is_none();
         if certain {
             return format!(
                 "{why}; {} of its {size} bytes are missing, the rest is in {part}, with zeroes in \
@@ -148,6 +142,7 @@ fn name_within(name: &str, verdict: Verdict, n: u32, width: fn(char) -> usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::unfinished::MOVED;
 
     #[test]
     fn what_cannot_be_verified_keeps_its_ending() {
@@ -179,7 +174,7 @@ mod tests {
     #[test]
     fn a_file_whose_data_was_being_moved_is_not_called_damaged() {
         let mut lost = Lost::default();
-        lost.evidence.moved = true;
+        lost.evidence.unfinished = Some(MOVED);
         assert_eq!(lost.verdict(), Some(Verdict::Unfinished));
         assert_eq!(lost.skipped(), MOVED);
         let kept = lost.kept(9, "f.incomplete");

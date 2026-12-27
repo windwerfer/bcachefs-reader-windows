@@ -4,6 +4,7 @@
 
 use crate::doubt::{Doubt, Evidence};
 use crate::out::{Out, create};
+use crate::unfinished::MOVED;
 use crate::walk::{File as Inode, Target, Tree};
 use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::mode::umode_t;
@@ -400,7 +401,7 @@ impl Tree for TestTree {
                 missing,
             }),
             index: node.unverified.then(|| "inodes".into()),
-            moved: node.moved,
+            unfinished: node.moved.then_some(MOVED),
             unchecked: node.unchecked,
         }
     }

@@ -421,7 +421,8 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   message says how much is missing, but not where. Since 2026-12-25 data past a file's end is damage on any image, for `check` and `export` alike: `fsck` calls exactly that
   an error too (`check_extent_past_end()`). It is none in a file that was being cut
   when the disk was unplugged: Linux notes such a change in the `logged_ops` btree and finishes it at the next mount, so `bcw` gives the file as that leaves it. One whose data was
-  being moved (`fallocate` with collapse or insert) is `not finished`, exit 6, and not copied: it is neither the old file nor the new one (2026-12-26). Since 2026-12-26 a wrong count is damage on any image too, not only on one that shows other damage
+  being moved (`fallocate` with collapse or insert) is `not finished`, exit 6, and not copied: it is neither the old file nor the new one (2026-12-26). So is one that two changes are noted for, which Linux
+  never leaves: `fsck -y` finishes both, one after the other, and `bcw` does not guess (2026-12-27). Since 2026-12-26 a wrong count is damage on any image too, not only on one that shows other damage
   (owner's decision), so the verdict on a file no longer depends on what was read before it. **Still exit 0** on an image that shows no other damage: a size that grew, whose end reads as a hole, and one that was cut or grew within its last block (`fsck` says nothing of either). `cat` looks since 2026-12-26: it gives the data, says that the file is damaged and ends with exit 6. A symlink is damaged if its
   size is not that of its target, which Linux shows cut then. The measurement behind it: with each `extents`
   key of `v1.40-plain`, `compress-zstd` and `snapshots` damaged in turn, 92 copies had wrong files, and in each some inode's `bi_sectors` was not the sum of the

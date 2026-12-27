@@ -1514,7 +1514,8 @@ def unfinished_ops(inum, cut):
     size = "update inodes 0:%d:U32_MAX bi_size=%d" % (inum, cut)
     moving = "set logged_ops 0:1:0 logged_op_finsert state=%%d subvol=1 inum=%d dst_offset=0 src_offset=8 pos=8" % inum
     return [("being cut, its size not changed yet", [cutting], True), ("being cut, its data still there", [cutting, size], True),
-            ("its data being moved", [moving % MOVING], False)]
+            ("its data being moved", [moving % MOVING], False),
+            ("being cut twice", [cutting, cutting.replace("0:1:0", "0:2:0").replace("size=%d" % cut, "size=%d" % (cut // 2))], False)]
 
 
 def inode_of(listing, size):

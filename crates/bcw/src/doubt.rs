@@ -123,8 +123,9 @@ pub struct Evidence {
     pub damage: Option<Doubt>,
     /// Why nobody can tell: what of the index that leads to it is damaged.
     pub index: Option<String>,
-    /// Its data was being moved when the disk was unplugged (unfinished.rs).
-    pub moved: bool,
+    /// Why it is in no good state though nothing is damaged: a change to it was not
+    /// finished when the disk was unplugged (unfinished.rs).
+    pub unfinished: Option<&'static str>,
     /// It has data without a checksum: whether that is right nobody can tell
     /// either, but its owner wanted it so.
     pub unchecked: bool,

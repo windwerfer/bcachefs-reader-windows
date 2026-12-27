@@ -488,8 +488,7 @@ impl Image {
             extents.doubt(&Said {
                 sectors: bi.bi_sectors,
                 sectors_dirty: bi.flag(InodeFlags::i_sectors_dirty),
-                size_dirty: bi.flag(InodeFlags::i_size_dirty)
-                    || self.unfinished.cut_to(inum).is_some(),
+                size_dirty: bi.flag(InodeFlags::i_size_dirty) || self.unfinished.cut(inum),
             })
         });
         (doubt, unchecked)
@@ -674,7 +673,7 @@ impl Tree for Image {
         Evidence {
             damage,
             index,
-            moved: self.unfinished.moved(inum),
+            unfinished: self.unfinished.why(inum),
             unchecked,
         }
     }

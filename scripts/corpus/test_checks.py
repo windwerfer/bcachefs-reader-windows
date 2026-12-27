@@ -1099,9 +1099,10 @@ class Unfinished(unittest.TestCase):
             with open(imgs[0], "rb") as f:
                 ops = f.read()
             files = {b"a": "1", corpus.BIG: "old"}
-            if b"truncate" in ops:
+            twice = ops.count(b"truncate") > 1
+            if b"truncate" in ops and not twice:
                 files[corpus.BIG] = "cut" if knows or ops.endswith(b"!") else "old"
-            elif b"finsert" in ops and knows:
+            elif (twice or b"finsert" in ops) and knows:
                 err = b"log\nbcw: not finished: /%s: %s\n" % (corpus.BIG, b"damaged" if damaged else b"moved")
                 files = {corpus.BIG + b".incomplete": "old"} if args == corpus.RESCUE_ONLY else {b"a": "1"}
                 return answer(code, err=err, files={**files, LIST: corpus.list_of(answer(0, err=err))})
@@ -1114,16 +1115,17 @@ class Unfinished(unittest.TestCase):
             img = os.path.join(d, "a.img")
             open(img, "wb").close()
             good = corpus.check_unfinished(t, img, corpus.Programs(self.oracle, self.reader(), windows, False), d)
-        self.assertEqual((t.checks, good), (15, not t.failures))
+        self.assertEqual((t.checks, good), (20, not t.failures))
         return [f.split(": exit")[0] for f in t.failures]
 
     def test_a_cut_is_finished_and_moved_data_is_not_given(self):
         self.assertEqual(self.check(self.reader()), [])
         cut = ["unfinished: being cut, %s: export: bcw.exe" % w for w in ("its size not changed yet", "its data still there")]
         moved = ["unfinished: its data being moved: %s: bcw.exe" % c for c in ("export", "export --rescue")]
-        self.assertEqual(self.check(self.reader(knows=False)), cut + moved)
-        self.assertEqual(self.check(self.reader(damaged=True)), moved)
-        self.assertEqual(self.check(self.reader(code=0)), moved)
+        twice = [m.replace("its data being moved", "being cut twice") for m in moved]
+        self.assertEqual(self.check(self.reader(knows=False)), cut + moved + twice)
+        self.assertEqual(self.check(self.reader(damaged=True)), moved + twice)
+        self.assertEqual(self.check(self.reader(code=0)), moved + twice)
 
     def test_the_file_is_found_by_its_size(self):
         self.assertEqual(corpus.inode_of(self.INODES, 1500000), 7)
