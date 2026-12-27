@@ -50,7 +50,7 @@ names: a damaged file is NAME.incomplete, each part at its place, zeroes for wha
 could not be read; one that cannot be verified is photo.unverified.jpg. The exit
 code stays 6. bcw repairs nothing: copy a dying disk with ddrescue first, then
 give bcw the copy.
-A large file that export was writing when it was killed is NAME.incomplete too.
+A file that export was writing when it was killed is NAME.incomplete too.
 
 check tells what export would skip and copies nothing: it reads each file, and the
 part of the index that leads to it, and ends with how many are whole, damaged, or

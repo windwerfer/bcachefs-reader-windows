@@ -318,11 +318,10 @@ impl Export<'_> {
         }
     }
 
-    /// The file @e at @to. A small one is read first, and written at once under
-    /// its name, without the time a rename takes. Any other has a name that says
-    /// it is a part until it is whole; it keeps that if bcw is killed, or if
-    /// something is missing and what there is was asked for. Otherwise nothing is
-    /// left of it. Whether it has data without a checksum.
+    /// The file @e at @to. It has a name that says it is a part until it is whole;
+    /// it keeps that if bcw is killed, or if something is missing and what there is
+    /// was asked for. Otherwise nothing is left of it. A small one is read before it
+    /// is made. Whether it has data without a checksum.
     fn file(
         &self,
         e: &Entry,
@@ -344,10 +343,7 @@ impl Export<'_> {
             match lost.any() {
                 false if !self.how.good() => return Err(Failed::LeftOut),
                 false => {
-                    let out = (self.create)(to).map_err(Failed::Host)?;
-                    let f = written(out, |out| out.write(&data));
-                    let f = f.map_err(|e| Failed::Host(removed(to, e)))?;
-                    self.set_time(e, &f, to, report);
+                    self.good(e, to, &data, report)?;
                     return Ok(lost.evidence.unchecked);
                 }
                 true if !self.how.rescue => return Err(bad(&lost, |why| why)),
@@ -369,6 +365,29 @@ impl Export<'_> {
         match self.part_file(e, to).map_err(Failed::Host)? {
             Some((at, out)) => self.in_pieces(e, to, (at, out), report),
             None => self.at_once(e, to, report),
+        }
+    }
+
+    /// The file @e at @to, all of whose @data is good. Where no name of a part can
+    /// be made it gets its own at once.
+    fn good(
+        &self,
+        e: &Entry,
+        to: &Path,
+        data: &[u8],
+        report: &mut Report<'_>,
+    ) -> std::result::Result<(), Failed> {
+        let (at, out) = match self.part_file(e, to).map_err(Failed::Host)? {
+            Some((place, out)) => (place.path, out),
+            None => (to.into(), (self.create)(to).map_err(Failed::Host)?),
+        };
+        let f = written(out, |out| out.write(data));
+        let f = f.map_err(|e| Failed::Host(removed(&at, e)))?;
+        self.set_time(e, &f, to, report);
+        drop(f);
+        match at == to {
+            true => Ok(()),
+            false => named(&at, to).map_err(|why| Failed::Unnamed(why, at)),
         }
     }
 
@@ -846,7 +865,8 @@ mod tests {
                 Err(io::ErrorKind::StorageFull.into())
             }
         }
-        match path.extension().is_some_and(|e| e == "incomplete") {
+        let part_of_a_large_one = ["a.incomplete", "b.incomplete", "c.incomplete"];
+        match part_of_a_large_one.iter().any(|part| path.ends_with(part)) {
             true => Ok(Box::new(Full(create(path)?))),
             false => create(path),
         }
@@ -1346,7 +1366,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_file_read_in_several_pieces_is_renamed_when_it_is_whole() {
+    fn a_file_gets_its_name_when_it_is_whole() {
         let to = Scratch::new("pieces");
         let made = RefCell::default();
         let large = [7; PIECE + 1];
@@ -1356,7 +1376,8 @@ mod tests {
             .file("small", &[7; PIECE]);
         let (code, said) = exported_by(&while_somebody_makes(&made, None), &img, &to);
         assert_eq!(code, 0, "{said}");
-        assert_eq!(made.into_inner(), ["empty", "large.incomplete", "small"]);
+        let parts = ["empty", "large", "small"].map(|name| format!("{name}.incomplete"));
+        assert_eq!(made.into_inner(), parts);
         assert_eq!(to.holds(), ["empty", "large", "small"]);
         assert_eq!(to.read("large"), large);
         let time = std::fs::metadata(to.0.join("large")).unwrap().modified();
@@ -1406,21 +1427,23 @@ mod tests {
     }
 
     const KILLED: &str = "BCW_TEST_EXPORT_KILLED";
+    const KILLED_AT: &str = "BCW_TEST_EXPORT_KILLED_AT";
 
-    /// The other process of the next test: it writes the first piece of `f`, then
-    /// waits to be killed. Without its variable it is no test.
+    /// The other process of the next test: it writes the first piece of `f`, or
+    /// nothing of the small `s`, then waits to be killed. Without its variables it is
+    /// no test.
     #[test]
     fn killed_half_way() {
-        let Some(dir) = std::env::var_os(KILLED) else {
+        let (Some(dir), Ok(at)) = (std::env::var_os(KILLED), std::env::var(KILLED_AT)) else {
             return;
         };
         struct Stuck(Box<dyn Out>, u32);
         impl Out for Stuck {
             fn write(&mut self, data: &[u8]) -> io::Result<()> {
-                self.1 += 1;
-                if self.1 == 2 {
+                if self.1 == 0 {
                     std::thread::sleep(Duration::from_secs(60));
                 }
+                self.1 = self.1.saturating_sub(1);
                 self.0.write(data)
             }
 
@@ -1431,33 +1454,55 @@ mod tests {
         let img = TestTree::new()
             .file("a", b"1")
             .file("f", &[7; 3 * PIECE])
+            .file("s", b"small")
             .file("z", b"1");
-        let stuck =
-            |path: &Path| -> io::Result<Box<dyn Out>> { Ok(Box::new(Stuck(create(path)?, 0))) };
+        let stuck = |path: &Path| -> io::Result<Box<dyn Out>> {
+            let writes = match path.file_stem().unwrap().to_str() == Some(&at) {
+                true => u32::from(at == "f"),
+                false => u32::MAX,
+            };
+            Ok(Box::new(Stuck(create(path)?, writes)))
+        };
         let _ = ended(|report| export(&img, &stuck, &[], dir.as_ref(), WHOLE, report));
     }
 
     #[test]
     fn a_killed_export_leaves_no_part_under_the_file_s_name() {
-        let to = Scratch::new("killed");
-        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "export::tests::killed_half_way"])
-            .env(KILLED, &to.0)
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let has_part =
-            |name: &str| std::fs::metadata(to.0.join(name)).is_ok_and(|m| m.len() == PIECE as u64);
-        for _ in 0..3000 {
-            if has_part("f") || has_part("f.incomplete") {
-                break;
+        for (at, size, holds) in [
+            ("f", PIECE, &["a", "f.incomplete"][..]),
+            ("s", 0, &["a", "f", "s.incomplete"]),
+        ] {
+            let to = Scratch::new("killed");
+            let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "export::tests::killed_half_way"])
+                .env(KILLED, &to.0)
+                .env(KILLED_AT, at)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let has = |name: &str| {
+                std::fs::metadata(to.0.join(name)).is_ok_and(|m| m.len() == size as u64)
+            };
+            for _ in 0..3000 {
+                if has(at) || has(&format!("{at}.incomplete")) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
-            std::thread::sleep(Duration::from_millis(10));
+            other.kill().unwrap();
+            other.wait().unwrap();
+            assert_eq!(to.holds(), holds);
+
+            // what it left is in nobody's way
+            let part = format!("{at}.incomplete");
+            let left = to.read(&part);
+            let img = TestTree::new().file(at, b"again");
+            if at == "s" {
+                assert_eq!(exported(&img, &to).0, 0);
+                assert_eq!(to.read(at), b"again");
+            }
+            assert_eq!(to.read(&part), left);
         }
-        other.kill().unwrap();
-        other.wait().unwrap();
-        assert_eq!(to.holds(), ["a", "f.incomplete"]);
-        assert_eq!(to.read("f.incomplete"), [7; PIECE]);
     }
 
     #[test]
@@ -1745,9 +1790,12 @@ mod tests {
             .file_cut("b", b"3", 0);
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 3, "{said}");
-        assert_eq!(to.holds(), ["a", "bcw-skipped.txt"]);
+        let part = format!("{}.incomplete", "\u{e9}".repeat(122));
+        assert_eq!(to.holds(), ["a", "bcw-skipped.txt", &part]);
+        assert_eq!(to.read(&part), b"2");
         let lines = lines(&said);
         assert!(lines[1].starts_with("not written: /\u{e9}"), "{said}");
+        assert!(lines[1].contains(": all of it is in "), "{said}");
         assert_eq!(
             lines[2..],
             [
