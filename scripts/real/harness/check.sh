@@ -13,7 +13,7 @@ set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$H/../../.." && pwd)
 BUNDLE=${BCW_BUNDLE:-/var/tmp/bcw/bundle}
-SELFTEST_CHECKS=33  # 5 filesystems; changes with kit.sh's SELFTEST and test-real.ps1's checks
+SELFTEST_CHECKS=35  # 5 filesystems; changes with kit.sh's SELFTEST and test-real.ps1's checks
 
 skip() { echo "kit harness skipped: $*"; exit 77; }
 fail() { echo "kit harness FAILED: $*"; exit 1; }
@@ -46,7 +46,8 @@ want() {
 }
 
 "$H/run.sh" "$zip" "$work/self" -SelfTest >"$work/self.log" 2>&1 || true
-want self-test "$work/self.log" "^RESULT: PASS \\($SELFTEST_CHECKS checks\\)$" '^PASS unclean: opened as unclean'
+want self-test "$work/self.log" "^RESULT: PASS \\($SELFTEST_CHECKS checks\\)$" '^PASS unclean: opened as unclean' \
+  '^PASS changed names: exit 0, 23 files, 18 under a new name, 0 wrong' '^PASS strict names: exit 7'
 
 truncate -s 1M "$work/zero.img"
 "$H/run.sh" "$zip" "$work/zero" -Image "$work/zero.img" >"$work/zero.log" 2>&1 || true

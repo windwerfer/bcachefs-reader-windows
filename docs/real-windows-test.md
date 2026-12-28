@@ -196,7 +196,8 @@ What it runs, from a kit `scripts/real/kit.sh` builds of the working tree:
 - `units.ps1`: `test-real.ps1` parses; `Partition-List` (accepted and refused forms), `Quote-Arg` (the C
   runtime's quoting) and `Unescape-Bcw`/`Escape-Manifest`, taken out of the script by its syntax tree.
 - `run.sh KIT.zip WORK ARGS`: the kit's own `test-real.ps1`, on Linux pwsh, with bcw.exe under Wine:
-  the self-test must say `RESULT: PASS (33 checks)` (five filesystems, `unclean` opened as unclean);
+  the self-test must say `RESULT: PASS (35 checks)` (five filesystems, `unclean` opened as unclean, the export of `names` under the new
+  names of `scripts/corpus/expect/names.renamed`, and refused with `--strict-names`);
   `-Image` of an all-zero file must give the no-superblock hint; `-Image` of one member of `multi-2dev` the
   members hint; `-Image encrypted.img -Encrypted -Manifest` must pass with the passphrase typed at a terminal
   (`pty.py`; Read-Host wants a console) and not show it.

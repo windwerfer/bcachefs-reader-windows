@@ -301,8 +301,51 @@ function Disk-Path([int]$n, [int[]]$parts) {
     return $paths -join ';'
 }
 
+# Removes the folder of an export, whose paths can be longer than 260 characters.
+function Remove-Export([string]$dir) {
+    if (Test-Path -LiteralPath $dir) { cmd /c "rd /s /q `"\\?\$dir`"" | Out-Null }
+}
+
+# The lines "NEW PATH: was OLD NAME" of bcw-renamed.txt -> old path (manifest form) -> new path. For names in folders
+# that keep theirs. No path on Windows has a colon, so the first one ends the new path.
+function Read-Renamed([string[]]$lines) {
+    $new = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    foreach ($line in $lines) {
+        $k = $line.IndexOf(': was ')
+        $path = $line.Substring(0, $k)
+        $folder = $path.Substring(0, $path.LastIndexOf('/') + 1)
+        $new[(Escape-Manifest (Unescape-Bcw ($folder + $line.Substring($k + 6))))] = $path
+    }
+    return , $new
+}
+
+# An export of @source changes the names that Windows cannot hold to those in the list @expected, written by hand: every
+# file of the native manifest @native is there with its data, and bcw's own list is that one. With --strict-names it is
+# refused, and nothing is written.
+function Test-Renamed([string]$source, $native, [string]$expected, [string]$tmpRoot) {
+    $dir = Join-Path $tmpRoot ('bcw-export-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $new = Read-Renamed ([System.IO.File]::ReadAllLines($expected, $Utf8))
+    $files = @($native.Values | Where-Object { $_[1] -eq 'f' })
+    $r = Invoke-Bcw @('export', $source, $dir)
+    $wrong = New-Object System.Collections.Generic.List[string]
+    if ($r.Err -notmatch "Export finished\. $($files.Count) files copied\.") { $wrong.Add("not $($files.Count) files copied") }
+    foreach ($f in $files) {
+        $path = if ($new.ContainsKey($f[0])) { $new[$f[0]] } else { $Utf8.GetString((Unescape-Bcw $f[0])) }
+        try { $got = File-Sha ('\\?\' + (Join-Path $dir $path.Replace('/', '\'))) } catch { $got = 'not there' }
+        if ($got -cne $f[5]) { $wrong.Add("$($f[0]) as ${path}: $got") }
+    }
+    try { $list = File-Sha ('\\?\' + (Join-Path $dir 'bcw-renamed.txt')) } catch { $list = 'not there' }
+    if ($list -cne (File-Sha $expected)) { $wrong.Add('bcw-renamed.txt is not the list expected') }
+    Record 'changed names' ($r.Code -eq 0 -and $new.Count -gt 0 -and $wrong.Count -eq 0) "exit $($r.Code), $($files.Count) files, $($new.Count) under a new name, $($wrong.Count) wrong $(Fail-Text $r)"
+    foreach ($w in ($wrong | Select-Object -First $DiffsShown)) { Say "    $w" }
+    Remove-Export $dir
+    $r = Invoke-Bcw @('export', '--strict-names', $source, $dir)
+    Record 'strict names' ($r.Code -eq 7 -and -not (Test-Path -LiteralPath $dir)) "exit $($r.Code), 7 wanted, and nothing written: $(Fail-Text $r)"
+    Remove-Export $dir
+}
+
 # Every file's sha256: one export into %TEMP% if it fits there and is not on the disk read, else one
-# `bcw cat` a file (slower, but any name and no space needed).
+# `bcw cat` a file (slower, but any name and no space needed). --strict-names: each file is looked for under its own name.
 function Hash-Files($entries, [string]$source, [string]$tmpRoot) {
     $files = @($entries | Where-Object { $_.Kind -eq 'f' })
     $total = [int64]0
@@ -315,7 +358,7 @@ function Hash-Files($entries, [string]$source, [string]$tmpRoot) {
         Say "note: %TEMP% is on disk $Disk, the disk read: no export, one cat a file"
     } elseif ($drive.Free -gt 2 * [double]$total + 1GB) {
         $dir = Join-Path $tmpRoot ('bcw-export-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        $r = Invoke-Bcw @('export', '--no-limit', $source, $dir)
+        $r = Invoke-Bcw @('export', '--no-limit', '--strict-names', $source, $dir)
         if ($r.Code -eq 0) {
             $how = 'export'
             foreach ($e in $files) {
@@ -325,7 +368,7 @@ function Hash-Files($entries, [string]$source, [string]$tmpRoot) {
         } else {
             Say "note: export ended with exit $($r.Code) ($(Last-Lines $r.Err 1)); one cat a file instead"
         }
-        if (Test-Path -LiteralPath $dir) { cmd /c "rd /s /q `"\\?\$dir`"" | Out-Null }
+        Remove-Export $dir
     } else {
         Say "note: not $total bytes free twice over in $tmpRoot; one cat a file"
     }
@@ -342,8 +385,9 @@ function Hash-Files($entries, [string]$source, [string]$tmpRoot) {
     return "$how, $($files.Count) files, $total bytes"
 }
 
-# The checks on @source; @want: the native manifest, or $null; @unclean: it must open as unclean. True if all passed.
-function Test-Source([string]$name, [string]$source, [string]$want, [string]$keep, [bool]$unclean = $false) {
+# The checks on @source; @want: the native manifest, or $null; @unclean: it must open as unclean; @renamed: the list of
+# the names that an export must change, or $null. True if all passed.
+function Test-Source([string]$name, [string]$source, [string]$want, [string]$keep, [bool]$unclean = $false, [string]$renamed) {
     Say ''
     Say "== $name : $source"
     $before = $Results.Count
@@ -396,6 +440,7 @@ function Test-Source([string]$name, [string]$source, [string]$want, [string]$kee
     }
     Skip 'mount' 'not supported yet (docs/gaps.md G9): bcw.exe has no WinFsp mount'
 
+    if ($renamed) { Test-Renamed $source $native $renamed $env:TEMP }
     $how = Hash-Files $entries $source $env:TEMP
     Write-Manifest $entries $keep
     Say "Windows manifest ($how): $keep"
@@ -440,7 +485,8 @@ New-Item -ItemType Directory -Path $work | Out-Null
 $all = $true
 try {
     if ($SelfTest) {
-        # one manifest a filesystem, ROW.tsv; its image ROW.img, or its members ROW-0.img, ROW-1.img, ...
+        # one manifest a filesystem, ROW.tsv; its image ROW.img, or its members ROW-0.img, ROW-1.img, ...; and
+        # ROW.renamed, if it has names that Windows cannot hold
         $dir = Join-Path $Here 'selftest'
         foreach ($tsv in Get-ChildItem -LiteralPath $dir -Filter *.tsv) {
             $row = $tsv.BaseName
@@ -448,7 +494,9 @@ try {
                 Sort-Object Name | ForEach-Object { $_.FullName })
             if (-not $imgs.Count) { Record "self-test $row" $false 'no image beside its manifest'; $all = $false; continue }
             $keep = Join-Path $work "$row.windows.tsv"
-            $all = (Test-Source "self-test $row" ($imgs -join ';') $tsv.FullName $keep ($row -ceq 'unclean')) -and $all
+            $renamed = Join-Path $dir "$row.renamed"
+            if (-not (Test-Path -LiteralPath $renamed)) { $renamed = $null }
+            $all = (Test-Source "self-test $row" ($imgs -join ';') $tsv.FullName $keep ($row -ceq 'unclean') $renamed) -and $all
         }
     } else {
         if ($Image) {

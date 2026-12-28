@@ -15,7 +15,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WINDOWS=x86_64-pc-windows-gnu
 EXE=${CARGO_TARGET_DIR:-$ROOT/crates/bcw/target}/$WINDOWS/release/bcw.exe
 ORACLE=${BCW_ORACLE:-/var/tmp/bcw/oracle-target/release/bcachefs}
-SELFTEST=(v1.40-plain names multi-2dev v1.37-empty unclean)  # export; one cat a file (names Windows cannot hold);
+SELFTEST=(v1.40-plain names multi-2dev v1.37-empty unclean)  # export; names Windows cannot hold;
 # two members; an old on-disk version, empty (W1); a format killed midway, read through its journal (W8)
 RECORDED=(unclean)  # the generator cannot describe these: their manifest is what bcw on Linux read in the bundle
 
@@ -65,6 +65,8 @@ for row in "${SELFTEST[@]}"; do
   else
     cp "$bundle/$row.tsv" "$kit/selftest/"
   fi
+  renamed=$ROOT/scripts/corpus/expect/$row.renamed
+  [[ ! -f "$renamed" ]] || cp "$renamed" "$kit/selftest/"
 done
 if [[ -n "$manifests" ]]; then
   mkdir "$kit/nvme"

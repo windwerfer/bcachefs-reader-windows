@@ -35,7 +35,7 @@ def rows(kit, *names):
     with open(os.path.join(bundle, "bundle.json"), "w") as f:
         json.dump(content, f)
     with open(os.path.join(kit, "expected.txt"), "w") as f:
-        f.write("selftest.checks = 33\n")
+        f.write("selftest.checks = 35\n")
         for what in ("images", "list_match", "show_super_match", "images_unchanged"):
             f.write("bundle.%s = %d\n" % (what, len(content["order"])))
         for what, n in (("rows", len(names)), ("listed", len(lines)), ("variants", len(lines)), ("clean", len(lines)),

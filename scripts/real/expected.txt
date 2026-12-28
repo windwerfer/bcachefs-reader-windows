@@ -1,6 +1,6 @@
 # What each step of run-all.ps1 must count to pass: written by hand, not taken from the kit's own images.
 # selftest: test-real.ps1; bundle, hostile: corpus.py (docs/contracts/test-images.md, "The bundle")
-selftest.checks = 33
+selftest.checks = 35
 bundle.images = 16
 bundle.list_match = 16
 bundle.hash_match = 16

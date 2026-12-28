@@ -13,7 +13,7 @@ if ($errors.Count) { foreach ($e in $errors) { "WRONG parse: $($e.Extent.StartLi
 'ok: parses'
 
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
-foreach ($name in 'Partition-List', 'Quote-Arg', 'Unescape-Bcw', 'Escape-Manifest') {
+foreach ($name in 'Partition-List', 'Quote-Arg', 'Unescape-Bcw', 'Escape-Manifest', 'Read-Renamed') {
     $f = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true))
     if ($f.Count -ne 1) { "WRONG: test-real.ps1 has $($f.Count) functions $name"; exit 1 }
     . ([scriptblock]::Create($f[0].Extent.Text))
@@ -44,5 +44,11 @@ foreach ($c in @(@('abc', 'abc'), @('', '""'), @('a b', '"a b"'), @('a"b', '"a\"
 foreach ($c in @(@('plain/name.txt', 'plain/name.txt'), @('a\\b', 'a\x5cb'), @('x\xffy', 'x\xffy'),
         @('sp ace', 'sp\x20ace'), @('ü', '\xc3\xbc'), @('😀', '\xf0\x9f\x98\x80'))) {
     Check "Escape-Manifest(Unescape-Bcw '$($c[0])')" (Escape-Manifest (Unescape-Bcw $c[0])) $c[1]
+}
+
+# a list of changed names -> old path -> new path, told apart by case
+$new = Read-Renamed 'n/Readme (2): was Readme', 'n/README (3): was README', 'a_b: was a: was \\\x0a', 'x/y/t_: was t '
+foreach ($c in @(@('n/Readme', 'n/Readme (2)'), @('n/README', 'n/README (3)'), @('a:\x20was\x20\x5c\x0a', 'a_b'), @('x/y/t\x20', 'x/y/t_'))) {
+    Check "Read-Renamed '$($c[0])'" ($new[$c[0]]) $c[1]
 }
 exit $bad
