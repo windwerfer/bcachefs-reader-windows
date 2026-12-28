@@ -220,6 +220,9 @@ jobs:
           cache-workspaces: |
             bcachefs-tools
             crates/bcw
+      # Only here, with Wine 9: docs/gaps.md G17
+      - name: Keep one wineserver between the programs
+        run: wineserver -p
       - name: Engine and console tests under Wine
         run: scripts/port-tests.sh wine
       - name: Front end (crates/bcw), tests under Wine
