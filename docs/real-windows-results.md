@@ -88,6 +88,27 @@ administrator, no hypervisor, Defender on, WinFsp not installed. `bcw 0.1.0 (win
 
 Defender reported nothing. The mount check was skipped, as before.
 
+## 2026-12-28, kit a850787
+
+The same PC, not elevated, Defender on. `bcw 0.1.0 (bcachefs reader a850787, bcachefs-tools 66f0d49 with our patches)`. Kit zip `bcachefs-reader-run-kit-a850787`, sha256
+`f85bb7276abaa52d61317c91f29bd672a460527e8cbdc15622f84c7a3afecf99`. Image files only. One start of `run-all.ps1`, `RESULT: PASS`, exit 0, 26 minutes: self-test **35 of 35**
+(9 s), now with changed names and `--strict-names`; the bundle **710 of 710** (29 s); damaged images **640 of 640** clean (1498 s), two of them the state before a torn
+write, as `bcw` says. The mount check was skipped, as before.
+
+## 2026-12-28, names on real NTFS
+
+The same PC, drive C: (NTFS, which makes short names there), a small image made for this with 61 files, `bcw 0.1.0 (bcachefs reader a850787, bcachefs-tools 66f0d49
+with our patches)`. One run of a script by a Claude session on that PC, which compared the sha256 of all files with those of the source.
+
+| What | Result |
+|---|---|
+| `export` | exit 0, **61 of 61** files, each content there once; 32 names changed and listed |
+| A file and a folder called like the short name of another (`ALONGF~1.TXT`, `ALONGF~1`) | got `ALONGF~1 (2).TXT` and `ALONGF~1 (2)`, with their own contents; what came after them was copied |
+| `aux.c`, `CON`, `CONIN$`, `conout$.txt`, `nul.tar.gz`, `COM1`, `LPT9.x`, `:`, `?`, `*`, a dot or space at the end, `..:`, `file.txt::$DATA`, invalid UTF-8 | changed as the help says |
+| 127 `é` beside 127 `É` | both copied, one with a number |
+| `--strict-names` | exit 7, no folder made |
+| 15 pairs of letters that are nearly the same, written by PowerShell | NTFS takes two for one name (`Ä`/`ä`, `ᾳ`/`ᾼ`); 13 are two names: both small sigmas, `ß`/`ẞ`, `k`/Kelvin, `ω`/Ohm, `å`/Angstrom, `I`/`ı`, `i`/`İ`, `s`/`ſ`, `µ`/`μ`, `ǅ`/`ǆ`, one pair each of Georgian, Cherokee and Deseret |
+
 ## What was not covered
 
 Covered since 2026-12-21 (run of 2026-12-28): lz4 and gzip (W5), the milestones 1.0 to 1.33 (W1), the hostile corpus (W7).

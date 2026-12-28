@@ -378,7 +378,8 @@ Entry shape:
   the first free number from 2. A name is cut between two code points; a combining mark can so be cut off its letter. An ending of more than 32 units is none, as for `NAME.incomplete`.
 - 2026-12-28, session names: names are compared by Unicode lowercase with both small sigmas as one letter, also with `--strict-names`. That counts more names as equal than Windows may do:
   Wine's table (`l_intl.nls`) keeps the two sigmas apart, and nine other groups, such as the Kelvin sign and `k`; it takes none for equal that ours does not. So a name that could stay can get a
-  number, which loses nothing. Real NTFS was not tried.
+  number, which loses nothing. Real NTFS (2026-12-28, one PC) kept 13 of 15 pairs apart, both sigmas among them, and took `Ä`/`ä` and one Greek pair for one name; ours
+  changed one name in 11 of 16 folders with such a pair. Kept as it is: too many numbers lose nothing, too few would end an export.
 - 2026-12-28, session names: `bcw-renamed.txt` has a line `NEW PATH: was OLD NAME` for each file and folder that is there under another name; no path on Windows has a colon, so the first one ends the path.
   A file that was skipped is not in it (its line in `bcw-skipped.txt` has the image's name), a part is, under the part's name. It has no size limit, as it is written while it is made. A list
   that cannot be written changes no exit code, as for `bcw-skipped.txt`.

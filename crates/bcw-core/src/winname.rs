@@ -112,8 +112,8 @@ pub fn problem(name: &[u8]) -> Option<Problem> {
     None
 }
 
-/// @name, or a path, as Windows compares it: by Unicode lowercase, a close stand-in
-/// for NTFS's upcase table, to which both small sigmas are one letter.
+/// @name, or a path, to compare it: by Unicode lowercase, and with both small sigmas as
+/// one letter. That takes more names for equal than NTFS's upcase table.
 pub fn folded(name: &str) -> String {
     name.to_lowercase().replace('\u{3c2}', "\u{3c3}")
 }
