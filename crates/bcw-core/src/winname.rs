@@ -202,6 +202,11 @@ fn fitted(name: &str, add: &str) -> String {
     new
 }
 
+/// @name, which Windows can hold, with the number @n.
+pub fn numbered(name: &str, n: u64) -> String {
+    fitted(name, &format!(" ({n})"))
+}
+
 /// The names in a directory while they are given out.
 #[derive(Default)]
 struct Given {
@@ -240,7 +245,7 @@ impl Given {
             let mut n = self.next.get(&key).map_or(from, |&n| n);
             let mut found = None;
             while n < to && found.is_none() {
-                let new = fitted(name, &format!(" ({n})"));
+                let new = numbered(name, n);
                 found = self.take(&new).then_some(new);
                 n += 1;
             }

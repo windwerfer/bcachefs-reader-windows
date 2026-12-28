@@ -374,11 +374,18 @@ Entry shape:
   4,194,304 folders at most, some 14 s at the 3.3 µs each took on this computer; past it a place "could not be read". A subvolume whose path is too long for Windows is said only by a walk
   of all: the walk of a folder names the folder that is too deep.
 - 2026-12-28, session names: what `export` makes of a name that Windows cannot hold is in `winname.rs` (`changed`), for one folder at a time and all its entries, also those that cannot
-  be read or are not exported, so that the names are the same whatever is asked for. In byte order: first all that Windows can hold keep theirs, then the others get what is free. An addition is
+  be read or are not exported, so that the names are the same whatever is asked for (one exception: the short names below). In byte order: first all that Windows can hold keep theirs, then the others get what is free. An addition is
   the first free number from 2. A name is cut between two code points; a combining mark can so be cut off its letter. An ending of more than 32 units is none, as for `NAME.incomplete`.
-- 2026-12-28, session names: names are compared by Unicode lowercase with both small sigmas as one letter, as NTFS has them, also with `--strict-names`: before, that pair ended an export in the middle.
+- 2026-12-28, session names: names are compared by Unicode lowercase with both small sigmas as one letter, also with `--strict-names`. That counts more names as equal than Windows may do:
+  Wine's table (`l_intl.nls`) keeps the two sigmas apart, and nine other groups, such as the Kelvin sign and `k`; it takes none for equal that ours does not. So a name that could stay can get a
+  number, which loses nothing. Real NTFS was not tried.
 - 2026-12-28, session names: `bcw-renamed.txt` has a line `NEW PATH: was OLD NAME` for each file and folder that is there under another name; no path on Windows has a colon, so the first one ends the path.
   A file that was skipped is not in it (its line in `bcw-skipped.txt` has the image's name), a part is, under the part's name. It has no size limit, as it is written while it is made. A list
   that cannot be written changes no exit code, as for `bcw-skipped.txt`.
 - 2026-12-28, session names: a folder that lists one name twice, which only damage makes, gives it once, and the folder is named as damaged, exit 6. Before, such an export was refused as a collision, exit 7.
 - 2026-12-28, session names: `corpus.py` gives a file of a damaged `names` image back its own name by that image's `bcw-renamed.txt` before it judges: without a lost entry another name can stay as it is.
+- 2026-12-28, session names: a name that is taken in the target though ours differ (a short name such as `A_LO~PHD.TXT` beside the long one) no longer ends an export: if this export made what is there, the file or
+  folder gets the next free number and is listed. Whether it did is asked of Windows, which tells a file's real name (`canonicalize`); what this export did not make, or what the host does not tell, ends
+  the export as before. This number depends on the disk, not on the image alone. `--strict-names` gives none: there it still ends the export. `--rescue` alone takes a folder of an earlier export only
+  by its real name, else the numbered one beside it.
+- 2026-12-28, session names: `bcw check` says how many names an export would change, those of folders and whole files; numbers that only the disk makes necessary are not in it.

@@ -102,7 +102,7 @@ read, once in each. In a file without checksums it cannot notice damage; it says
 the list look right, use `--no-limit`. With `--rescue` only the files it saves count.
 
 **Names that Windows cannot hold** are changed, on every system alike: `Screenshot 12:30.png` becomes `Screenshot 12_30.png`, `aux.c` becomes `aux_.c`,
-and of two names that Windows takes for one, one gets a number: `notes (2).txt`. The end says how many names were changed, and
+and of names that differ only in case, or in letters that are nearly the same, all but one get a number: `notes (2).txt`. The end says how many names were changed, and
 `bcw-renamed.txt` in the folder lists them, the new path and the name before. With `--strict-names` no name is changed: if one is not
 possible, nothing is written and the exit code is 7.
 

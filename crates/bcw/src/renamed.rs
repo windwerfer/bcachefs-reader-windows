@@ -58,13 +58,25 @@ pub fn check<'a>(paths: impl Iterator<Item = &'a [u8]>) -> Result<()> {
     Ok(())
 }
 
+/// Those of @paths whose own name an export changes.
+pub fn changed<'a>(paths: impl Iterator<Item = &'a [u8]>) -> HashSet<Vec<u8>> {
+    let mut all = HashSet::new();
+    for (dir, names) in by_folder(paths) {
+        all.extend(winname::changed(names).into_keys().map(|n| join(dir, n)));
+    }
+    all
+}
+
 /// Where the paths of an image are below the target.
 #[derive(Default)]
 pub struct Names {
     /// Those that are not there as they are in the image.
     changed: HashMap<Vec<u8>, String>,
-    /// All of them, also of what is not exported, folded().
-    taken: HashSet<String>,
+    /// All of them, also of what is not exported, folded(), and whether this export made
+    /// something there.
+    taken: HashMap<String, bool>,
+    /// What had to get yet another name, by its length and then by the name it has above.
+    moved: HashMap<usize, HashMap<String, String>>,
 }
 
 impl Names {
@@ -83,7 +95,7 @@ impl Names {
                 let own = new.get(name).map(String::as_str);
                 let is = own.map_or_else(|| String::from_utf8_lossy(name), Cow::Borrowed);
                 let is = joined(&to, &is);
-                names.taken.insert(folded(&is));
+                names.taken.insert(folded(&is), false);
                 if own.is_some() || moved {
                     names.changed.insert(join(dir, name), is);
                 }
@@ -92,21 +104,60 @@ impl Names {
         names
     }
 
-    /// Where @path of the image is.
-    pub fn of<'a>(&'a self, path: &'a [u8]) -> Cow<'a, str> {
+    /// Where @path of the image is to be; is_taken() and is_made() are asked by this.
+    pub fn planned<'a>(&'a self, path: &'a [u8]) -> Cow<'a, str> {
         let new = self.changed.get(path);
         new.map_or_else(|| String::from_utf8_lossy(path), |new| new.into())
     }
 
+    /// Where @path of the image is.
+    pub fn of<'a>(&'a self, path: &'a [u8]) -> Cow<'a, str> {
+        let planned = self.planned(path);
+        let ends = planned.rmatch_indices('/').map(|(at, _)| at);
+        let moved = std::iter::once(planned.len()).chain(ends).find_map(|end| {
+            let new = self.moved.get(&end)?.get(&planned[..end])?;
+            Some(format!("{new}{}", &planned[end..]))
+        });
+        moved.map_or(planned, Cow::Owned)
+    }
+
     /// Whether @path has another last name than in the image.
     pub fn is_renamed(&self, path: &[u8]) -> bool {
-        let new = self.changed.get(path);
-        new.is_some_and(|new| own(new.as_bytes()) != own(path))
+        own(self.of(path).as_bytes()) != own(path)
     }
 
     /// Whether something of the image has the path @to, exported or not.
     pub fn is_taken(&self, to: &str) -> bool {
-        self.taken.contains(&folded(to))
+        self.taken.contains_key(&folded(to))
+    }
+
+    /// Whether this export made what is at @to.
+    pub fn is_made(&self, to: &str) -> bool {
+        self.taken.get(&folded(to)).is_some_and(|&made| made)
+    }
+
+    /// @path of the image is there, or a part of it under the name @saved.
+    pub fn made(&mut self, path: &[u8], saved: Option<&str>) {
+        let to = match saved {
+            Some(name) => joined(&self.planned(parent(path)), name),
+            None => {
+                let planned = self.planned(path);
+                let at = self.of(path);
+                let name = at.rsplit('/').next().unwrap_or(&at);
+                joined(planned.rsplit_once('/').map_or("", |(dir, _)| dir), name)
+            }
+        };
+        self.taken.insert(folded(&to), true);
+    }
+
+    /// @path of the image has the last name @name from now on, and what is in it follows.
+    pub fn move_to(&mut self, path: &[u8], name: &str) {
+        let to = joined(&self.of(parent(path)), name);
+        let planned = self.planned(path).into_owned();
+        self.moved
+            .entry(planned.len())
+            .or_default()
+            .insert(planned, to);
     }
 }
 
@@ -117,10 +168,11 @@ pub struct Renamed<'a>(Vec<(&'a [u8], Option<String>)>);
 impl<'a> Renamed<'a> {
     /// @path of the image is there; under the name @saved, if it is only a part, or cannot
     /// be verified.
-    pub fn made(&mut self, names: &Names, path: &'a [u8], saved: Option<&Path>) {
+    pub fn made(&mut self, names: &mut Names, path: &'a [u8], saved: Option<&Path>) {
+        let saved = saved.and_then(Path::file_name);
+        let saved = saved.map(|name| name.to_string_lossy().into_owned());
+        names.made(path, saved.as_deref());
         if names.is_renamed(path) {
-            let saved = saved.and_then(Path::file_name);
-            let saved = saved.map(|name| name.to_string_lossy().into_owned());
             self.0.push((path, saved));
         }
     }
@@ -499,6 +551,204 @@ mod tests {
             assert_eq!(to.holds(), ["bcw-skipped.txt", "d/", "d/a", "z"]);
             let line = "bcw: not read: /d: damaged: it has two entries called a; one is given\n";
             assert!(said.starts_with(line), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_is_in_a_moved_folder_follows_it() {
+        let paths: [&[u8]; 6] = [b"d", b"d/a:", b"d/e", b"d/e/f", b"dd", b"dd/a"];
+        let mut names = Names::new(paths.into_iter(), false);
+        names.made(b"d", None);
+        assert!(names.is_made("D") && !names.is_made("dd"));
+        names.move_to(b"d/e", "e (2)");
+        names.made(b"d/e", None);
+        assert!(names.is_made("d/e (2)") && !names.is_made("d/e"));
+        assert_eq!(names.of(b"d/e/f"), "d/e (2)/f");
+        names.move_to(b"d/e/f", "f (3)");
+        names.made(b"d/e/f", None);
+        // the folder above it can only move before, but nothing here depends on that
+        assert_eq!(names.of(b"d/e/f"), "d/e (2)/f (3)");
+        assert_eq!(names.planned(b"d/e/f"), "d/e/f");
+        assert!(names.is_made("d/e/F (3)"));
+        assert_eq!(
+            (names.of(b"d/a:"), names.of(b"dd/a")),
+            ("d/a_".into(), "dd/a".into())
+        );
+        assert!(names.is_renamed(b"d/e") && names.is_renamed(b"d/a:"));
+        assert!(!names.is_renamed(b"d") && !names.is_renamed(b"dd/a"));
+    }
+
+    /// Short names, which Windows and Wine give a file that has a long one.
+    #[cfg(windows)]
+    mod short {
+        use super::*;
+
+        /// The short name in @dir of its only entry.
+        fn short_name(dir: &Path) -> String {
+            let dir = dir.canonicalize().unwrap();
+            let shown = dir.to_str().unwrap().trim_start_matches(r"\\?\").to_owned();
+            let out = std::process::Command::new("cmd")
+                .args(["/c", "dir", "/x", &shown])
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&out.stdout).into_owned();
+            let mut words = out.split_whitespace().filter(|w| w.contains('~'));
+            words.next().expect("this disk has short names").to_owned()
+        }
+
+        /// What Windows calls a file, or with @dir a folder, of the name @long.
+        fn short_of(long: &str, dir: bool) -> String {
+            let at = Scratch::new("short-of");
+            std::fs::create_dir_all(&at.0).unwrap();
+            match dir {
+                true => std::fs::create_dir(at.0.join(long)).unwrap(),
+                false => std::fs::write(at.0.join(long), b"").unwrap(),
+            }
+            short_name(&at.0)
+        }
+
+        /// The names in @dir, and what is in the files.
+        fn there(dir: &Path) -> Vec<(String, Vec<u8>)> {
+            let mut all: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| {
+                    let e = e.unwrap();
+                    let data = std::fs::read(e.path()).unwrap_or_default();
+                    (e.file_name().into_string().unwrap(), data)
+                })
+                .collect();
+            all.sort();
+            all
+        }
+
+        const LONG: &str = "A long name.txt";
+
+        #[test]
+        fn a_file_whose_name_is_another_s_short_one_gets_a_number() {
+            let short = short_of(LONG, false);
+            let new = short.replace('.', " (2).");
+            let large = vec![7; 2 * PIECE + 1];
+            for data in [b"short".to_vec(), large] {
+                let img = TestTree::new()
+                    .file(LONG, b"long")
+                    .file(&short, &data)
+                    .file("z", b"after");
+                let to = Scratch::new("short-file");
+                let (code, said) = exported(&img, &to);
+                assert_eq!(code, 0, "{said}");
+                assert!(said.contains("1 name changed"), "{said}");
+                let list = format!("{new}: was {short}\n").into_bytes();
+                let mut want = vec![
+                    (LONG.to_owned(), b"long".to_vec()),
+                    (new.clone(), data),
+                    ("bcw-renamed.txt".to_owned(), list),
+                    ("z".to_owned(), b"after".to_vec()),
+                ];
+                want.sort();
+                assert_eq!(there(&to.0), want);
+            }
+        }
+
+        #[test]
+        fn a_folder_gets_its_number_before_anything_is_in_it() {
+            let short = short_of("A long folder", true);
+            let new = format!("{short} (2)");
+            let img = TestTree::new()
+                .dir("A long folder")
+                .file("A long folder/a", b"1")
+                .dir(&short)
+                .file(&format!("{short}/a"), b"2")
+                .file(&format!("{short}/b:"), b"3")
+                .file("z", b"after");
+            let to = Scratch::new("short-folder");
+            let (code, said) = exported(&img, &to);
+            assert_eq!(code, 0, "{said}");
+            let one = |name: &str, data: &[u8]| (name.to_owned(), data.to_vec());
+            assert_eq!(there(&to.0.join("A long folder")), [one("a", b"1")]);
+            assert_eq!(there(&to.0.join(&new)), [one("a", b"2"), one("b_", b"3")]);
+            let list = std::fs::read_to_string(to.0.join("bcw-renamed.txt")).unwrap();
+            assert_eq!(list, format!("{new}: was {short}\n{new}/b_: was b:\n"));
+            assert!(to.0.join("z").is_file());
+        }
+
+        #[test]
+        fn a_file_of_somebody_else_ends_the_export_as_before() {
+            let short = short_of(LONG, false);
+            // the image's own file of that name was not copied either
+            let img = TestTree::new()
+                .file_cut(LONG, b"long", 0)
+                .file(&short, b"short")
+                .file("z", b"after");
+            let to = Scratch::new("short-foreign");
+            std::fs::create_dir_all(&to.0).unwrap();
+            std::fs::write(to.0.join(LONG), b"the user's").unwrap();
+            let (code, said) = exported(&img, &to);
+            assert_eq!(code, 3, "{said}");
+            assert!(said.contains("nothing is overwritten"), "{said}");
+            assert_eq!(std::fs::read(to.0.join(LONG)).unwrap(), b"the user's");
+            assert!(!to.0.join("z").exists());
+        }
+
+        #[test]
+        fn strict_names_give_no_number() {
+            let short = short_of(LONG, false);
+            let img = TestTree::new().file(LONG, b"long").file(&short, b"short");
+            let to = Scratch::new("short-strict");
+            let strict = How {
+                strict: true,
+                ..ALL
+            };
+            let (code, said) = exported_as(strict, &img, &[], &to);
+            assert_eq!(code, 3, "{said}");
+            assert_eq!(std::fs::read(to.0.join(LONG)).unwrap(), b"long");
+        }
+
+        #[test]
+        fn a_number_that_is_taken_is_passed_over() {
+            let short = short_of(LONG, false);
+            let (two, three) = (short.replace('.', " (2)."), short.replace('.', " (3)."));
+            // in small letters it comes after the short one: nothing is there yet
+            let two = two.to_lowercase();
+            let img = TestTree::new()
+                .file(LONG, b"long")
+                .file(&short, b"short")
+                .file(&two, b"own");
+            let to = Scratch::new("short-number");
+            let (code, said) = exported(&img, &to);
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(std::fs::read(to.0.join(two)).unwrap(), b"own");
+            assert_eq!(std::fs::read(to.0.join(three)).unwrap(), b"short");
+        }
+
+        #[test]
+        fn a_rescue_puts_no_part_into_the_other_folder() {
+            let short = short_of("A long folder", true);
+            let data = vec![7; 3 * PIECE];
+            let img = TestTree::new()
+                .dir("A long folder")
+                .file("A long folder/a", b"1")
+                .dir("A long folder/in")
+                .dir(&short)
+                .dir(&format!("{short}/in"))
+                .file_cut(&format!("{short}/in/bad"), &data, PIECE)
+                .file_cut(&format!("{short}/bad"), &data, PIECE)
+                .file_cut(&format!("{short}/worse"), &data, PIECE);
+            let to = Scratch::new("short-rescue");
+            assert_eq!(exported(&img, &to).0, 6);
+            let (code, said) = exported_as(RESCUE, &img, &[], &to);
+            assert_eq!(code, 6, "{said}");
+            let long: Vec<_> = there(&to.0.join("A long folder"))
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            assert_eq!(long, ["a", "in"]);
+            assert_eq!(there(&to.0.join("A long folder/in")), []);
+            let new: Vec<_> = there(&to.0.join(format!("{short} (2)")))
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            assert_eq!(new, ["bad.incomplete", "in", "worse.incomplete"]);
+            assert_eq!(there(&to.0.join(format!("{short} (2)/in"))).len(), 1);
         }
     }
 }

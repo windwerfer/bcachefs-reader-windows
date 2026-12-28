@@ -45,6 +45,7 @@ pub struct Report<'a> {
     /// another one.
     check: bool,
     hard_links: u64,
+    would_rename: u64,
     /// What is named, for a command that ends with a list.
     kept: Option<Kept>,
     /// How an export or a check ended, for its last words.
@@ -168,6 +169,7 @@ impl<'a> Report<'a> {
             check: false,
             too_long: 0,
             hard_links: 0,
+            would_rename: 0,
             kept: None,
             ending: None,
         }
@@ -262,6 +264,11 @@ impl<'a> Report<'a> {
     /// An entry of such a kind that a check met: only counted.
     pub fn not_checked(&mut self) {
         self.unsupported += 1;
+    }
+
+    /// An export of what a check has read would change @n names.
+    pub fn would_rename(&mut self, n: u64) {
+        self.would_rename = n;
     }
 
     /// Another name of a file that a check has read.
@@ -370,6 +377,7 @@ impl<'a> Report<'a> {
             check: self.check,
             too_long: self.too_long,
             hard_links: self.hard_links,
+            would_rename: self.would_rename,
             ..Ending::default()
         }
     }

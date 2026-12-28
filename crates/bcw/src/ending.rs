@@ -56,6 +56,8 @@ pub struct Ending {
     pub part: Option<String>,
     /// Names of files that were read under another one.
     pub hard_links: u64,
+    /// Names that an export would change.
+    pub would_rename: u64,
 }
 
 /// @n of something: @one, or @many.
@@ -234,6 +236,12 @@ impl Ending {
         ];
         let kinds = kinds.into_iter().chain(self.other_kinds());
         lines(kinds.chain(others), &mut text);
+        let new_names = (
+            self.would_rename,
+            "name that Windows cannot hold: export changes it",
+            "names that Windows cannot hold: export changes them",
+        );
+        lines([new_names], &mut text);
         self.where_the_list_is(&mut text);
         match state {
             State::DiskMissing(..) => text += &format!("\n{} Then check again.", give_all()),
@@ -707,6 +715,7 @@ mod tests {
             damaged: 5,
             unverified: 30000,
             folders: 1,
+            would_rename: 3,
             check: true,
             ..Ending::default()
         };
@@ -714,7 +723,8 @@ mod tests {
              5 damaged files\n  \
              30000 files that cannot be verified: they are probably fine, but the index that \
              leads to them is damaged\n  \
-             1 folder that may hold more files than were found\n\
+             1 folder that may hold more files than were found\n  \
+             3 names that Windows cannot hold: export changes them\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy.";
         for (state, first) in [
@@ -726,7 +736,7 @@ mod tests {
         end.list = listed();
         assert!(
             end.text(State::Damaged, "")
-                .contains("found\n  (list: bcw-skipped.txt)\nRescue")
+                .contains("changes them\n  (list: bcw-skipped.txt)\nRescue")
         );
     }
 

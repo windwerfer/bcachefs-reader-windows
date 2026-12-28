@@ -593,6 +593,7 @@ COUNTED = [
     (rb"folders? (?:was|were) not read: .*",) * 2,
     (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
     (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
+    (rb"names? changed, as Windows cannot hold (?:it|them) .*", rb"names? that Windows cannot hold: export changes (?:it|them)"),
 ]
 WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
 JUDGED = rb"(?m)^bcw: (?:not read|not verified|not finished|not reached|note: the last|the image is) ?.*$"  # what both say in the same words

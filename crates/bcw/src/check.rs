@@ -5,6 +5,7 @@ use crate::ending::Good;
 use crate::host;
 use crate::judge::{Judge, find};
 use crate::out::{Create, removed, written};
+use crate::renamed::changed;
 use crate::report::Report;
 use crate::walk::{Entry, Tree, below, host_shown, shown};
 use bcw_core::error::{Error, Result};
@@ -13,9 +14,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Reads the tree below @path and says in @report what an export would, but for
-/// what is only the target's: names that Windows cannot hold, which an export
-/// changes, paths too long for it, and the output limit. The new file @list, if one is wanted, gets all that is named; it is
-/// made before the files are read, so that no long check ends without one.
+/// what is only the target's: paths too long for Windows, and the output limit.
+/// The new file @list, if one is wanted, gets all that is named; it is made before the
+/// files are read, so that no long check ends without one.
 pub fn check(
     img: &dyn Tree,
     create: &Create<'_>,
@@ -32,15 +33,23 @@ pub fn check(
     let mut judge = Judge::new(img, path, report);
     let mut good = Good::default();
     let mut links = Links::default();
+    let paths = found.entries.iter().map(|e| &e.path).chain(&found.unread);
+    let changed = changed(paths.map(Vec::as_slice));
+    let mut renamed = 0;
     for e in &found.entries {
+        let new_name = u64::from(changed.contains(&e.path));
         match e.kind {
-            Kind::Dir => judge.names_of(e, report),
+            Kind::Dir => {
+                judge.names_of(e, report);
+                renamed += new_name;
+            }
             Kind::File => {
                 let lost = judge.judged(e, links.unreadable(&judge, e, report));
                 if let Some(verdict) = lost.verdict() {
                     report.bad_file(&below(path, &e.path), verdict, false, lost.skipped());
                 } else {
                     good.copied += 1;
+                    renamed += new_name;
                     good.unchecked += u64::from(lost.evidence.unchecked);
                 }
             }
@@ -49,6 +58,7 @@ pub fn check(
         }
     }
     let part = (!path.is_empty()).then(|| shown(path));
+    report.would_rename(renamed);
     report.checked(good, part, |text| {
         let (at, out) = list?;
         Some(match written(out, |out| out.write(text.as_bytes())) {
@@ -120,6 +130,37 @@ mod tests {
     }
 
     const LARGE: &[u8] = &[7; 3 * PIECE];
+
+    #[test]
+    fn it_counts_the_names_that_an_export_changes() {
+        let img = |bad: bool| {
+            TestTree::new()
+                .file("A", b"1")
+                .file("a", b"2")
+                .dir("d:")
+                .file("d:/b", b"3")
+                .symlink("s?", "a")
+                .file_cut("c|", b"4", usize::from(!bad))
+        };
+        for (bad, code, n) in [(false, 0, 3), (true, 6, 2)] {
+            let img = img(bad);
+            let (got, said) = checked(&img);
+            assert_eq!(got, code, "{said}");
+            let line = format!("\n  {n} names that Windows cannot hold: export changes them\n");
+            assert!(said.contains(&line), "{said}");
+            let to = Scratch::new("check-names");
+            let how = How {
+                max_output: u64::MAX,
+                rescue: false,
+                all: false,
+                strict: false,
+            };
+            let (_, said) = ended(|report| export(&img, &create, &[], &to.0, how, report));
+            assert!(said.contains(&format!("\n  {n} names changed, ")), "{said}");
+        }
+        let (_, said) = checked(&TestTree::new().file("a", b"1"));
+        assert!(!said.contains("cannot hold"), "{said}");
+    }
 
     #[test]
     fn a_whole_disk_is_told_in_one_sentence() {

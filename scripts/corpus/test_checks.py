@@ -49,6 +49,7 @@ def checked(a, whole=None):
     if whole is None:
         whole = sum(not corpus.is_list(a, f) for f in a.files)
     text = a.stderr
+    names = re.search(rb"(\d+) names? changed, as Windows", text)
     for old, new in ((rb"(?s)bcw: Export finished\. .*", b""), (rb"files? skipped", b"files"),
                      (rb"(symlinks? or special files?) left out: .*", rb"\1, not counted as files"),
                      (rb"  \(list: .*\n", b""), (rb"\d+ files? copied", b"%d files whole" % whole),
@@ -58,6 +59,8 @@ def checked(a, whole=None):
     if a.returncode == 0:
         text += b"\n" if text and not text.endswith(b"\n") else b""
         text += b"bcw: Check finished: no damage found in %d files.\n" % whole
+        if names:
+            text += b"  %s names that Windows cannot hold: export changes them\n" % names[1]
     return answer(a.returncode, err=text)
 
 
@@ -413,8 +416,16 @@ class CheckAgrees(unittest.TestCase):
                 (self.WHOLE, answer(0, err=good.stderr, files={b"x": "1"}), "something was written"),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"/b", b"/d")), "it says [b'bcw: not read: /d: damaged: EIO'], "),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"1 damaged", b"2 damaged")), "it counts [1, 2, 1, "),
-                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 0, 0, 1], ")):
+                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0], ")):
             self.assertIn(what, "; ".join(corpus.disagreement(a, c)))
+
+    def test_the_names_that_an_export_changes_are_counted_alike(self):
+        a = renamed({b"n/" + name: "1" for name in NEW_NAMES})
+        c = checked(a)
+        self.assertEqual(corpus.disagreement(a, c), [])
+        for new, n in ((b"  17 names that", 17), (b"  18 of them that", 0)):
+            wrong, = corpus.disagreement(a, answer(0, err=c.stderr.replace(b"  18 names that", new)))
+            self.assertRegex(wrong, r"^it counts .* %d\], the export .* 18\]$" % n)
 
     def test_what_only_the_target_refuses(self):
         for got, wrong in ((0, []), (Exit.READ, []), (Exit.OPEN, ["exit 4"])):

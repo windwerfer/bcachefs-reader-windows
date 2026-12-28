@@ -5,7 +5,9 @@ use crate::doubt::Verdict;
 use crate::ending::Good;
 use crate::judge::{Found, Judge, find, parent};
 use crate::lost::{Lost, saved_name};
-use crate::out::{Create, Nowhere, Out, free, gone, host_time, is_full, named, removed, written};
+use crate::out::{
+    Create, Nowhere, Out, free, gone, host_time, is_full, named, real_name, removed, written,
+};
 use crate::renamed::{MAX_FREE_NAMES, Names, Renamed, check, write_list};
 use crate::report::Report;
 use crate::rescue::{Stepped, salvage};
@@ -13,6 +15,8 @@ use crate::walk::{Entry, Tree, below, host_shown, pieces, shown};
 use crate::{advice, host, joined, within_limit};
 use bcw_core::error::Result;
 use bcw_core::listing::Kind;
+use bcw_core::winname::{folded, numbered};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -104,6 +108,7 @@ pub fn export(
         how,
         names,
         renamed: Renamed::default(),
+        folders: HashSet::new(),
         files: Good::default(),
         room: max_output,
     };
@@ -145,6 +150,13 @@ fn ends_the_export(e: &io::Error) -> bool {
     is_full(e) || matches!(e.kind(), AlreadyExists | ReadOnlyFilesystem)
 }
 
+/// Whether what is at @to is called so, but for the case of letters, and was not found by
+/// a short name.
+fn has_its_name(to: &Path) -> bool {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    real_name(to).is_none_or(|real| folded(&real) == folded(&name))
+}
+
 /// A name for a part of a file, and as it is told.
 struct Place {
     path: PathBuf,
@@ -172,6 +184,8 @@ struct Export<'a> {
     how: How,
     names: Names,
     renamed: Renamed<'a>,
+    /// The directories that a rescue has found or made.
+    folders: HashSet<&'a [u8]>,
     files: Good,
     /// What may still be written, if only files that are not good are saved.
     room: u64,
@@ -186,14 +200,13 @@ impl<'a> Export<'a> {
                 self.judge.names_of(e, report);
                 // else only what a file needs is made
                 match self.how.good() {
-                    true => std::fs::create_dir(&to)
-                        .map(|()| self.renamed.made(&self.names, &e.path, None)),
+                    true => self.make_dir(&e.path, &to),
                     false => Ok(()),
                 }
             }
             Kind::File => match self.file(e, &to, report) {
                 Ok(unchecked) => {
-                    self.renamed.made(&self.names, &e.path, None);
+                    self.renamed.made(&mut self.names, &e.path, None);
                     self.files.copied += 1;
                     self.files.unchecked += u64::from(unchecked);
                     Ok(())
@@ -210,14 +223,14 @@ impl<'a> Export<'a> {
                 Err(Failed::Bad(verdict, kept, why)) => {
                     if kept.is_some() {
                         self.room = self.room.saturating_sub(e.inode.bi_size);
-                        self.renamed.made(&self.names, &e.path, kept.as_deref());
+                        self.renamed.made(&mut self.names, &e.path, kept.as_deref());
                     }
                     let path = below(self.judge.at, &e.path);
                     report.bad_file(&path, verdict, kept.is_some(), why);
                     Ok(())
                 }
                 Err(Failed::Unnamed(why, part)) => {
-                    self.renamed.made(&self.names, &e.path, Some(&part));
+                    self.renamed.made(&mut self.names, &e.path, Some(&part));
                     report.unwritten(
                         &below(self.judge.at, &e.path),
                         format_args!(
@@ -269,6 +282,7 @@ impl<'a> Export<'a> {
         report: &mut Report<'_>,
     ) -> std::result::Result<bool, Failed> {
         let file = (e.inum, &e.inode);
+        let mut to = to.to_path_buf();
         if e.inode.bi_size <= self.judge.img.piece() {
             let mut data = Vec::new();
             let read = self.judge.img.read_file(file, &mut |d| {
@@ -283,7 +297,7 @@ impl<'a> Export<'a> {
             match lost.any() {
                 false if !self.how.good() => return Err(Failed::LeftOut),
                 false => {
-                    self.good(e, to, &data, report)?;
+                    self.good(e, &to, &data, report)?;
                     return Ok(lost.evidence.unchecked);
                 }
                 true if !self.how.rescue => return Err(bad(&lost, |why| why)),
@@ -300,32 +314,96 @@ impl<'a> Export<'a> {
                 return Err(Failed::TooLarge(why));
             }
             self.folders_of(e).map_err(Failed::Host)?;
+            // one of them can have got another name
+            to = host_path(self.dir, &self.names.of(&e.path));
         }
         // before all of it is read for nothing; but the good file of an export before does
         // no harm: @to is not made
         if self.how.good() {
-            free(to).map_err(Failed::Host)?;
+            self.unless_taken(&e.path, None, &mut to, free)
+                .map_err(Failed::Host)?;
         }
-        match self.part_file(e, to) {
-            Some((at, out)) => self.in_pieces(e, to, (at, out), report),
-            None => self.at_once(e, to, report),
+        match self.part_file(e, &to) {
+            Some((at, out)) => self.in_pieces(e, &to, (at, out), report),
+            None => self.at_once(e, &to, report),
         }
     }
 
-    /// The directories that the file @e is in, as far as they are not there.
+    /// @step for @to, where @path of the image goes. If this export made what is there
+    /// already, @path gets another name, @to is that, and @step is done again. So it is on
+    /// Windows, which finds a file by more names than its own. @part: the file, if it is
+    /// there under another name.
+    fn unless_taken<T>(
+        &mut self,
+        path: &[u8],
+        part: Option<&Path>,
+        to: &mut PathBuf,
+        step: impl Fn(&Path) -> io::Result<T>,
+    ) -> io::Result<T> {
+        match step(to) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                *to = self.another(path, part, to).ok_or(e)?;
+                step(to)
+            }
+            r => r,
+        }
+    }
+
+    /// A free place for @path of the image, if what is at @to is this export's own, or is
+    /// @part. None with --strict-names.
+    fn another(&mut self, path: &[u8], part: Option<&Path>, to: &Path) -> Option<PathBuf> {
+        let there = real_name(to).filter(|_| !self.how.strict)?;
+        let planned = self.names.planned(path).into_owned();
+        let (above, name) = planned.rsplit_once('/').unwrap_or(("", &planned));
+        let is_part = part.and_then(Path::file_name) == Some(there.as_ref());
+        // a rescue makes only folders here, and may meet those of the export before it
+        let rescued = !self.how.good() && !has_its_name(to);
+        if !is_part && !rescued && !self.names.is_made(&joined(above, &there)) {
+            return None;
+        }
+        for n in 2.. {
+            let new = numbered(name, n);
+            let at = to.with_file_name(&new);
+            if self.names.is_taken(&joined(above, &new)) {
+                continue;
+            }
+            match free(&at) {
+                r if r.is_ok() || (rescued && at.is_dir()) => {
+                    self.names.move_to(path, &new);
+                    return Some(at);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Directory @path of the image at @to; a rescue takes one that is there.
+    fn make_dir(&mut self, path: &'a [u8], to: &Path) -> io::Result<()> {
+        let mut to = to.to_path_buf();
+        let rescue = !self.how.good();
+        self.unless_taken(path, None, &mut to, |to| match std::fs::create_dir(to) {
+            Err(_) if rescue && to.is_dir() && has_its_name(to) => Ok(()),
+            r => r,
+        })?;
+        self.renamed.made(&mut self.names, path, None);
+        Ok(())
+    }
+
+    /// The directories that the file @e is in, as far as they are not there. From the top:
+    /// below one that is another's, by its short name, all would be another's.
     fn folders_of(&mut self, e: &'a Entry) -> io::Result<()> {
         let above = |dir: &&'a [u8]| (!dir.is_empty()).then(|| parent(dir));
-        let mut missing = Vec::new();
-        for dir in std::iter::successors(Some(parent(&e.path)), above) {
+        let mut unknown: Vec<_> = std::iter::successors(Some(parent(&e.path)), above)
+            .take_while(|dir| !dir.is_empty() && !self.folders.contains(dir))
+            .collect();
+        while let Some(dir) = unknown.pop() {
             let to = host_path(self.dir, &self.names.of(dir));
-            if to.is_dir() {
-                break;
+            if !to.is_dir() || !has_its_name(&to) {
+                self.make_dir(dir, &to)?;
             }
-            missing.push((dir, to));
-        }
-        for (dir, to) in missing.into_iter().rev() {
-            std::fs::create_dir(to)?;
-            self.renamed.made(&self.names, dir, None);
+            self.folders.insert(dir);
         }
         Ok(())
     }
@@ -333,33 +411,39 @@ impl<'a> Export<'a> {
     /// The file @e at @to, all of whose @data is good. Where no name of a part can
     /// be made it gets its own at once.
     fn good(
-        &self,
+        &mut self,
         e: &Entry,
         to: &Path,
         data: &[u8],
         report: &mut Report<'_>,
     ) -> std::result::Result<(), Failed> {
-        let (at, out) = match self.part_file(e, to) {
+        let mut to = to.to_path_buf();
+        let (at, out) = match self.part_file(e, &to) {
             Some((place, out)) => (place.path, out),
-            None => (to.into(), (self.create)(to).map_err(Failed::Host)?),
+            None => {
+                let create = self.create;
+                let out = self.unless_taken(&e.path, None, &mut to, create);
+                (to.clone(), out.map_err(Failed::Host)?)
+            }
         };
         let f = written(out, |out| out.write(data));
         let f = f.map_err(|e| Failed::Host(removed(&at, e)))?;
-        self.set_time(e, &f, to, report);
+        self.set_time(e, &f, &to, report);
         drop(f);
-        match at == to {
-            true => Ok(()),
-            false => named(&at, to).map_err(|why| match why.kind() {
-                io::ErrorKind::AlreadyExists => Failed::Host(removed(&at, why)),
-                _ => Failed::Unnamed(why, at),
-            }),
+        if at == to {
+            return Ok(());
         }
+        let done = self.unless_taken(&e.path, Some(&at), &mut to, |to| named(&at, to));
+        done.map_err(|why| match why.kind() {
+            io::ErrorKind::AlreadyExists => Failed::Host(removed(&at, why)),
+            _ => Failed::Unnamed(why, at),
+        })
     }
 
     /// The file @e to @out, the new file at @at, which gets the name @to if
     /// nothing is missing.
     fn in_pieces(
-        &self,
+        &mut self,
         e: &Entry,
         to: &Path,
         (place, out): (Place, Box<dyn Out>),
@@ -404,14 +488,15 @@ impl<'a> Export<'a> {
         }
         self.set_time(e, &f, to, report);
         drop(f);
-        named(at, to).map_err(|why| Failed::Unnamed(why, at.clone()))?;
+        self.unless_taken(&e.path, Some(at), &mut to.to_path_buf(), |to| named(at, to))
+            .map_err(|why| Failed::Unnamed(why, at.clone()))?;
         Ok(lost.evidence.unchecked)
     }
 
     /// The file @e at @to, as it can have no other name. It is read once before
     /// it is made: a damaged one is not kept.
     fn at_once(
-        &self,
+        &mut self,
         e: &Entry,
         to: &Path,
         report: &mut Report<'_>,
@@ -501,7 +586,7 @@ impl<'a> Export<'a> {
         // it is UTF-8: host_path() makes it of a string
         let name = to.file_name().unwrap_or_default().to_string_lossy();
         let name = name.into_owned();
-        let above = self.names.of(parent(&e.path)).into_owned();
+        let above = self.names.planned(parent(&e.path)).into_owned();
         (1..=MAX_FREE_NAMES).filter_map(move |n| {
             let this = saved_name(&name, verdict, n);
             let taken = self.names.is_taken(&joined(&above, &this));

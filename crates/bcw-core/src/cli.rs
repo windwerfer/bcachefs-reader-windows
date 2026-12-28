@@ -55,8 +55,11 @@ A file that export was writing when it was killed is NAME.incomplete too.
 Export changes a name that Windows cannot hold, on every system alike: each such
 character or byte becomes _ (12:30.png is 12_30.png), as does a dot or space at the
 end; aux.c is aux_.c; what is longer than 255 characters is cut before its ending.
-Names that would be equal, also those that differ only in case, get a number:
-a_b (2).txt. No other name is changed, and no file is written over another. It says how
+Of names that count as equal all but one get a number: a_b (2).txt. Equal are names that
+differ only in case (Readme and README), or in letters that are nearly the same, as the
+two forms of the small sigma; so a name that this Windows could hold too can be changed.
+A name that the disk takes for one it already has, such as A_LONG~1.TXT for a long one,
+gets a number as well. No file is written over another. It says how
 many it changed and lists them in bcw-renamed.txt in dir (or bcw-renamed-2.txt and
 so on), the new path and the name before; the exit code stays 0. list and cat have the
 names of the image. With --strict-names no name is changed: if Windows cannot hold
@@ -64,7 +67,7 @@ one, nothing is written and the exit code is 7.
 
 check tells what export would skip and copies nothing: it reads each file, and the
 part of the index that leads to it, and ends with how many are whole, damaged, or
-cannot be verified. It names those that are not whole as export does; --list FILE
+cannot be verified, and with how many names an export would change. It names those that are not whole as export does; --list FILE
 makes a new file with all of them (empty if there are none). All subvolumes and
 snapshots are read: a file that is in several counts, and is read, once in each. One
 that no folder leads to is named, but cannot be read. It does not check free space,

@@ -468,8 +468,11 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
 - **Export (2026-12-28, [decision](agents/decisions.md) 2026-12-27):** `bcw export` changes a name that Windows cannot hold (`_` for each
   such character or byte), and gives one of two equal names a number; `bcw-renamed.txt` in the target has the new and the old
   ones; `--strict-names` refuses instead, exit 7. The rules are in `bcw-core`'s `winname.rs`, the details in [choices](agents/choices.md).
-  Open: case is compared by Unicode lowercase, not by NTFS's own table: two names that only that table calls equal would end the
-  export at the second one (exit 3, nothing overwritten). Not tried on real Windows.
+  Case is compared by Unicode lowercase, not by NTFS's own table. A name that Windows finds taken by a file of the same export (a short name such as
+  `A_LO~PHD.TXT`, or a pair that only NTFS calls equal) gets a number too; tried under Wine with short names, not on real Windows.
+  Open: with `--strict-names`, and with `bcw` for Linux on a disk that has short names or ignores case (FAT, exFAT), such a name still ends the export
+  (exit 3, nothing overwritten), as Linux does not tell a file's real name. On Linux a name has at most 255 bytes, not 255 UTF-16 units: a numbered
+  one can be longer (127 `é` beside 127 `É`), and that file is then not written, exit 3.
 - **Missing:** the mapping of names for the mount, which is to be reversible, and that of metadata are only drafted in
   [windows-semantics](contracts/windows-semantics.md).
 - **Evidence:** bcachefs names are byte strings; Windows needs UTF-16 and forbids `<>:"|?*\`, device

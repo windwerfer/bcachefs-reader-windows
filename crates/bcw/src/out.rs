@@ -138,6 +138,16 @@ pub fn free(to: &Path) -> io::Result<()> {
     }
 }
 
+/// The name that what is at @to has in its directory, as far as the host tells: Windows also
+/// finds a file by its short name, and by other letters than ours that it takes for equal.
+pub fn real_name(to: &Path) -> Option<String> {
+    let link = to.symlink_metadata().ok()?.is_symlink();
+    let full = to.canonicalize().ok().filter(|_| !link)?;
+    let dir = to.parent()?.canonicalize().ok()?;
+    let name = full.strip_prefix(dir).ok()?;
+    name.to_str().map(str::to_owned)
+}
+
 /// The whole file at @part given its name @to, if nothing has that by now: a
 /// rename overwrites.
 pub fn named(part: &Path, to: &Path) -> io::Result<()> {
