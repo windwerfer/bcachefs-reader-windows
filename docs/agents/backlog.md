@@ -3,6 +3,11 @@
 The work queue, in order. Keep items short, link the plan or gap, delete an item once it is merged. Every known
 shortfall, queued or not, is in [gaps](../gaps.md).
 
+## 00. Next: the drive in Explorer
+
+The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks; before it only the small 0b. First a plan: what WinFsp needs from
+`bcw-core`, the windows-semantics contract for the owner to settle, and how it is tested (it cannot run under Wine). Beta needs it.
+
 ## 0a. A check against encoded files
 
 `cargo xtask verify` should refuse encoded or binary files, `GIT binary patch` in `patches/` included, that are not on a
@@ -15,6 +20,15 @@ After section 2. The canary is red, and mails the owner every night, until the s
 A trial first: what does not apply, and what it takes ([how](upstream-update.md)). Known on 2026-12-22: of patch 0005,
 one hunk of five fails on upstream `testing` too; the report on E2 needs a version that applies there. Moving the pin needs the owner. The canary
 may need a second set of patches for master if the pin stays.
+
+**Fewer patches** ([decision](decisions.md), 2026-12-28): 0001 to 0004 and those for Windows stay. 0005 to 0014 are for damaged disks and faults that Linux has too: with the move of the
+pin each is dropped, unless the owner wants to keep it. To put to them: 0010 (a damaged root made all folders look empty, without a word) and 0014 (a disk unplugged while it was
+written did not open). The hostile run was passed for alpha with these patches in: what it asks for after that is the owner's decision too.
+
+## 0b. One message when the engine crashes
+
+Now a panic of the engine ends `bcw` with a technical message. One general answer in our own code instead: the bcachefs code cannot read this disk, and nothing was changed on it; exit 6.
+An `export` still stops there, and it does not help against a hang. Then look at how much fuzzing of the engine is still of use: it finds mostly upstream's faults.
 
 ## 1. Adopt the new test images
 

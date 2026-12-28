@@ -41,7 +41,8 @@ if it is there: `windows-setup/README.md`. Without it, everything here still hol
    target-specific dependencies in `Cargo.toml` / `fs/Cargo.toml`. Never reformat, rename or tidy upstream files.
 3. **Follow upstream's code standard on upstream-bound code**, as [CONTRIBUTING.md](CONTRIBUTING.md#code-rules)
    puts it. Analysis notes go in `docs/`, not into `fs/`.
-4. **Don't crash on hostile images.** A truncated, future-version or deliberately corrupt image is an error the
+4. **Our own code doesn't crash on hostile images.** Faults of the shared engine that Linux has too are not ours to fix
+   ([decision](docs/agents/decisions.md), 2026-12-28): no new patch for them. In our code a truncated, future-version or deliberately corrupt image is an error the
    user can act on, never a panic in non-test code. Prefer `get()`, checked or saturating arithmetic, and caps
    on input-sized allocations. A crash fix comes with a regression test that failed before it.
 5. **Report only what ran**, on which machine, and what you could not test. Image-file tests are the source of

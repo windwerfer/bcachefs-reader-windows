@@ -17,16 +17,18 @@ Current state only, at most 60 lines, rewritten by the manager. History is in gi
 - Two reports to upstream wait for an answer, issues 1316 and 1327 of bcachefs-tools. Only the owner writes there.
 
 ## In work
-No worker runs. The owner's second PC (real Windows, Claude session `dell-windy` by Remote Control) is free for tests. Files go over the exchange server
+No worker runs. **Not to be merged:** branch `sb-faults` (`/var/tmp/sb-faults/wt`), fixes for the superblock faults E21 to E24 and one more; the owner decided on 2026-12-28
+that we do not repair the shared engine ([decision](docs/agents/decisions.md)). It is only kept. The fuzz job stays red for E21.
+The owner's second PC (real Windows, Claude session `dell-windy` by Remote Control) is free for tests. Files go over the exchange server
 (`../bcachefs-shared/file-exchange.md`, B).
 
 ## Exact next step
-1. The four superblock faults E21 to E24 of the shared list: the draft fixes, reviewed.
-2. Backlog section 2: `--rescue --ignore-checksums`, a taken name refused by `hard_link`, a bound on memory; a progress display.
+1. Backlog 0b: one message of our own when the engine crashes.
+2. The read-only mount, the drive in Explorer (backlog, section 00; the owner, 2026-12-28), before any more work on damaged disks. A plan first.
 3. The patch series on upstream's newest code (backlog, section 0).
 
 ## Open questions to the owner
 1. Not urgent: which drive replaces the retired first test drive as the correctness drive?
 
 ## Uncommitted work
-None. To clean up: the merged branches `join`, `kit`, `torn-write`, `advice`, `check`, `alpha`, `alpha-before-rebase`, `names` with their worktrees and scratch folders under `/var/tmp`.
+None. The merged branches and worktrees are cleaned up; old scratch folders under `/var/tmp` remain.

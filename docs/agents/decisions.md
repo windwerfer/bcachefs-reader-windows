@@ -791,3 +791,12 @@ On the owner's decision (Thomas, 2026-12-28). The program is called "bcachefs re
 reader finds it. The repository is `windwerfer/bcachefs-reader-windows` (before: `winbcachefs`; the owner renamed it on GitHub the same day). The command stays
 `bcw`. The README says at its top that this is no official part of bcachefs and that problems are reported here. No new repository may take the old name, or
 GitHub stops forwarding it. SonarCloud's project key, folders on our computers, older entries and `patches/` keep `winbcachefs`.
+
+## 2026-12-28 (adopted, owner): we do not repair the shared engine
+
+On the owner's decision (Thomas, 2026-12-28). We stay very close to upstream: in upstream's files we change only what is absolutely necessary for the engine to run on Windows. A fault
+that Linux has as well is upstream's to fix, also if a damaged or made image crashes the engine: it is reported if it is important, else left.
+If one hits Windows users really hard, we first look for a way not to trigger it, or to have it fixed upstream; a fix of our own is the last resort. Reason: the
+work would grow without end, and repairing bcachefs is out of scope. Our own code (`crates/`, `os/windows_user/`) still answers a hostile image with an error. Supersedes
+"a crash it finds is fixed with a regression test" (2026-12-22) for the engine.
+The fixes for damaged disks already in `patches/` stay until the next move of the pin; what happens to them then is in the [backlog](backlog.md), section 0.

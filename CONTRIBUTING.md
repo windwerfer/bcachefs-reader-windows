@@ -88,7 +88,8 @@ is still a good design, and comments only for what the code cannot say. In addit
 - Shell scripts start with `set -euo pipefail`, ask no questions, and never touch a device.
 
 A bcachefs image is untrusted input: a damaged or hostile one must give an error, never a panic
-([docs/hardening.md](docs/hardening.md)). A crash fix comes with a test that failed before it.
+([docs/hardening.md](docs/hardening.md)). A crash fix comes with a test that failed before it. This is for our own code; a crash of the
+shared engine that Linux has too is upstream's to fix ([decision](docs/agents/decisions.md), 2026-12-28).
 
 ## How a change is checked
 
