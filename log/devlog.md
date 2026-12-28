@@ -200,3 +200,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-28 speed: 2,000 small files on a real PC with Defender: `bcw export` 4.0 to 4.5 s, `tar.exe` 1.0 to 1.2 s; left for later (backlog, section 2b).
 - 2026-12-28 names: `export` changes names that Windows cannot hold and lists them in `bcw-renamed.txt`; `--strict-names` refuses them, exit 7. The `names` row is checked under new names written by hand; the kit's self-test has 35 checks.
 - 2026-12-28 names: a name that only the disk takes for another (a short name) gets a number too instead of ending the export; `CONIN$` and `CONOUT$` are device names; `bcw check` says how many names an export would change.
+- 2026-12-28 wine-race: the short-name tests shared one scratch folder (87 of 87 runs of them alone failed, 0 of 35 since each has its own); CI keeps one wineserver after a program met one that was ending (b0b6c4b red).

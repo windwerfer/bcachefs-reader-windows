@@ -60,6 +60,8 @@ runs:
         echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
         wine wineboot --init
         wineserver -w
+        # stays between the programs: docs/gaps.md G17
+        wineserver -p
     - uses: ./.github/actions/setup-rust
       with:
         targets: ${{ inputs.windows == 'true' && 'x86_64-pc-windows-gnu' || '' }}

@@ -582,6 +582,7 @@ mod tests {
     #[cfg(windows)]
     mod short {
         use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
         /// The short name in @dir of its only entry.
         fn short_name(dir: &Path) -> String {
@@ -598,7 +599,9 @@ mod tests {
 
         /// What Windows calls a file, or with @dir a folder, of the name @long.
         fn short_of(long: &str, dir: bool) -> String {
-            let at = Scratch::new("short-of");
+            // tests run at the same time: each call has a folder of its own
+            static CALLS: AtomicUsize = AtomicUsize::new(0);
+            let at = Scratch::new(&format!("short-of-{}", CALLS.fetch_add(1, Relaxed)));
             std::fs::create_dir_all(&at.0).unwrap();
             match dir {
                 true => std::fs::create_dir(at.0.join(long)).unwrap(),
