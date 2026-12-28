@@ -13,6 +13,9 @@ The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-
 After 0b, before the drive ([decision](decisions.md), 2026-12-29). `export` copies a file that reads well, but whose part of the index is damaged, under its own name; one line at the end says how
 many, a list names them apart from the damaged ones, exit 6. `--rescue` is then for damaged files only, and `NAME.unverified` goes. `check` counts them in the same words. Changes `judge.rs`, `ending.rs`, `report.rs`, the help, the
 corpus checks and the [test-images contract](../contracts/test-images.md). In the same go, a list for the owner of all that `bcw` says beyond Linux.
+Two messages are approved already (the owner, 2026-12-29): "not removed safely" only if something was really lost, and shorter ("The last changes were cut off and are lost."); and in place of "The image is
+damaged: files may be missing or wrong" what happened ("3 files could not be read", or the line about the index). The note on files without checksums goes: whoever
+made the filesystem switched them off on purpose, and that is their decision.
 
 ## 0a. A check against encoded files
 
@@ -29,7 +32,8 @@ may need a second set of patches for master if the pin stays.
 
 **Fewer patches** ([decisions](decisions.md), 2026-12-28 and 2026-12-29): 0001 to 0004 and those for Windows stay. 0005 to 0014 are for damaged disks and faults that Linux has too:
 they are dropped with the move of the pin, but for 0014 (a disk unplugged while it was written), one changed line, which is written again for the new code and goes when upstream has a fix.
-Of 0010 (a damaged root) the owner decides then: 46 lines in `fs/init/recovery.rs` and a helper of 9 from 0007; damage of its kind with a right checksum is unlikely. The hostile run was passed for alpha with them in: what it asks for after that is the owner's decision.
+Of 0010 (a damaged root) the owner decides then: 46 lines in `fs/init/recovery.rs` and a helper of 9 from 0007; damage of its kind with a right checksum is unlikely. What is taken out is kept outside this
+repository, not thrown away (the owner, 2026-12-29). The hostile run was passed for alpha with them in: what it asks for after that is the owner's decision.
 
 ## 0b. One message when the engine crashes
 

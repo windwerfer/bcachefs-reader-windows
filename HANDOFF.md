@@ -18,7 +18,7 @@ Current state only, at most 60 lines, rewritten by the manager. History is in gi
 
 ## In work
 No worker runs. **Not to be merged:** branch `sb-faults` (`/var/tmp/sb-faults/wt`), fixes for the superblock faults E21 to E24 and one more; the owner decided on 2026-12-28
-that we do not repair the shared engine ([decision](docs/agents/decisions.md)). It is only kept. The fuzz job stays red for E21.
+that we do not repair the shared engine ([decision](docs/agents/decisions.md)). It is only kept, as patches also outside this repository. The fuzz job stays red for E21.
 The owner's second PC (real Windows, Claude session `dell-windy` by Remote Control) is free for tests. Files go over the exchange server
 (`../bcachefs-shared/file-exchange.md`, B).
 
