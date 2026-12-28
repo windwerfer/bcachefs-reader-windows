@@ -327,6 +327,14 @@ impl<'a> Report<'a> {
         });
     }
 
+    /// The export that ended() has given @n things another name than the image has, and
+    /// @list is the name of the list of them, or why there is none.
+    pub fn renamed(&mut self, n: u64, list: Result<String>) {
+        if let Some(ending) = &mut self.ending {
+            ending.renamed = Some((n, list.map_err(|e| e.msg)));
+        }
+    }
+
     /// A check came to its end, of all or of what is below the directory @part, with
     /// these @good files. @write_list gets the text of
     /// the list, which can be empty, and gives its name, if one is wanted.

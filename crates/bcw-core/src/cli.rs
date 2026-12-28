@@ -16,7 +16,7 @@ Reads a bcachefs image file, read-only.
   bcw show-super <image>              the superblock
   bcw list [-R] <image> [path]        a directory's entries (-R: the whole tree below it)
   bcw cat [limit] <image> <path>      a file's contents, to stdout
-  bcw export [limit] [--rescue [--all]] <image> <dir> [path]
+  bcw export [limit] [--rescue [--all]] [--strict-names] <image> <dir> [path]
                                       the tree below path (default: all), into dir
   bcw check [--list FILE] <image> [path]
                                       read every file below path (default: all)
@@ -52,6 +52,16 @@ code stays 6. bcw repairs nothing: copy a dying disk with ddrescue first, then
 give bcw the copy.
 A file that export was writing when it was killed is NAME.incomplete too.
 
+Export changes a name that Windows cannot hold, on every system alike: each such
+character or byte becomes _ (12:30.png is 12_30.png), as does a dot or space at the
+end; aux.c is aux_.c; what is longer than 255 characters is cut before its ending.
+Names that would be equal, also those that differ only in case, get a number:
+a_b (2).txt. No other name is changed, and no file is written over another. It says how
+many it changed and lists them in bcw-renamed.txt in dir (or bcw-renamed-2.txt and
+so on), the new path and the name before; the exit code stays 0. list and cat have the
+names of the image. With --strict-names no name is changed: if Windows cannot hold
+one, nothing is written and the exit code is 7.
+
 check tells what export would skip and copies nothing: it reads each file, and the
 part of the index that leads to it, and ends with how many are whole, damaged, or
 cannot be verified. It names those that are not whole as export does; --list FILE
@@ -59,7 +69,7 @@ makes a new file with all of them (empty if there are none). All subvolumes and
 snapshots are read: a file that is in several counts, and is read, once in each. One
 that no folder leads to is named, but cannot be read. It does not check free space,
 second copies, what no file leads to, or whether what a symlink points to is there. It
-writes nothing else, so names that Windows cannot hold and large files do not stop it.
+writes nothing else, so large files do not stop it.
 A folder whose path is longer than Windows can hold is not entered: that is said, and
 the exit code is 6, but it is not called damage.
 
@@ -70,7 +80,7 @@ An image on several files is given as a list, separated as in PATH (`;` on
 Windows, `:` elsewhere). Paths inside the image are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
 or the image is damaged or a disk of it was not given, and files may be missing or wrong
-in what was read (stderr says so), 7 a name Windows cannot hold (export), 8 over the output limit: nothing written.
+in what was read (stderr says so), 7 a name Windows cannot hold (export --strict-names), 8 over the output limit: nothing written.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6.";
 
@@ -108,6 +118,7 @@ pub enum Command {
         max_output: u64,
         rescue: bool,
         all: bool,
+        strict_names: bool,
     },
     Check {
         source: Source,
@@ -154,7 +165,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
         cmd,
         "show-super" | "list" | "cat" | "export" | "check" | "subvolumes"
     );
-    let (mut recursive, mut rescue, mut all) = (false, false, false);
+    let (mut recursive, mut rescue, mut all, mut strict_names) = (false, false, false, false);
     let mut max_output = DEFAULT_MAX_OUTPUT;
     let (mut passphrase_file, mut list) = (None, None);
     let mut args = rest.iter();
@@ -164,6 +175,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
             Some("-R" | "--recursive") if cmd == "list" => recursive = true,
             Some("--rescue") if cmd == "export" => rescue = true,
             Some("--all") if cmd == "export" => all = true,
+            Some("--strict-names") if cmd == "export" => strict_names = true,
             Some("--no-limit") if limited => max_output = u64::MAX,
             Some("--max-output") if limited => {
                 let v = args.next().and_then(|v| v.to_str());
@@ -215,6 +227,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
             max_output,
             rescue,
             all,
+            strict_names,
         }),
         ("check", 1 | 2) => Ok(Command::Check {
             source: source(),
@@ -298,9 +311,18 @@ mod tests {
                 path: vec![],
                 max_output: DEFAULT_MAX_OUTPUT,
                 rescue: false,
-                all: false
+                all: false,
+                strict_names: false
             })
         );
+        assert!(matches!(
+            parsed(&["export", "--strict-names", "a.img", "out"]),
+            Ok(Command::Export {
+                strict_names: true,
+                rescue: false,
+                ..
+            })
+        ));
         assert!(matches!(
             parsed(&["export", "a.img", "--rescue", "out"]),
             Ok(Command::Export {
@@ -409,6 +431,7 @@ mod tests {
             &["check", "a.img", "d", "x"],
             &["check", "a.img", "--list"],
             &["check", "--rescue", "a.img"],
+            &["check", "--strict-names", "a.img"],
             &["check", "--no-limit", "a.img"],
             &["list", "--list", "f", "a.img"],
             &["version", "x"],

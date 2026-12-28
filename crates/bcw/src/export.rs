@@ -6,31 +6,22 @@ use crate::ending::Good;
 use crate::judge::{Found, Judge, find, parent};
 use crate::lost::{Lost, saved_name};
 use crate::out::{Create, Nowhere, Out, free, gone, host_time, is_full, named, removed, written};
+use crate::renamed::{MAX_FREE_NAMES, Names, Renamed, check, write_list};
 use crate::report::Report;
 use crate::rescue::{Stepped, salvage};
 use crate::walk::{Entry, Tree, below, host_shown, pieces, shown};
-use crate::{advice, host, within_limit};
-use bcw_core::error::{Class, Error, Result};
-use bcw_core::listing::{Kind, join};
-use bcw_core::names::escape;
-use bcw_core::winname;
-use std::collections::{HashMap, HashSet};
+use crate::{advice, host, joined, within_limit};
+use bcw_core::error::Result;
+use bcw_core::listing::Kind;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// A name the host can hold: checked by winname first, so it is UTF-8.
-fn host_name(name: &[u8]) -> Result<&str> {
-    std::str::from_utf8(name)
-        .map_err(|_| Error::new(Class::Name, format!("{}: not UTF-8", escape(name))))
-}
-
-fn host_path(root: &Path, rel: &[u8]) -> Result<PathBuf> {
+/// @to, where Names has it, below @root.
+fn host_path(root: &Path, to: &str) -> PathBuf {
     let mut p = root.to_path_buf();
-    for c in rel.split(|&b| b == b'/') {
-        p.push(host_name(c)?);
-    }
-    Ok(p)
+    p.extend(to.split('/'));
+    p
 }
 
 /// How to export.
@@ -43,6 +34,8 @@ pub struct How {
     pub rescue: bool,
     /// Those too.
     pub all: bool,
+    /// Change no name: one that Windows cannot hold is an error.
+    pub strict: bool,
 }
 
 impl How {
@@ -52,8 +45,9 @@ impl How {
     }
 }
 
-/// The tree below @path, into @dir. Every name is checked before anything is
-/// written: a name Windows cannot hold stops the export whole, unmangled.
+/// The tree below @path, into @dir. A name that Windows cannot hold is changed, and all
+/// that were go to a list at the end; or if that is not wanted, one stops the export before
+/// anything is written.
 /// Symlinks and special files are not written yet (phase 2), and each one is
 /// said. What cannot be read is noted in @report, and the rest is exported; at
 /// the end all that is not there, or not whole, goes to a list.
@@ -72,13 +66,14 @@ pub fn export(
 ) -> Result<()> {
     let max_output = how.max_output;
     let Found {
-        top: (top, top_u),
         entries: mut plan,
         unread,
     } = find(img, path, report)?;
-    check_names(&plan)?;
-    let all = plan.iter().map(|e| &e.path).chain(&unread);
-    let names = all.map(|p| folded(p)).collect();
+    let paths = || plan.iter().map(|e| e.path.as_slice());
+    if how.strict {
+        check(paths())?;
+    }
+    let names = Names::new(paths().chain(unread.iter().map(Vec::as_slice)), how.strict);
     let damaged = report.any_unread() || img.damaged();
     if damaged && how.good() {
         plan.retain(|e| {
@@ -108,6 +103,7 @@ pub fn export(
         dir,
         how,
         names,
+        renamed: Renamed::default(),
         files: Good::default(),
         room: max_output,
     };
@@ -119,11 +115,18 @@ pub fn export(
         }
         done
     });
+    let Export { names, renamed, .. } = &export;
     report.ended(export.files, how.rescue, stopped, |text| {
-        // also those that could not be read: @text names them as not there
-        let (entries, _) = img.readdir(top, &top_u);
-        write_list(create, dir, &entries, text)
+        write_list((create, dir), names, "bcw-skipped", |out| {
+            out.write(text.as_bytes())
+        })
     });
+    if renamed.count() != 0 {
+        let list = write_list((create, dir), names, "bcw-renamed", |out| {
+            renamed.write(names, out)
+        });
+        report.renamed(renamed.count(), list);
+    }
     done
 }
 
@@ -133,74 +136,6 @@ fn past_limit(size: u64, room: u64, max: u64) -> String {
         true => format!("{size} bytes, more than the output limit of {max}"),
         false => format!("{size} bytes, more than the {room} left of the output limit of {max}"),
     }
-}
-
-/// @text in a new file in @dir, under a name that none of @entries has, those the
-/// image has there; a file that is there is left alone. The name.
-fn write_list(create: &Create<'_>, dir: &Path, entries: &[Vec<u8>], text: &str) -> Result<String> {
-    let names: HashSet<_> = entries.iter().map(|name| folded(name)).collect();
-    for n in 1..=MAX_FREE_NAMES {
-        let name = match n {
-            1 => "bcw-skipped.txt".into(),
-            n => format!("bcw-skipped-{n}.txt"),
-        };
-        if names.contains(&name) {
-            continue;
-        }
-        let path = dir.join(&name);
-        let said = |e| host(host_shown(&path), &e);
-        let out = match create(&path) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            out => out.map_err(said)?,
-        };
-        return match written(out, |out| out.write(text.as_bytes())) {
-            Ok(_) => Ok(name),
-            Err(e) => Err(said(removed(&path, e))),
-        };
-    }
-    Err(Error::new(
-        Class::HostIo,
-        format!(
-            "{}: bcw-skipped.txt and {} names like it are taken",
-            host_shown(dir),
-            MAX_FREE_NAMES - 1
-        ),
-    ))
-}
-
-/// Refuses a @plan with a name Windows cannot hold: the first one, in the
-/// order of the walk.
-fn check_names(plan: &[Entry]) -> Result<()> {
-    let mut dirs: Vec<(&[u8], Vec<&[u8]>)> = Vec::new();
-    let mut index: HashMap<&[u8], usize> = HashMap::new();
-    for e in plan {
-        let (parent, name) = match e.path.iter().rposition(|&b| b == b'/') {
-            Some(i) => (&e.path[..i], &e.path[i + 1..]),
-            None => (&e.path[..0], &e.path[..]),
-        };
-        let i = *index.entry(parent).or_insert_with(|| {
-            dirs.push((parent, Vec::new()));
-            dirs.len() - 1
-        });
-        dirs[i].1.push(name);
-    }
-    for (parent, names) in dirs {
-        if let Some((name, problem)) = winname::first_problem(names) {
-            return Err(Error::new(
-                Class::Name,
-                format!(
-                    "{}: {problem}; nothing was exported (Windows names are phase 2)",
-                    shown(&[join(parent, &name)])
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// @path as Windows compares names, near enough: winname's own way.
-fn folded(path: &[u8]) -> String {
-    String::from_utf8_lossy(path).to_lowercase()
 }
 
 /// Whether every other file would meet @e too, or, for a file that is there
@@ -218,8 +153,8 @@ struct Place {
 
 /// Why a file was not exported whole.
 enum Failed {
-    /// It is not known to be good: why, and whether what could be read is kept.
-    Bad(Verdict, bool, String),
+    /// It is not known to be good: where what could be read is kept, if it is, and why.
+    Bad(Verdict, Option<PathBuf>, String),
     /// The host does not take it.
     Host(io::Error),
     /// It is good, and good files are not wanted.
@@ -235,28 +170,30 @@ struct Export<'a> {
     create: &'a Create<'a>,
     dir: &'a Path,
     how: How,
-    /// Every path found in the image, folded(), exported or not.
-    names: HashSet<String>,
+    names: Names,
+    renamed: Renamed<'a>,
     files: Good,
     /// What may still be written, if only files that are not good are saved.
     room: u64,
 }
 
-impl Export<'_> {
+impl<'a> Export<'a> {
     /// @e exported, skipped, or noted in @report; an error ends the export.
-    fn entry(&mut self, e: &Entry, report: &mut Report<'_>) -> Result<()> {
-        let to = host_path(self.dir, &e.path)?;
+    fn entry(&mut self, e: &'a Entry, report: &mut Report<'_>) -> Result<()> {
+        let to = host_path(self.dir, &self.names.of(&e.path));
         let written = match e.kind {
             Kind::Dir => {
                 self.judge.names_of(e, report);
                 // else only what a file needs is made
                 match self.how.good() {
-                    true => std::fs::create_dir(&to),
+                    true => std::fs::create_dir(&to)
+                        .map(|()| self.renamed.made(&self.names, &e.path, None)),
                     false => Ok(()),
                 }
             }
             Kind::File => match self.file(e, &to, report) {
                 Ok(unchecked) => {
+                    self.renamed.made(&self.names, &e.path, None);
                     self.files.copied += 1;
                     self.files.unchecked += u64::from(unchecked);
                     Ok(())
@@ -271,13 +208,16 @@ impl Export<'_> {
                     Ok(())
                 }
                 Err(Failed::Bad(verdict, kept, why)) => {
-                    if kept {
+                    if kept.is_some() {
                         self.room = self.room.saturating_sub(e.inode.bi_size);
+                        self.renamed.made(&self.names, &e.path, kept.as_deref());
                     }
-                    report.bad_file(&below(self.judge.at, &e.path), verdict, kept, why);
+                    let path = below(self.judge.at, &e.path);
+                    report.bad_file(&path, verdict, kept.is_some(), why);
                     Ok(())
                 }
                 Err(Failed::Unnamed(why, part)) => {
+                    self.renamed.made(&self.names, &e.path, Some(&part));
                     report.unwritten(
                         &below(self.judge.at, &e.path),
                         format_args!(
@@ -323,8 +263,8 @@ impl Export<'_> {
     /// was asked for. Otherwise nothing is left of it. A small one is read before it
     /// is made. Whether it has data without a checksum.
     fn file(
-        &self,
-        e: &Entry,
+        &mut self,
+        e: &'a Entry,
         to: &Path,
         report: &mut Report<'_>,
     ) -> std::result::Result<bool, Failed> {
@@ -359,8 +299,7 @@ impl Export<'_> {
                 let why = past_limit(size, self.room, self.how.max_output);
                 return Err(Failed::TooLarge(why));
             }
-            let dir = to.parent().unwrap_or(self.dir);
-            std::fs::create_dir_all(dir).map_err(Failed::Host)?;
+            self.folders_of(e).map_err(Failed::Host)?;
         }
         // before all of it is read for nothing; but the good file of an export before does
         // no harm: @to is not made
@@ -371,6 +310,24 @@ impl Export<'_> {
             Some((at, out)) => self.in_pieces(e, to, (at, out), report),
             None => self.at_once(e, to, report),
         }
+    }
+
+    /// The directories that the file @e is in, as far as they are not there.
+    fn folders_of(&mut self, e: &'a Entry) -> io::Result<()> {
+        let above = |dir: &&'a [u8]| (!dir.is_empty()).then(|| parent(dir));
+        let mut missing = Vec::new();
+        for dir in std::iter::successors(Some(parent(&e.path)), above) {
+            let to = host_path(self.dir, &self.names.of(dir));
+            if to.is_dir() {
+                break;
+            }
+            missing.push((dir, to));
+        }
+        for (dir, to) in missing.into_iter().rev() {
+            std::fs::create_dir(to)?;
+            self.renamed.made(&self.names, dir, None);
+        }
+        Ok(())
     }
 
     /// The file @e at @to, all of whose @data is good. Where no name of a part can
@@ -442,7 +399,8 @@ impl Export<'_> {
             self.set_time(e, &f, at, report);
             drop(f);
             let place = self.unverified(e, to, place, verdict);
-            return Err(Failed::Bad(verdict, true, lost.kept(size, &place.told)));
+            let why = lost.kept(size, &place.told);
+            return Err(Failed::Bad(verdict, Some(place.path), why));
         }
         self.set_time(e, &f, to, report);
         drop(f);
@@ -538,15 +496,15 @@ impl Export<'_> {
 
     /// The names beside @to for what is saved of @e, but for those that an entry
     /// of the image has.
-    fn places(&self, e: &Entry, to: &Path, verdict: Verdict) -> impl Iterator<Item = Place> {
+    fn places(&self, e: &Entry, to: &Path, verdict: Verdict) -> impl Iterator<Item = Place> + '_ {
         let dir = to.parent().unwrap_or(self.dir).to_path_buf();
-        // an Entry's name is UTF-8: host_path() has looked
+        // it is UTF-8: host_path() makes it of a string
         let name = to.file_name().unwrap_or_default().to_string_lossy();
         let name = name.into_owned();
-        let above = parent(&e.path);
+        let above = self.names.of(parent(&e.path)).into_owned();
         (1..=MAX_FREE_NAMES).filter_map(move |n| {
             let this = saved_name(&name, verdict, n);
-            let taken = self.names.contains(&folded(&join(above, this.as_bytes())));
+            let taken = self.names.is_taken(&joined(&above, &this));
             (!taken).then(|| {
                 let shown = host_shown(Path::new(&this));
                 let first = host_shown(Path::new(&saved_name(&name, verdict, 1)));
@@ -596,12 +554,8 @@ impl Export<'_> {
 fn bad(lost: &Lost, say: impl FnOnce(String) -> String) -> Failed {
     // only what has a verdict comes here
     let verdict = lost.verdict().unwrap_or(Verdict::Damaged);
-    Failed::Bad(verdict, false, say(lost.skipped()))
+    Failed::Bad(verdict, None, say(lost.skipped()))
 }
-
-/// How many names are tried for a part of a file, and for the list of what was
-/// not copied.
-const MAX_FREE_NAMES: u32 = 100;
 
 #[cfg(test)]
 mod tests {
@@ -618,10 +572,16 @@ mod tests {
         max_output: u64::MAX,
         rescue: false,
         all: false,
+        strict: false,
     };
     const RESCUE: How = How {
         rescue: true,
         all: true,
+        ..WHOLE
+    };
+
+    const STRICT: How = How {
+        strict: true,
         ..WHOLE
     };
 
@@ -1552,6 +1512,7 @@ mod tests {
                 max_output,
                 rescue,
                 all: rescue,
+                strict: false,
             };
             ended(|report| export(img, &create, &[], &to.0, how, report))
         };
@@ -1968,7 +1929,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_top_or_a_name_windows_cannot_hold_exports_nothing() {
+    fn an_unreadable_top_or_with_strict_names_an_impossible_one_exports_nothing() {
         for (name, img, want, line) in [
             (
                 "top",
@@ -1983,12 +1944,12 @@ mod tests {
                     .file("b:", b"2")
                     .no_inode("c"),
                 7,
-                "/b:: contains ':', reserved on Windows; nothing was exported \
-                 (Windows names are phase 2)",
+                "/b:: contains ':', reserved on Windows; nothing was exported, as \
+                 --strict-names changes no name. Without it such names are changed, and listed",
             ),
         ] {
             let to = Scratch::new(name);
-            let (code, said) = exported(&img, &to);
+            let (code, said) = ended(|report| export(&img, &create, &[], &to.0, STRICT, report));
             assert_eq!(code, want, "{said}");
             assert_eq!(lines(&said).last(), Some(&line));
             assert!(!to.0.exists());
@@ -1997,11 +1958,7 @@ mod tests {
 
     #[test]
     fn host_paths_follow_the_image_path() {
-        let p = host_path(Path::new("out"), b"a/b c").unwrap_or_default();
+        let p = host_path(Path::new("out"), "a/b c");
         assert_eq!(p, Path::new("out").join("a").join("b c"));
-        assert_eq!(
-            host_path(Path::new("out"), b"a/\xff").map_err(|e| e.class),
-            Err(Class::Name)
-        );
     }
 }

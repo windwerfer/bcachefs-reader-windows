@@ -17,6 +17,7 @@ mod lost;
 mod origin;
 mod out;
 mod place;
+mod renamed;
 mod report;
 mod rescue;
 mod search;
@@ -54,6 +55,15 @@ fn upstream_short() -> &'static str {
 
 fn host(what: impl std::fmt::Display, e: &std::io::Error) -> Error {
     Error::new(Class::HostIo, format!("{what}: {e}"))
+}
+
+/// @name in the directory @dir, both of the host, with a `/` between them; @dir may be the
+/// one that all paths start from, "".
+fn joined(dir: &str, name: &str) -> String {
+    match dir {
+        "" => name.into(),
+        _ => format!("{dir}/{name}"),
+    }
 }
 
 fn write_out(out: &mut dyn Write, bytes: &[u8]) -> Result<()> {
@@ -117,11 +127,13 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
             max_output,
             rescue,
             all,
+            strict_names,
         } => reading(&source, err, |img, report| {
             let how = How {
                 max_output,
                 rescue,
                 all,
+                strict: strict_names,
             };
             export(img, &creator(&dir), &path, &dir, how, report)
         }),

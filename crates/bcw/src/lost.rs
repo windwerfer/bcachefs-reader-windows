@@ -3,6 +3,7 @@
 
 use crate::doubt::{Evidence, Verdict};
 use bcw_core::error::Error;
+use bcw_core::winname::split_to_fit;
 
 /// What there is against a file.
 #[derive(Default)]
@@ -88,12 +89,6 @@ impl Lost {
     }
 }
 
-/// The longest name a host takes: in UTF-16 units on Windows, else in bytes.
-const MAX_NAME: usize = 255;
-
-/// An ending longer than this is none, if the name has to be shortened.
-const MAX_ENDING: usize = 32;
-
 /// The name of a file called @name that is saved though it is not known to be
 /// good; the @n-th to be tried. What cannot be verified still opens by its last
 /// ending: `photo.unverified.jpg`, but `.bashrc.unverified`. One that would be too
@@ -114,29 +109,15 @@ fn name_within(name: &str, verdict: Verdict, n: u32, width: fn(char) -> usize) -
     } else {
         format!("-{n}")
     };
-    let of = |stem: &str, ending: &str| match verdict {
-        Verdict::Damaged | Verdict::Unfinished => format!("{stem}{ending}.incomplete{nth}"),
-        Verdict::Unverified => format!("{stem}.unverified{nth}{ending}"),
+    let add = match verdict {
+        Verdict::Damaged | Verdict::Unfinished => format!(".incomplete{nth}"),
+        Verdict::Unverified => format!(".unverified{nth}"),
     };
-    let long = |s: &str| s.chars().map(width).sum::<usize>();
-
-    let dots = name.len() - name.trim_start_matches('.').len();
-    let ending = name[dots..].rfind('.').map(|at| dots + at);
-    let ending = ending.filter(|at| at + 1 < name.len());
-    let (mut stem, mut ending) = name.split_at(ending.unwrap_or(name.len()));
-    if long(&of(stem, ending)) <= MAX_NAME {
-        return of(stem, ending);
+    let (stem, ending) = split_to_fit(name, &add, width);
+    match verdict {
+        Verdict::Damaged | Verdict::Unfinished => format!("{stem}{ending}{add}"),
+        Verdict::Unverified => format!("{stem}{add}{ending}"),
     }
-    if long(ending) > MAX_ENDING {
-        (stem, ending) = (name, "");
-    }
-    let mut left = MAX_NAME - long(&of("", ending));
-    let end = stem.char_indices().find(|&(_, c)| {
-        let fits = left.checked_sub(width(c));
-        left = fits.unwrap_or(0);
-        fits.is_none()
-    });
-    of(&stem[..end.map_or(stem.len(), |(at, _)| at)], ending)
 }
 
 #[cfg(test)]

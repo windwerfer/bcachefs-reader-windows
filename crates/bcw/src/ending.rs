@@ -44,6 +44,9 @@ pub struct Ending {
     pub unwritten: u64,
     /// The name of the list of all that is not there, or why there is none.
     pub list: Option<Result<String, String>>,
+    /// How many names had to be changed, and the name of the list of them, or why there
+    /// is none.
+    pub renamed: Option<(u64, Result<String, String>)>,
     /// Where it stopped early.
     pub stopped: Option<String>,
     pub rescue: bool,
@@ -112,6 +115,7 @@ impl Ending {
             text += &format!("\n  {copied}");
         }
         self.without_checksums(&mut text);
+        self.other_names(&mut text);
         let disk_missing = matches!(state, State::DiskMissing(..));
         self.lost(disk_missing, &mut text);
         if self.good.left_out != 0 {
@@ -246,6 +250,22 @@ impl Ending {
             "files have no checksums, so damage in them cannot be noticed.",
         );
         lines([kind], text);
+    }
+
+    fn other_names(&self, text: &mut String) {
+        let Some((n, list)) = &self.renamed else {
+            return;
+        };
+        let kind = (
+            *n,
+            "name changed, as Windows cannot hold it",
+            "names changed, as Windows cannot hold them",
+        );
+        lines([kind], text);
+        *text += &match list {
+            Ok(name) => format!(" (list: {name})"),
+            Err(why) => format!(" (the list of them could not be written: {why})"),
+        };
     }
 
     fn where_the_list_is(&self, text: &mut String) {

@@ -101,6 +101,11 @@ read, once in each. In a file without checksums it cannot notice damage; it says
 `bcw export` writes at most 64 GiB, so that a damaged size cannot fill your disk. Files left out for that are counted apart; if their sizes in
 the list look right, use `--no-limit`. With `--rescue` only the files it saves count.
 
+**Names that Windows cannot hold** are changed, on every system alike: `Screenshot 12:30.png` becomes `Screenshot 12_30.png`, `aux.c` becomes `aux_.c`,
+and of two names that Windows takes for one, one gets a number: `notes (2).txt`. The end says how many names were changed, and
+`bcw-renamed.txt` in the folder lists them, the new path and the name before. With `--strict-names` no name is changed: if one is not
+possible, nothing is written and the exit code is 7.
+
 `bcw` never overwrites a file, so start with an empty folder. A place whose checksum is wrong counts as unreadable.
 
 ### If files are damaged

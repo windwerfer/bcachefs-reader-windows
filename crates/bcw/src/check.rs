@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Reads the tree below @path and says in @report what an export would, but for
-/// what is only the target's: names and paths that Windows cannot hold, and the
-/// output limit. The new file @list, if one is wanted, gets all that is named; it is
+/// what is only the target's: names that Windows cannot hold, which an export
+/// changes, paths too long for it, and the output limit. The new file @list, if one is wanted, gets all that is named; it is
 /// made before the files are read, so that no long check ends without one.
 pub fn check(
     img: &dyn Tree,
@@ -167,6 +167,7 @@ mod tests {
             max_output: u64::MAX,
             rescue: false,
             all: false,
+            strict: false,
         };
         let new = TestTree::new;
         let trees = [

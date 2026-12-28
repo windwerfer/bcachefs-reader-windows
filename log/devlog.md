@@ -198,3 +198,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-27 kit: B4, the kit of d289479 passed in the Windows VM: self-test 33, bundle 16 images, hostile 640 of 640; 81 minutes.
 - 2026-12-28 kit: B5, the kit of d289479 passed on a real Windows PC (a second one, a Dell): self-test 33, bundle 706 of 706, 640 of 640 damaged images; W1, W5 and W7 done: alpha.
 - 2026-12-28 speed: 2,000 small files on a real PC with Defender: `bcw export` 4.0 to 4.5 s, `tar.exe` 1.0 to 1.2 s; left for later (backlog, section 2b).
+- 2026-12-28 names: `export` changes names that Windows cannot hold and lists them in `bcw-renamed.txt`; `--strict-names` refuses them, exit 7. The `names` row is checked under new names written by hand; the kit's self-test has 35 checks.

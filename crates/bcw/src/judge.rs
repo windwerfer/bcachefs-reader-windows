@@ -5,16 +5,13 @@ use crate::doubt::{Doubt, Verdict};
 use crate::lost::Lost;
 use crate::report::Report;
 use crate::walk::{Entry, Tree, below, kind, of, resolve, shown, walk};
-use bcachefs_kernel::posix::inode::InodeUnpacked;
-use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::Kind;
+use bcw_core::names::escape;
 use std::collections::HashSet;
 
 /// What is below a directory.
 pub struct Found {
-    /// The directory.
-    pub top: (SubvolInum, InodeUnpacked),
     /// A directory comes before what is in it.
     pub entries: Vec<Entry>,
     /// The paths of the entries that could not be read.
@@ -37,11 +34,17 @@ pub fn find(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> Result
         entries.push(e.clone());
         Ok(())
     })?;
-    Ok(Found {
-        top,
-        entries,
-        unread,
-    })
+    // the names of a directory are in order: such ones are next to each other
+    entries.dedup_by(|e, before| {
+        let twice = e.path == before.path;
+        if twice {
+            let name = escape(&e.path[e.path.len().min(parent(&e.path).len() + 1)..]);
+            let why = format_args!("damaged: it has two entries called {name}; one is given");
+            report.unread_folder(&below(path, parent(&e.path)), why);
+        }
+        twice
+    });
+    Ok(Found { entries, unread })
 }
 
 pub const DOUBTFUL_NAMES: &str =

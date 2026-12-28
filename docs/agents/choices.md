@@ -373,3 +373,12 @@ Entry shape:
 - 2026-12-27, session join: a folder is read in parts of 500 names, about half of what one transaction of the engine has room for; the ways up from the subvolumes of one image are
   4,194,304 folders at most, some 14 s at the 3.3 µs each took on this computer; past it a place "could not be read". A subvolume whose path is too long for Windows is said only by a walk
   of all: the walk of a folder names the folder that is too deep.
+- 2026-12-28, session names: what `export` makes of a name that Windows cannot hold is in `winname.rs` (`changed`), for one folder at a time and all its entries, also those that cannot
+  be read or are not exported, so that the names are the same whatever is asked for. In byte order: first all that Windows can hold keep theirs, then the others get what is free. An addition is
+  the first free number from 2. A name is cut between two code points; a combining mark can so be cut off its letter. An ending of more than 32 units is none, as for `NAME.incomplete`.
+- 2026-12-28, session names: names are compared by Unicode lowercase with both small sigmas as one letter, as NTFS has them, also with `--strict-names`: before, that pair ended an export in the middle.
+- 2026-12-28, session names: `bcw-renamed.txt` has a line `NEW PATH: was OLD NAME` for each file and folder that is there under another name; no path on Windows has a colon, so the first one ends the path.
+  A file that was skipped is not in it (its line in `bcw-skipped.txt` has the image's name), a part is, under the part's name. It has no size limit, as it is written while it is made. A list
+  that cannot be written changes no exit code, as for `bcw-skipped.txt`.
+- 2026-12-28, session names: a folder that lists one name twice, which only damage makes, gives it once, and the folder is named as damaged, exit 6. Before, such an export was refused as a collision, exit 7.
+- 2026-12-28, session names: `corpus.py` gives a file of a damaged `names` image back its own name by that image's `bcw-renamed.txt` before it judges: without a lost entry another name can stay as it is.

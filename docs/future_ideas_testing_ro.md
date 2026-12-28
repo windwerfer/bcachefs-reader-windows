@@ -26,8 +26,8 @@ Notes from the 2026-12-21 testing discussion, read-only part. Ideas, not commitm
   - Raw paths: `\\.\PhysicalDriveN` and `\\.\HarddiskNPartitionM` are **opened read-only**, not
     refused (patch 0022; W13, real PC 2026-12-16).
   - Names Windows cannot hold (reserved DOS names such as `CON`, `nul.txt`, `com1`, and
-    `<>:"|?*`, trailing dot or space) are listed and readable by `cat`. `export` refuses them (exit 7)
-    and writes nothing (`names` row).
+    `<>:"|?*`, trailing dot or space) are listed and readable by `cat`. `export` changes them and
+    lists what it changed; with `--strict-names` it refuses (exit 7) and writes nothing (`names` row).
   - Passphrase prompting at a console; share modes once a mount exists.
 - **Fuzzing** of the reader (`fuzz/`), seeded from the corpus.
 - **Real devices:** whitelisted test partitions only, with the kernel write counter and the
