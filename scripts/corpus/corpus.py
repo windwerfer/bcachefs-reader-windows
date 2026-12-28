@@ -99,7 +99,7 @@ from bti.manifest import esc, read_manifest, unesc  # noqa: E402
 
 BTI = [sys.executable, "-I", os.path.join(CHECKOUT, "bti")]
 MANIFESTS = os.path.join(HERE if COPIED else CHECKOUT, "manifests")
-EXPECT = os.path.join(HERE, "expect")  # bcw's goldens: ROW.subvolumes
+EXPECT = os.path.join(HERE, "expect")  # bcw's goldens: ROW.subvolumes; ROW.renamed, written by hand
 INDEX = "index.json"  # what `bti build` made (its docs/format.md)
 CHANGES, LINUX = "hostile.tsv", "hostile.json"  # a bundle's hostile part: the variants, and what bcw on Linux made of each
 CHANGES_HEADER = "# row\tvariant\thow\tsize in bytes, or the numbers of the bits to flip\n"
@@ -131,18 +131,18 @@ ORACLE_HOST_WARNING = ("WARNING:", "         please")
 PASSPHRASE = b"test-only passphrase\n"  # bti's, for every locked row; no secret: it protects generated trees
 
 
-def spec(devices=1, empty=False, unclean=False, locked=False, fixture=None, export=True, aliases=False):
+def spec(devices=1, empty=False, unclean=False, locked=False, fixture=None, renamed=False, aliases=False):
     """What the checks know of a row: its image files (devices), how it was made (empty: no tree; unclean:
     the format killed halfway; locked: a passphrase; fixture: subvolumes and snapshots), and what bcw must
-    do with it (export: succeed, else refuse with exit 7; aliases: open each file by other cases of its
-    name)."""
-    return dict(devices=devices, empty=empty, unclean=unclean, locked=locked, fixture=fixture, export=export,
+    do with it (renamed: change names that Windows cannot hold, to those in expect/ROW.renamed, or with
+    --strict-names refuse; aliases: open each file by other cases of its name)."""
+    return dict(devices=devices, empty=empty, unclean=unclean, locked=locked, fixture=fixture, renamed=renamed,
                 aliases=aliases)
 
 
 # What bcw must make of a row beyond the defaults of spec(): reader expectations, keyed by bti's row name
 READER = {
-    "names": dict(export=False),  # names Windows cannot hold: export refuses, cat reads each
+    "names": dict(renamed=True),  # names Windows cannot hold: export changes them, cat reads each by its own
     "casefold": dict(aliases=True),  # through fs/'s casefolded lookup
 }
 
@@ -199,6 +199,7 @@ IMGS, OUT = "{imgs}", "{out}"
 LIST, EXPORT, SUBVOLUMES = ["list", "-R", IMGS], ["export", IMGS, OUT], ["subvolumes", IMGS]
 CHECK = ["check", IMGS]
 RESCUE = ["export", "--rescue", "--all", IMGS, OUT]
+STRICT = ["export", "--strict-names", IMGS, OUT]
 RESCUE_ONLY = ["export", "--rescue", IMGS, OUT]  # what EXPORT skips
 DAMAGED = {
     "dangling-subvol": [
@@ -445,13 +446,14 @@ def long_path(path):
 @dataclasses.dataclass
 class Answer:
     """What a program did: @sha is its stdout's, @files what it wrote to OUT, path -> sha256; @listed: the text of the
-    list of an export that says it wrote one."""
+    list of an export that says it wrote one, and @renames that of its list of the names it changed."""
     returncode: int
     stdout: bytes
     stderr: bytes
     sha: str
     files: dict
     listed: bytes = b""
+    renames: bytes = b""
 
 
 class Program:
@@ -475,7 +477,11 @@ class Program:
         a = Answer(r.returncode, r.stdout, r.stderr, sha(r.stdout), file_shas(out) if out else {})
         for name in (f for f in a.files if is_list(a, f)):
             with open(os.path.join(os.fsencode(out), name), "rb") as f:
-                a.listed = f.read()
+                text = f.read()
+            if name.startswith(b"bcw-renamed"):
+                a.renames = text
+            else:
+                a.listed = text
         return a
 
 
@@ -602,8 +608,8 @@ def whole_files(a):
 
 def disagreement(export, check):
     """What the answer @check, `bcw check`'s, says otherwise than @export, that of a plain export of the same image. An
-    export also ends for the target's sake: a name Windows cannot hold, or the output limit."""
-    if export.returncode in (Exit.NAME, Exit.TOO_BIG):
+    export also ends for the target's sake: the output limit."""
+    if export.returncode == Exit.TOO_BIG:
         return [] if check.returncode in (0, Exit.READ) else ["exit %d" % check.returncode]
     wrong = []
     if check.returncode != export.returncode:
@@ -723,6 +729,25 @@ def cat_both(t, row, imgs, p, path, want):
                    "%s: cat %r: exit %d, %s" % (row, path, wc.returncode, wc.stderr[-300:]))
 
 
+def renamed_expected(row):
+    """The list of changed names that an export of @row must write: scripts/corpus/expect/ROW.renamed, written by hand."""
+    with open(os.path.join(EXPECT, row + ".renamed"), "rb") as f:
+        return f.read()
+
+
+def check_renamed(t, what, a, shas, expected):
+    """Whether the export @a has every file of @shas, path -> sha256, under its new name as the list @expected says, that
+    list as RENAMED, and nothing else; and ends with exit 0 and how many names it changed."""
+    table = renames(expected)
+    new_path = {original(new, table): new for new in table}
+    want = {**{new_path.get(f, f): s for f, s in shas.items()}, RENAMED: sha(expected)}
+    good = t.check(a.returncode == 0 and b"\n  %d names changed, " % len(table) in a.stderr,
+                   "%s: export: exit %d, want 0 and %d names changed: %s" % (what, a.returncode, len(table), a.stderr[-300:]))
+    return good & t.check(a.files == want, "%s: export: missing %s, not expected %s, with other data %s" % (
+        what, sorted(set(want) - set(a.files))[:5], sorted(set(a.files) - set(want))[:5],
+        sorted(f for f in set(want) & set(a.files) if want[f] != a.files[f])[:5]))
+
+
 def check_data(t, row, imgs, m, listing, p, work):
     """Every file through export, a sample through cat; Windows against the generator and Linux."""
     spec, good = SPECS[row], True
@@ -738,10 +763,14 @@ def check_data(t, row, imgs, m, listing, p, work):
         bad = [f for f in files if f not in we.files or we.files[f] != ne.files.get(f)]
         good &= t.check(not bad, "%s: %d of %d exported files differ from Linux's" % (row, len(bad), len(files)))
         return good, None
-    if not spec["export"]:
-        refused = t.check(we.returncode == Exit.NAME and not os.path.exists(out),
-                          "%s: export should refuse with exit %d and write nothing: exit %d"
-                          % (row, Exit.NAME, we.returncode))
+    if spec["renamed"]:
+        ne = p.native(EXPORT, imgs, secret(row), out=out + ".native")
+        for who, a in (("bcw.exe", we), ("native", ne)):
+            good &= check_renamed(t, "%s: %s" % (row, who), a, {f: m[f]["sha256"] for f in files}, renamed_expected(row))
+        w, n, strict = run_both(STRICT, imgs, out + ".strict", p, secret(row))
+        refused = t.check(w.returncode == Exit.NAME == n.returncode and not os.path.exists(strict),
+                          "%s: export --strict-names should refuse with exit %d and write nothing: exit %d (native %d)"
+                          % (row, Exit.NAME, w.returncode, n.returncode))
         wc = p.windows(CHECK, imgs, secret(row))
         good &= t.check(wc.returncode == 0 and whole_files(wc) == len(files), "%s: check: exit %d, want 0 and %d files: %s"
                         % (row, wc.returncode, len(files), wc.stderr[-300:]))
@@ -1232,12 +1261,59 @@ def saved_from(path):
     return UNVERIFIED.sub(lambda m: m[2] or b"", path)
 
 
+MAX_NAME = 255  # the longest name, in bytes on Linux and in UTF-16 units on Windows: the same for ASCII
+
+
+def short_ending(path):
+    """The ending of @path that a cut leaves: a longer one than 32 is none."""
+    ending = os.path.splitext(path)[1]
+    return ending if len(ending) <= 32 else b""
+
+
+def saved_of(path, files):
+    """Which of @files bcw can have saved as @path: saved_from(), or as a name that would be too long is cut before its
+    ending, those that begin and end as that does. None if @path is not the name of a part."""
+    whole = saved_from(path)
+    if whole == path:
+        return []
+    folder, _, name = whole.rpartition(b"/")
+    stem, ending = os.path.splitext(name)
+    if len(path.rpartition(b"/")[2]) < MAX_NAME:
+        return [whole]
+    start = folder + b"/" + stem if folder else stem
+    return [whole, *(f for f in files if f.startswith(start) and f.rpartition(b"/")[0] == folder and short_ending(f) == ending)]
+
+
 SKIPPED = b"bcw-skipped.txt"  # bcw's list of all that an export did not copy, or not whole
+RENAMED = b"bcw-renamed.txt"  # and of the names it changed
 
 
 def is_list(a, path):
-    """Whether bcw's answer @a says that the file @path it wrote is its list."""
-    return re.fullmatch(rb"bcw-skipped(-\d+)?\.txt", path) is not None and b"  (list: %s)\n" % path in a.stderr
+    """Whether bcw's answer @a says that the file @path it wrote is one of its lists."""
+    return re.fullmatch(rb"bcw-(skipped|renamed)(-\d+)?\.txt", path) is not None and b" (list: %s)\n" % path in a.stderr
+
+
+def renames(text):
+    """new path -> the last name it has in the image, both bytes, of the list RENAMED: no path on Windows has a colon."""
+    pairs = (line.split(": was ", 1) for line in text.decode().split("\n")[:-1])
+    return {unesc(new): unesc(name) for new, name in pairs}
+
+
+def original(path, renamed):
+    """The path in the image of what an export wrote as @path, by its list, as renames() has it. A part of a file
+    (saved_from()) stays one."""
+    parts, out = path.split(b"/"), []
+    for i, part in enumerate(parts):
+        new = b"/".join(parts[:i + 1])
+        name = renamed.get(new, part)
+        out.append(name + b".incomplete" if new in renamed and saved_from(part) != part else name)
+    return b"/".join(out)
+
+
+def originals(a):
+    """What bcw's answer @a wrote, path in the image -> sha256, without its list of changed names."""
+    renamed = renames(a.renames)
+    return {original(f, renamed): s for f, s in a.files.items() if not (f.startswith(b"bcw-renamed") and is_list(a, f))}
 
 
 def list_of(a):
@@ -1300,13 +1376,14 @@ def untrue(a, base):
     if refused(a):
         return []
     more = listed_paths(a) if b": more, only counted from here on" in a.stderr else set()
+    files, whole = originals(a), originals(base)
 
     def said(path):
         return path in more or named(a, path)
-    wrong = [f for f, s in sorted(a.files.items()) if s != base.files.get(f) and not is_list(a, f)
-             and not (saved_from(f) != f and said(saved_from(f)))]
-    above = {f: [b"", *(f[:i] for i, c in enumerate(f) if c == ord("/")), f] for f in base.files}
-    return wrong + [f for f in sorted(set(base.files) - set(a.files)) if not any(said(p) for p in above[f])]
+    wrong = [f for f, s in sorted(files.items()) if s != whole.get(f) and not is_list(a, f)
+             and not any(said(p) for p in saved_of(f, whole))]
+    above = {f: [b"", *(f[:i] for i, c in enumerate(f) if c == ord("/")), f] for f in whole}
+    return wrong + [f for f in sorted(set(whole) - set(files)) if not any(said(p) for p in above[f])]
 
 
 def unexplained(a, base, rescue=False):
@@ -2243,7 +2320,7 @@ def check_image(t, row, imgs, m, p, d, counts, entry):
     counts["multi_device_rows"] += spec["devices"] > 1 and whole
     print("%-14s list %s  data %s  show-super %s  unchanged %s%s" % (
         row, ok(r["list"]), ok(r["hash"]), ok(r["super"] and r["extra"]), ok(unchanged),
-        "" if r["refused"] is None else "  export refused %s" % ok(r["refused"])), flush=True)
+        "" if r["refused"] is None else "  strict names refused %s" % ok(r["refused"])), flush=True)
 
 
 def report(t, counts):
@@ -2445,19 +2522,17 @@ def hostile_ask(exe, cmd, imgs, scratch, timeout, key):
     return a, None
 
 
-def hostile_base(exe, imgs, scratch, timeout, key, exports=True):
+def hostile_base(exe, imgs, scratch, timeout, key):
     """What bcw.exe answers to each command on the undamaged image: a list of answers, None; or None, and what
-    kind of failure was seen. Any exit code but 0 is one: nothing can be compared with an error. But for the
-    export of a row with names Windows cannot hold (not @exports)."""
+    kind of failure was seen. Any exit code but 0 is one: nothing can be compared with an error."""
     answers = []
     for cmd in HOSTILE:
         a, failure = hostile_ask(exe, cmd, imgs, scratch, timeout, key)
         if failure:
             return None, failure
-        want = 0 if exports or cmd not in (EXPORT, RESCUE) else Exit.NAME
-        if a.returncode != want:
-            return None, ("wrong", "%s: exit %d, want %d: %s"
-                          % (asked(cmd), a.returncode, want, a.stderr.decode(errors="replace")[-300:]))
+        if a.returncode:
+            return None, ("wrong", "%s: exit %d, want 0: %s"
+                          % (asked(cmd), a.returncode, a.stderr.decode(errors="replace")[-300:]))
         answers.append(a)
     return answers, None
 
@@ -2634,7 +2709,7 @@ def hostile_shard(row, imgs, exe, scratch, timeout, changes=None, beside=lambda 
             s["bad"].append("%s/%s %s" % (row, name, what))
     built = imgs
     before = read = [file_sha(i) for i in imgs]  # read: of the images the variants are made from, which untimed() changes
-    base, failure = hostile_base(exe, imgs, scratch, timeout, secret(row), SPECS[row]["export"])
+    base, failure = hostile_base(exe, imgs, scratch, timeout, secret(row))
     if failure:  # nothing to compare with: no variant runs, so the row is short of clean ones
         s[failure[0]] += 1
         s["bad"].append("%s/undamaged %s" % (row, failure[1]))

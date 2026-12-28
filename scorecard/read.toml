@@ -49,7 +49,7 @@ target = "Export a whole tree; every file hashes equal to the Linux oracle"
 status = "done"
 phase = 1
 gap = "G6"
-note = "bcw export of whole trees equals the generator manifest on the plain and zstd rows; the names row is refused as designed"
+note = "bcw export of whole trees equals the generator manifest on the plain and zstd rows; the names row is exported under the new names of scripts/corpus/expect/names.renamed, and refused with --strict-names"
 
 [[item]]
 id = "READ-7"

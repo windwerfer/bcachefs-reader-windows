@@ -61,6 +61,24 @@ def checked(a, whole=None):
     return answer(a.returncode, err=text)
 
 
+# what the names of the row `names` become, by hand, beside expect/names.renamed: a mistake in one of them shows
+NEW_NAMES = {b"\x01ctrl": b"_ctrl", b"CON": b"CON_", b"Readme": b"Readme (2)", b"back\\slash": b"back_slash",
+             b"bad-utf8-\xff\xfe": b"bad-utf8-__", b"colon:name": b"colon_name", b"com1": b"com1_", b"lt<gt>": b"lt_gt_",
+             b"nl\nname": b"nl_name", b"nul.txt": b"nul_.txt", b"pipe|": b"pipe_", b"question?": b"question_", b'quote"': b"quote_",
+             b"star*": b"star_", b"tab\tname": b"tab_name", b"trailing ": b"trailing_", b"trailing.": b"trailing_ (2)",
+             b"trunc-\xe2\x82": b"trunc-__"}
+
+
+def renamed(files):
+    """A right export of the row `names`, whose files are @files."""
+    text = corpus.renamed_expected("names")
+    new = {f: f.rpartition(b"/")[0] + b"/" + NEW_NAMES.get(f.rpartition(b"/")[2], f.rpartition(b"/")[2]) for f in files}
+    a = answer(0, files={**{new[f]: s for f, s in files.items()}, corpus.RENAMED: corpus.sha(text)},
+               err=b"bcw: Export finished. %d files copied.\n  18 names changed, as Windows cannot hold them (list: bcw-renamed.txt)\n" % len(files))
+    a.renames = text
+    return a
+
+
 class World:
     """The images `bti build` left in @work (fakebti.build): each program answers as bcw or the oracle
     would; @flaw(who, args, imgs, answer) may change an answer."""
@@ -81,10 +99,7 @@ class World:
     def reply(self, who, args, imgs, key, places):
         if args == corpus.CHECK:
             a = self.reply(who, corpus.EXPORT, imgs, key, places)
-            if a.returncode != Exit.NAME:
-                return checked(a)
-            m = corpus.read_manifest(os.path.join(self.work, self.images[imgs[0]], "manifest.tsv"))
-            return checked(answer(0), sum(e["kind"] == "f" for e in m.values()))
+            return checked(a)
         what = self.images[imgs[0]]
         if what in corpus.REFUSALS:
             code, msg, _ = corpus.REFUSALS[what]
@@ -108,9 +123,12 @@ class World:
         if args[:2] == ["list", "-R"]:
             return answer(0, listing(m, "1.5" if who == "windows" and SPECS[row]["empty"] else "2.5"))
         if args[0] == "export":
-            if not SPECS[row]["export"]:
+            files = {p: e["sha256"] for p, e in m.items() if e["kind"] == "f"}
+            if not SPECS[row]["renamed"]:
+                return answer(0, files=files)
+            if args == corpus.STRICT:
                 return answer(Exit.NAME, err=b"a name Windows cannot hold")
-            return answer(0, files={p: e["sha256"] for p, e in m.items() if e["kind"] == "f"})
+            return renamed(files)
         return self.cat(row, m, unesc(args[2]))
 
     @staticmethod
@@ -171,7 +189,7 @@ class CheckImages(unittest.TestCase):
         self.assertEqual(t.failures, [])
         self.assert_counts(counts)
         self.assertEqual((counts["checks"], counts["passes"]), (t.checks, t.checks))
-        self.assertIn("names          list ok  data ok  show-super ok  unchanged ok  export refused ok\n", out)
+        self.assertIn("names          list ok  data ok  show-super ok  unchanged ok  strict names refused ok\n", out)
         self.assertIn("output-limit   ok\n", out)
         self.assertIn("scrypt-huge    refused ok\n", out)
 
@@ -232,7 +250,7 @@ class CheckImages(unittest.TestCase):
 
     def test_a_wrongly_exported_file(self):
         def flaw(who, args, imgs, a):
-            if who == "windows" and args[0] == "export" and a.files:
+            if who == "windows" and args[0] == "export" and b"files/size-1.bin" in a.files:
                 a.files[b"files/size-1.bin"] = "0" * 64
             return a
         failures = self.flawed(flaw, hash_match=4, multi_device_rows=0, encrypted_rows=0)
@@ -285,6 +303,44 @@ class CheckImages(unittest.TestCase):
             return a
         failure, = self.flawed(flaw, hash_match=6)
         self.assertRegex(failure, "^names: check: exit 0, want 0 and [0-9]+ files: ")
+
+    def test_an_export_that_changes_names_otherwise(self):
+        def move(files, old, new):
+            files[new] = files.pop(old)
+
+        def swap(files):
+            files[b"n/README"], files[b"n/Readme (2)"] = files[b"n/Readme (2)"], files[b"n/README"]
+        for what, change in (
+                ("another name", lambda files: move(files, b"n/CON_", b"n/_CON")),
+                ("a file missing", lambda files: files.pop(b"n/trailing_ (2)")),
+                ("a file more", lambda files: files.__setitem__(b"n/x", "1")),
+                ("two that differ in case, swapped", swap),
+                ("another list", lambda files: files.__setitem__(corpus.RENAMED, corpus.sha(b""))),
+                ("no list", lambda files: files.pop(corpus.RENAMED))):
+            for who, name in (("windows", "bcw.exe"), ("native", "native")):
+                def flaw(asked, args, imgs, a, who=who, change=change):
+                    if asked == who and args == corpus.EXPORT and corpus.RENAMED in a.files:
+                        change(a.files)
+                    return a
+                self.world.flaw = flaw
+                t, counts, _ = self.run_checks()
+                self.assertEqual(counts["hash_match"], 6, what)
+                self.assertTrue(t.failures[-1].startswith("names: %s: export: missing " % name), (what, t.failures))
+
+    def test_an_export_that_does_not_say_how_many_names_it_changed(self):
+        def flaw(who, args, imgs, a):
+            if who == "native" and args == corpus.EXPORT:
+                a.stderr = a.stderr.replace(b"18 names", b"17 names")
+            return a
+        failure, = self.flawed(flaw, hash_match=6)
+        self.assertRegex(failure, "^names: native: export: exit 0, want 0 and 18 names changed: ")
+
+    def test_strict_names_that_are_not_refused(self):
+        for who in ("windows", "native"):
+            def flaw(asked, args, imgs, a, who=who):
+                return answer(0) if asked == who and args == corpus.STRICT else a
+            failure, = self.flawed(flaw, refused_correctly=0)
+            self.assertIn("names: export --strict-names should refuse with exit 7 and write nothing: ", failure)
 
     def test_the_passphrase_in_an_answer(self):
         def flaw(who, args, imgs, a):
@@ -361,9 +417,8 @@ class CheckAgrees(unittest.TestCase):
             self.assertIn(what, "; ".join(corpus.disagreement(a, c)))
 
     def test_what_only_the_target_refuses(self):
-        for code in (Exit.NAME, Exit.TOO_BIG):
-            for got, wrong in ((0, []), (Exit.READ, []), (Exit.OPEN, ["exit 4"])):
-                self.assertEqual(corpus.disagreement(answer(code), answer(got)), wrong)
+        for got, wrong in ((0, []), (Exit.READ, []), (Exit.OPEN, ["exit 4"])):
+            self.assertEqual(corpus.disagreement(answer(Exit.TOO_BIG), answer(got)), wrong)
         # of a damaged image a file past the limit is left out, but checked
         a = answer(6, files={b"a": "1"}, err=b"bcw: too large: /b: 9 bytes, more than the output limit of 5\nbcw: Export\n  1 file copied\n"
                                               b"  1 file left out because of the output limit\n")
@@ -723,6 +778,37 @@ class Unexplained(unittest.TestCase):
             a.listed = line
             self.assertEqual(corpus.untrue(a, answer(0, files={name: "1"})), [])
         self.assertFalse(corpus.named(answer(6, err=b"bcw: not read: /" + shown + b": x\n"), b"d e"))
+
+    def test_a_changed_name_is_known_by_the_list(self):
+        """Of a damaged image: a file is the one the list says, and what is named has the image's name."""
+        def exported(listing, files, err=b""):
+            a = answer(6, files={**files, corpus.RENAMED: "list"}, err=err + b"  1 name changed, as x (list: bcw-renamed.txt)\n")
+            a.renames = listing
+            return a
+        base = exported(b"d_: was d:\nd_/a_: was a?\nd_/a_ (2): was a|\n", {b"d_/a_": "1", b"d_/a_ (2)": "2", b"d_/c": "3"})
+        self.assertEqual(corpus.originals(base), {b"d:/a?": "1", b"d:/a|": "2", b"d:/c": "3"})
+        # without a? the other has its name
+        got = exported(b"d_: was d:\nd_/a_: was a|\n", {b"d_/a_": "2", b"d_/c": "3"}, not_read(b"d:/a?"))
+        self.assertEqual(corpus.untrue(got, base), [])
+        got.stderr = got.stderr.replace(b"a?", b"x")
+        self.assertEqual(corpus.untrue(got, base), [b"d:/a?"])
+        got = exported(b"d_: was d:\nd_/a_: was a|\n", {b"d_/a_": "1", b"d_/c": "3"}, not_read(b"d:/a?"))
+        self.assertEqual(corpus.untrue(got, base), [b"d:/a|"])
+        part = exported(b"d_: was d:\nd_/a_.incomplete: was a?\nd_/a_ (2): was a|\n",
+                        {b"d_/a_.incomplete": "9", b"d_/a_ (2)": "2", b"d_/c": "3"}, not_read(b"d:/a?"))
+        self.assertEqual(corpus.untrue(part, base), [])
+
+    def test_a_part_with_a_name_cut_short_is_known(self):
+        x = b"x" * 260
+        names = [b"d/" + x[:255], b"d/" + x[:251] + b".jpg"]
+        base = answer(0, files={names[0]: "1", names[1]: "2"})
+        parts = {b"d/" + x[:244] + b".unverified": "1", b"d/" + x[:240] + b".jpg.incomplete": "9"}
+        self.assertEqual(corpus.untrue(answer(6, not_read(*names), not_read(*names), files=parts), base), [])
+        # one that was not named, of another folder, or cut without need
+        for part, named in ((b"d/" + x[:244] + b".unverified", names[1]), (b"e/" + x[:244] + b".unverified", names[0]),
+                            (b"d/" + x[:200] + b".unverified", names[0])):
+            a = answer(6, err=not_read(named), files={part: "1", **{n: s for n, s in base.files.items() if n != named}})
+            self.assertEqual(corpus.untrue(a, base), [part], part)
 
     def test_the_text_of_the_list_is_kept(self):
         with tempfile.TemporaryDirectory() as d:

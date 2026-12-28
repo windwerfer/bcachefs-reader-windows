@@ -337,18 +337,14 @@ class HostileOne(unittest.TestCase):
             self.assertEqual(self.one(4096), ("clean", None))
 
     def test_an_undamaged_image_that_does_not_end_with_exit_0_gives_no_base(self):
-        def base(code, exports=True, command=None):
+        def base(code):
             def reader(args, imgs, key=b"", timeout=600, **places):
-                return corpus.Answer(code if command in (None, args[0]) else 0, b"", b"bcw: x", "", {})
+                return corpus.Answer(code, b"", b"bcw: x", "", {})
             with mock.patch.object(corpus, "windows", lambda exe: reader):
-                return corpus.hostile_base("bcw.exe", ["v.img"], self.dir.name, 7, b"", exports)
+                return corpus.hostile_base("bcw.exe", ["v.img"], self.dir.name, 7, b"")
         for code in corpus.Exit:
             self.assertEqual(base(code), (None, ("wrong", "list -R: exit %d, want 0: bcw: x" % code)))
         self.assertIsNone(base(0)[1])
-        # names Windows cannot hold: export refuses, and must
-        self.assertIsNone(base(corpus.Exit.NAME, False, "export")[1])
-        self.assertEqual(base(corpus.Exit.NAME, True, "export")[1], ("wrong", "export: exit 7, want 0: bcw: x"))
-        self.assertEqual(base(0, False)[1], ("wrong", "export: exit 0, want 7: bcw: x"))
 
     def test_a_crash_after_a_wrong_answer_is_a_crash(self):
         answers = [corpus.Answer(0, b"", b"", "", {}), corpus.Answer(139, b"", b"boom", "", {})]
@@ -587,10 +583,9 @@ class CmdHostile(unittest.TestCase):
     def imgs(self, row):
         return [os.path.join(self.work, row, n) for n in fakebti.image_names(row, fakebti.ROWS[row][0])]
 
-    def hostile(self, healthy=False, wrong=(), reader=None, **kw):
-        """@reader: what corpus.READER says of the rows; none by default, as FakeBcw exports the row `names` too."""
+    def hostile(self, healthy=False, wrong=(), **kw):
         out = io.StringIO()
-        with mock.patch.object(corpus, "READER", reader or {}), mock.patch.object(corpus, "windows", lambda exe: FakeBcw(self.calls, healthy, wrong)), \
+        with mock.patch.object(corpus, "windows", lambda exe: FakeBcw(self.calls, healthy, wrong)), \
                 mock.patch.object(corpus.subprocess, "run", no_wineserver), contextlib.redirect_stdout(out):
             code = corpus.cmd_hostile(self.work, self.exe, self.results, **kw)
         with open(self.results) as f:
@@ -642,11 +637,6 @@ class CmdHostile(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual((values["hostile_variants"], values["hostile_crash"]), (0, len(SUBSET)))
         self.assertIn("BAD: names/undamaged list -R: exit 139: ", out)
-
-    def test_the_export_of_names_windows_cannot_hold_must_be_refused(self):
-        code, values, out = self.hostile(healthy=True, reader=corpus.READER, subset=True)
-        self.assertEqual((code, values["hostile_wrong"], values["hostile_variants"]), (1, 1, 32 * (len(SUBSET) - 1)))
-        self.assertIn("BAD: names/undamaged export: exit 0, want 7: ", out)
 
     def test_shards_judged_before_answers_were_compared_run_again(self):
         self.hostile(healthy=True, subset=True)
