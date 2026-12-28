@@ -1,7 +1,8 @@
 # Plan: one kit for one run on the real Windows PC
 
 Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned on 2026-12-22 by reading only, corrected on 2026-12-24 and 2026-12-25
-while B1 to B3 were built; B4 is done since 2026-12-27, B5 is open. Delete this file when the kit has run and its results are recorded. The owner has
+while B1 to B3 were built; B4 and B5 are done (2026-12-27, 2026-12-28:
+[results](../real-windows-results.md)). To be deleted with the links to it. The owner has
 answered its questions (at the end).
 
 ## The kit
@@ -40,7 +41,7 @@ the script asks for 4 GB.
 | B2 (done) | the bundle carries the hostile part; `check-hostile`, resumable by row, hang handling for Windows | unit tests with a fake crash, hang and wrong output; under Wine 640 of 640 clean and equal to Linux | yes |
 | B3 (done) | [`run-all.ps1`, one zip](../real-windows-test.md#the-kit-for-one-run), the owner's guide in English and German | the harness runs it end to end, with a stop and a resume; `cargo xtask verify`; then `scripts/verify.sh 1` once | yes |
 | B4 (done) | the kit from the merged commit passes in the VM; times and sizes recorded | `RESULT: PASS`; a crashing and a hanging test program are reported without blocking | light |
-| B5 | the owner ran it, a worker recorded it | `cargo xtask verify` | no |
+| B5 (done) | the owner ran it, a worker recorded it | `cargo xtask verify` | no |
 
 ## Risks the kit must handle
 

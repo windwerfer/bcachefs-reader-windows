@@ -72,15 +72,29 @@ they changed nothing elsewhere on the partitions: only the first and last GiB we
 
 The mount check of each self-test row was skipped: there is no mount yet (G9).
 
+## 2026-12-28, kit d289479
+
+**Machine:** the owner's second PC, Dell OptiPlex 9020 (i7-4790, 32 GB), Windows 11 Pro 10.0.26300 (build 26300, 64-bit), Windows PowerShell 5.1.26100.10248, not as
+administrator, no hypervisor, Defender on, WinFsp not installed. `bcw 0.1.0 (winbcachefs d289479, bcachefs-tools 66f0d49 with the winbcachefs patches)`. Kit zip
+`winbcachefs-run-kit-d289479`, sha256 `6439d17a083d519df2251b0619a492d5e9a246033e505a2fb2ecb910044e26bf`. Image files only; no device was read. Run by a Claude session on that PC.
+
+**Runs:** one start of `run-all.ps1`, `RESULT: PASS`, exit 0, not interrupted, 27 minutes. Windows installed a display language for some minutes of it.
+
+| What | Command | Result |
+|---|---|---|
+| Self-test | `test-real.ps1 -SelfTest` | PASS, 33 of 33, 9 s |
+| The bundle | `corpus.py check-bundle` | **706 of 706** checks, 32 s; 16 images, list, hashes and show-super equal on all, `images_unchanged = 16`; `old_version_rows = 6` (1.0, 1.1, 1.9, 1.24, 1.33, 1.37), `compressed_rows_verified = 3` (lz4, gzip, zstd), `check_agrees = 28`; refusal copies: `refused_future = 4`, `future_compatible_read = 1`, `refused_damaged = 2`; `damaged_subvol = 3`; `output_limited = 1` |
+| Damaged images | `corpus.py check-hostile` | **640 of 640** variants clean, 1572 s; 20 rows, 0 different, 0 wrong, 0 crash, 0 hang, `hostile_images_unchanged = 20`; one of the clean ones is the state before a torn write, and `bcw` says so |
+
+Defender reported nothing. The mount check was skipped, as before.
+
 ## What was not covered
 
+Covered since 2026-12-21 (run of 2026-12-28): lz4 and gzip (W5), the milestones 1.0 to 1.33 (W1), the hostile corpus (W7).
 Covered since 2026-12-16 (run of 2026-12-21): zstd (W5), an unclean filesystem (W8), the future-version and
 damaged refusal copies (W7), on-disk version 1.37 (W1), subvolumes and snapshots with their damaged copies (W6),
 and a multi-device filesystem with both members present (W12, `multi-2dev`). Still not covered on a real PC:
 
-- lz4 and gzip (W5).
-- The older milestones 1.0 to 1.33 (W1).
-- The hostile corpus (truncations and bit flips, W7).
 - 4096-byte sectors: the NVMe drive held no bcachefs ([the next test](real-windows-test.md#the-nvme-4k-test)).
 - replicas=2 with every member present (W12): `multi-2dev` has no replicas; the SD card's replicas=2
   filesystem was read degraded.

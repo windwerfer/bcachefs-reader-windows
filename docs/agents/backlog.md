@@ -45,8 +45,7 @@ The rules: [decisions](decisions.md), 2026-12-23. In this order:
 
 ## 2b. Alpha: one kit for one run on the real Windows PC
 
-Closes W1, W5 and W7 ([stage gates](../../ROADMAP.md#stage-gates)). Planned: [plan](plan-alpha-kit.md), briefs B1 to B5.
-Next is B4.
+Done on 2026-12-28 ([results](../real-windows-results.md)); W1, W5 and W7 are closed. The [plan](plan-alpha-kit.md) can be deleted, with the links to it.
 
 The first change after the kit: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops ([decision](decisions.md), 2026-12-27; [G8](../gaps.md#g8-windows-semantics)).
 

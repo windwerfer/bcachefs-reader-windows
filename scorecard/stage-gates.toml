@@ -8,9 +8,9 @@ order = 0
 [[item]]
 id = "W1"
 target = "Show the superblock of an image of any milestone version"
-status = "partial"
+status = "done"
 phase = 1
-note = "real Windows PC (docs/real-windows-results.md, kit ff671ea, 2026-12-21): self-test row v1.37-empty (show-super `erasure_coding (1.37)`, list, manifest 0 differences) and the bundle's old_version_rows = 1. Kit 2f200a4 (2026-12-16): `bcw show-super` of 1.40 on SD-card partitions and the self-test images. The older milestones 1.0 to 1.33 not yet on a real PC. Wine: equal to the oracle's on images of 1.0, 1.1, 1.9, 1.24, 1.33, 1.37 (empty) and 1.40 (corpus check, 2026-12-06)"
+note = "real Windows PC (docs/real-windows-results.md, kit d289479, 2026-12-28): `bcw show-super` equal to the oracle's on images of 1.0, 1.1, 1.9, 1.24, 1.33, 1.37 (`old_version_rows = 6`; empty filesystems) and 1.40, `show_super_match = 16` of 16. Before it kit ff671ea (2026-12-21) with 1.37 and kit 2f200a4 (2026-12-16) with 1.40, SD-card partitions too. Wine: the same (2026-12-06)"
 
 [[item]]
 id = "W2"
@@ -36,9 +36,9 @@ note = "real Windows PC (docs/real-windows-results.md, kit 2f200a4, 2026-12-16):
 [[item]]
 id = "W5"
 target = "Read compressed files (lz4, gzip, zstd)"
-status = "partial"
+status = "done"
 phase = 1
-note = "real Windows PC (docs/real-windows-results.md, kit ff671ea, 2026-12-21): check-bundle row compress-zstd, compressed_rows_verified = 1, 561 of 561; lz4 and gzip not yet on a real PC. Wine: compress-lz4/gzip/zstd rows: extents of each codec present, every file equal; lz4 and gzip written by the corpus writer, as upstream's format panics on them (G6)"
+note = "real Windows PC (docs/real-windows-results.md, kit d289479, 2026-12-28): check-bundle rows compress-lz4, compress-gzip and compress-zstd, `compressed_rows_verified = 3`, every file equal, 706 of 706 checks; lz4 and gzip written by the corpus writer, as upstream's format panics on them (G6). Wine: the same"
 
 [[item]]
 id = "W6"
@@ -50,10 +50,10 @@ note = "real Windows PC (docs/real-windows-results.md, kit ff671ea, 2026-12-21):
 [[item]]
 id = "W7"
 target = "Refuse a future-version or hostile image cleanly"
-status = "partial"
+status = "done"
 phase = 1
 gap = "G7"
-note = "real Windows PC (docs/real-windows-results.md, kit ff671ea, 2026-12-21): check-bundle refusal copies refused_future = 4, future_compatible_read = 1, refused_damaged = 2, damaged_subvol = 3, all as on Linux, 561 of 561; the hostile corpus not yet on a real PC. Wine: refusal rows (future versions, unknown features) refused with exit 4; hostile run of 576 variants over 18 rows: 576 clean (2026-12-13); one hang under load in the first run of 2026-12-06, unreproduced (SAFE-2, G7)"
+note = "real Windows PC (docs/real-windows-results.md, kit d289479, 2026-12-28): check-hostile 640 of 640 variants clean (truncated and bit-flipped, 20 rows), 0 wrong, 0 different, 0 crash, 0 hang, every base image unchanged; refusal copies refused_future = 4, future_compatible_read = 1, refused_damaged = 2, damaged_subvol = 3, as on Linux. This covers these variants, not every damaged image (decision 2026-12-22); random damage is searched in CI (G7). Wine: 640 of 640 (2026-12-27); one hang under load in the first run of 2026-12-06, unreproduced (SAFE-2, G7)"
 
 [[item]]
 id = "W8"
