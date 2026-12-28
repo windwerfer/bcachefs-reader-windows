@@ -1,22 +1,25 @@
-# winbcachefs
+# bcachefs reader for Windows
 
 <p>
-  <a href="https://github.com/windwerfer/winbcachefs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/windwerfer/winbcachefs/actions/workflows/ci.yml/badge.svg?branch=main&style=flat-square"></a>
-  <a href="https://github.com/windwerfer/winbcachefs/actions/workflows/build.yml"><img alt="Build" src="https://github.com/windwerfer/winbcachefs/actions/workflows/build.yml/badge.svg?branch=main&style=flat-square"></a>
+  <a href="https://github.com/windwerfer/bcachefs-reader-windows/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/windwerfer/bcachefs-reader-windows/actions/workflows/ci.yml/badge.svg?branch=main&style=flat-square"></a>
+  <a href="https://github.com/windwerfer/bcachefs-reader-windows/actions/workflows/build.yml"><img alt="Build" src="https://github.com/windwerfer/bcachefs-reader-windows/actions/workflows/build.yml/badge.svg?branch=main&style=flat-square"></a>
   <a href="#license"><img alt="License: GPL-2.0" src="https://img.shields.io/badge/license-GPL--2.0-blue?style=flat-square"></a>
   <br>
   <a href="https://sonarcloud.io/project/overview?id=windwerfer_winbcachefs"><img alt="Scanned by SonarCloud" src="https://img.shields.io/badge/Scanned_by-SonarCloud-4b9fd5?style=flat-square&logo=sonarqubecloud&logoColor=white"></a>
   <a href="https://sonarcloud.io/summary/new_code?id=windwerfer_winbcachefs"><img alt="Quality Gate Status" src="https://sonarcloud.io/api/project_badges/measure?project=windwerfer_winbcachefs&metric=alert_status"></a>
-  <a href="https://github.com/windwerfer/winbcachefs/security/code-scanning"><img alt="CodeQL" src="https://github.com/windwerfer/winbcachefs/actions/workflows/codeql.yml/badge.svg?branch=main&style=flat-square"></a>
+  <a href="https://github.com/windwerfer/bcachefs-reader-windows/security/code-scanning"><img alt="CodeQL" src="https://github.com/windwerfer/bcachefs-reader-windows/actions/workflows/codeql.yml/badge.svg?branch=main&style=flat-square"></a>
 </p>
 
 A read-only reader for [bcachefs](https://bcachefs.org) filesystems, for Windows.
+
+This is an independent project, not an official part of bcachefs. Please report problems with this program
+[here](https://github.com/windwerfer/bcachefs-reader-windows/issues), not to the bcachefs developers.
 
 > **Experimental, alpha.** Reading and copying files works in our tests on two real Windows PCs, with 640
 > deliberately damaged images on one of them. It never writes to the bcachefs disk. It has hardly been used on
 > real disks yet, so don't let it be your only way to get at important files.
 
-winbcachefs is a **userspace port of upstream
+This project, formerly called winbcachefs, is a **userspace port of upstream
 [bcachefs-tools](https://github.com/koverstreet/bcachefs-tools) to Windows**.
 bcachefs-tools already runs the whole filesystem in userspace (`fs/`, almost all
 Rust). The port adds a Windows OS layer, `os/windows_user`, next to
@@ -148,7 +151,7 @@ an audit, and there has not been one.
 ## How this code is checked
 
 Every push to `main` runs these checks, and anyone can read the results in the
-[Actions tab](https://github.com/windwerfer/winbcachefs/actions):
+[Actions tab](https://github.com/windwerfer/bcachefs-reader-windows/actions):
 
 - **Formatting, lints and tests.** `cargo fmt --check`, `cargo clippy -D warnings`
   and `cargo test` for our own Rust (`xtask`, which is `unsafe`-free and cannot
@@ -164,7 +167,7 @@ Every push to `main` runs these checks, and anyone can read the results in the
 - **Supply chain.** `cargo audit` (RustSec advisories) and `cargo deny`
   (advisories, licences, sources), on every push and weekly. Pull requests also run
   GitHub's dependency review.
-- **Static analysis.** [GitHub CodeQL](https://github.com/windwerfer/winbcachefs/security/code-scanning)
+- **Static analysis.** [GitHub CodeQL](https://github.com/windwerfer/bcachefs-reader-windows/security/code-scanning)
   for Rust and for the workflows, and
   [SonarCloud](https://sonarcloud.io/project/overview?id=windwerfer_winbcachefs)
   with Clippy and coverage reports and its quality gate.

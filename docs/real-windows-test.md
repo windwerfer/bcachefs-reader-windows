@@ -1,10 +1,10 @@
 # The test on a real Windows PC / Der Test auf einem echten Windows-PC
 
-A workflow of winbcachefs reaches alpha only once it ran on a real Windows PC
+A workflow of bcachefs reader reaches alpha only once it ran on a real Windows PC
 ([ROADMAP](../ROADMAP.md#stage-gates)). This is that test: bcw.exe reads your bcachefs filesystem on
 Windows, and what it reads is compared, file by file, with what Linux reads. **Nothing writes to any disk.**
 
-Ein Ablauf von winbcachefs ist erst Alpha, wenn er auf einem echten Windows-PC lief. Dies ist dieser Test:
+Ein Ablauf von bcachefs reader ist erst Alpha, wenn er auf einem echten Windows-PC lief. Dies ist dieser Test:
 bcw.exe liest dein bcachefs-Dateisystem unter Windows, und das Gelesene wird Datei für Datei mit dem verglichen,
 was Linux liest. **Nichts schreibt auf irgendeine Platte.**
 

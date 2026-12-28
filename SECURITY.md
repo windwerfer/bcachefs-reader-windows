@@ -25,7 +25,7 @@ belong upstream at [koverstreet/bcachefs-tools](https://github.com/koverstreet/b
   Clippy report and test coverage are uploaded with the scan). It needs the
   `SONAR_TOKEN` secret and the repository variable `SONAR_CI_ANALYSIS=true`; until the
   owner sets them the job is skipped with a notice, so check the badge before
-  trusting it. [GitHub CodeQL](https://github.com/windwerfer/winbcachefs/security/code-scanning)
+  trusting it. [GitHub CodeQL](https://github.com/windwerfer/bcachefs-reader-windows/security/code-scanning)
   is a second, separate scan of the Rust code and the workflows (`build-mode: none`)
   on `main`, pull requests and a weekly schedule.
 - **Dependency and licence checks.** `cargo audit` (RustSec) and `cargo deny`

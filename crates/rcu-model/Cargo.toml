@@ -9,7 +9,7 @@ description = "loom models of the Windows port's RCU"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-only"
-repository = "https://github.com/windwerfer/winbcachefs"
+repository = "https://github.com/windwerfer/bcachefs-reader-windows"
 publish = false
 
 [workspace]

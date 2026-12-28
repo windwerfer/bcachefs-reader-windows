@@ -1,4 +1,4 @@
-# AGENTS.md: winbcachefs
+# AGENTS.md: bcachefs-reader-windows (winbcachefs)
 
 Rules for every contributor, human or AI. This file holds the rules that must not be broken. The set-up, the
 patch series, the code rules and the checks are in [CONTRIBUTING.md](CONTRIBUTING.md) and are as binding. If a

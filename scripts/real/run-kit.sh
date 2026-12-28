@@ -4,7 +4,7 @@
 # test-real.ps1, selftest/), a corpus bundle with its hostile part, corpus.py with what it needs, and the pinned
 # Python (scripts/winvm/winvm.lock). FILES.txt in it says what is what, with each file's sha256.
 # usage: scripts/real/run-kit.sh OUT BUNDLE
-#   OUT     a directory; the kit goes to OUT/winbcachefs-run-kit-COMMIT.zip (and .sha256 beside it)
+#   OUT     a directory; the kit goes to OUT/bcachefs-reader-run-kit-COMMIT.zip (and .sha256 beside it)
 #   BUNDLE  made by `scripts/port-tests.sh bundle --hostile`
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -32,10 +32,10 @@ mkdir -p "$out"
 work=$(mktemp -d "$(realpath -- "$out")/kit-XXXXXX")
 trap 'rm -rf "$work"' EXIT
 "$REAL/kit.sh" "$work/real" "$bundle"
-small=$(echo "$work"/real/winbcachefs-real-kit-*.zip)
+small=$(echo "$work"/real/bcachefs-reader-real-kit-*.zip)
 name=$(basename "$small" .zip)
-commit=${name#winbcachefs-real-kit-}
-kit=$work/winbcachefs-run-kit-$commit
+commit=${name#bcachefs-reader-real-kit-}
+kit=$work/bcachefs-reader-run-kit-$commit
 mkdir -p "$kit/corpus" "$kit/python"
 unpack() { python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$1" "$2"; }
 unpack "$small" "$work"

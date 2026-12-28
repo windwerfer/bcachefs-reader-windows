@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 <#
 .SYNOPSIS
-  Runs every test of this winbcachefs kit, one after the other, and writes one result file to send back.
+  Runs every test of this kit of bcachefs reader, one after the other, and writes one result file to send back.
   The guide beside this file: GUIDE.txt (English), ANLEITUNG.txt (German).
 
 .DESCRIPTION
@@ -291,7 +291,7 @@ function Invoke-Step([int]$number, [string]$name, [string]$title, [scriptblock]$
 
 # ---- the run ----
 
-Say 'winbcachefs: the tests of this kit. They read image files in this folder, and no disk of this PC.'
+Say 'bcachefs reader: the tests of this kit. They read image files in this folder, and no disk of this PC.'
 Say 'Stop at any time with Ctrl+C or by closing the window. Started again, it goes on where it was.'
 
 $oldTemp, $oldTmp = $env:TEMP, $env:TMP
@@ -493,7 +493,7 @@ if ($Out) {
     Say $result
     $places = @(, @($Here, 'KIT')) + @(, @($ScratchRoot, 'SCRATCH')) + @(, @("$env:USERPROFILE", 'USERPROFILE'))
     $text = Hide-Personal ($Script:Report -join "`r`n") $places @("$env:USERNAME", "$env:COMPUTERNAME")
-    $head = "winbcachefs, the run of one kit. Finished $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')). Names of the user and the PC are left out."
+    $head = "bcachefs reader, the run of one kit. Finished $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')). Names of the user and the PC are left out."
     [System.IO.File]::WriteAllText($Out, "$head`r`n$text`r`n`r`n$result`r`n", $Utf8)
     Say "Please send back this one file: $Out"
 }

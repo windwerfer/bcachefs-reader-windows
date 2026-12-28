@@ -18,7 +18,7 @@ if [[ -d "$zip" ]]; then
   cp -r "$zip"/{test-real.ps1,bcw.exe,selftest} "$kit/"
 else
   python3 -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zip" "$work"
-  kit=$(echo "$work"/winbcachefs-real-kit-*)
+  kit=$(echo "$work"/bcachefs-reader-real-kit-*)
 fi
 [[ -f "$kit/test-real.ps1" ]] || { echo "run.sh: no kit in $zip" >&2; exit 2; }
 

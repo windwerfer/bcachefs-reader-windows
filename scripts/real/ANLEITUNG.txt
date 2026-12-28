@@ -1,4 +1,4 @@
-winbcachefs: ein Testlauf auf deinem Windows-PC
+bcachefs reader: ein Testlauf auf deinem Windows-PC
 ===============================================
 
 Wozu das gut ist

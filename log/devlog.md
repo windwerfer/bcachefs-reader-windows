@@ -202,3 +202,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-28 names: a name that only the disk takes for another (a short name) gets a number too instead of ending the export; `CONIN$` and `CONOUT$` are device names; `bcw check` says how many names an export would change.
 - 2026-12-28 wine-race: the short-name tests shared one scratch folder (87 of 87 runs of them alone failed, 0 of 35 since each has its own); CI keeps one wineserver after a program met one that was ending (b0b6c4b red).
 - 2026-12-28 wine-idle: only the CI job with Wine 9 keeps its wineserver; with it for all jobs, the first program of `port-corpus` (Wine 10) hung once for 600 s (8fa3496 red).
+- 2026-12-28 rename: the program is "bcachefs reader", the repository `bcachefs-reader-windows`; links, kit, `bcw version` and README changed, with a note that the project is not an official part of bcachefs.

@@ -1,11 +1,11 @@
-winbcachefs: test kit for a real Windows PC
+bcachefs reader: test kit for a real Windows PC
 ============================================
 
 Read-only. Nothing in this kit writes to any disk. Guide, step by step, in English and German:
 real-windows-test.md (in this zip).
 
 Contents
-  bcw.exe              winbcachefs's reader (bcw.exe version shows the commit it was built from)
+  bcw.exe              the program (bcw.exe version shows the commit it was built from)
   test-real.ps1        the test: run it in PowerShell as administrator
   selftest\            five small bcachefs filesystems and their Linux manifests: one on two image
                        files, an old on-disk version (1.37), one left unclean (a format killed midway):
@@ -36,5 +36,5 @@ WinFsp
   https://github.com/winfsp/winfsp
 
 Licence
-  GPL-2.0 (LICENSE). Source: https://github.com/windwerfer/winbcachefs at the commit bcw.exe version
+  GPL-2.0 (LICENSE). Source: https://github.com/windwerfer/bcachefs-reader-windows at the commit bcw.exe version
   names, with bcachefs-tools at the commit it names and the patches in patches/ there.

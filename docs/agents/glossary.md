@@ -15,7 +15,9 @@ Use these words as defined here in docs, HANDOFF, and commit messages.
 - **Hook**: The tiny upstream change that points `pub mod os` at
   `os/windows_user` on `target_os = "windows"`, plus essential
   target-specific Cargo dependencies.
-- **Control plane / this repo**: `winbcachefs` — rules, tests
+- **winbcachefs**: this project's name until 2026-12-28, still used in older notes; now the repository is
+  `bcachefs-reader-windows` and the program "bcachefs reader" (`bcw`)
+- **Control plane / this repo**: `bcachefs-reader-windows` — rules, tests
   around the port, agent documents, HANDOFF. Not a fork of
   bcachefs-tools.
 - **Port branch**: `windows-user` in the gitignored `bcachefs-tools/`

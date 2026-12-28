@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-//! bcw, the winbcachefs image reader: `show-super`, `list`, `cat`, `export`,
+//! bcw, the bcachefs reader on the command line: `show-super`, `list`, `cat`, `export`,
 //! `check` and `subvolumes` on a bcachefs image file, read-only, through bcachefs's own
 //! `fs/`. Every failure is an error with a stable exit code
 //! (`bcw_core::error::Class`), never a panic of ours.
@@ -96,7 +96,7 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         Command::Version => write_out(
             out,
             format!(
-                "bcw {} (winbcachefs {}, bcachefs-tools {} with the winbcachefs patches)\n",
+                "bcw {} (bcachefs reader {}, bcachefs-tools {} with our patches)\n",
                 env!("CARGO_PKG_VERSION"),
                 option_env!("BCW_COMMIT").unwrap_or("commit unknown"),
                 upstream_short()

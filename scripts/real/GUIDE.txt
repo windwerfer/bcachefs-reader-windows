@@ -1,4 +1,4 @@
-winbcachefs: one test run on your Windows PC
+bcachefs reader: one test run on your Windows PC
 ============================================
 
 What it is for

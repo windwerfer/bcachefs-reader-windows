@@ -33,8 +33,8 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-API = "https://api.github.com/repos/windwerfer/winbcachefs"
-PULLS = "https://github.com/windwerfer/winbcachefs/pull/"
+API = "https://api.github.com/repos/windwerfer/bcachefs-reader-windows"
+PULLS = "https://github.com/windwerfer/bcachefs-reader-windows/pull/"
 TIMEOUT = 30  # seconds for one request
 PAGE = 100  # GitHub's largest page
 FINE = ("success", "skipped", "neutral")  # conclusions of a job that found nothing

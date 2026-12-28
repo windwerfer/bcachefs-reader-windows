@@ -185,13 +185,13 @@ The test that is run by hand on a real Windows PC ([real-windows-test](real-wind
 touches a device of the computer it runs on.
 
 ```sh
-scripts/real/kit.sh OUT [BUNDLE]          # OUT/winbcachefs-real-kit-COMMIT.zip; without BUNDLE one is made
+scripts/real/kit.sh OUT [BUNDLE]          # OUT/bcachefs-reader-real-kit-COMMIT.zip; without BUNDLE one is made
 scripts/real/manifest.sh --tree DIR M.tsv # the manifest of any directory (a generated tree)
 scripts/real/manifest.sh --bcw BCW IMG M.tsv   # of an image, read by bcw built for Linux
 scripts/winvm/kit-check.sh ZIP OUT IMG:PART:M.tsv...   # the kit in the VM from `clean`, IMG as USB disks
 scripts/real/harness/check.sh             # the kit's test-real.ps1 on Linux pwsh, bcw.exe under Wine (verify runs it)
 scripts/real/harness/run.sh KIT WORK ARGS # one test-real.ps1 run that way (PWSH=path of pwsh)
-scripts/real/run-kit.sh OUT BUNDLE        # the kit for one run: OUT/winbcachefs-run-kit-COMMIT.zip; BUNDLE with its hostile part
+scripts/real/run-kit.sh OUT BUNDLE        # the kit for one run: OUT/bcachefs-reader-run-kit-COMMIT.zip; BUNDLE with its hostile part
 scripts/heavy.sh scripts/real/harness/check-run-all.sh WORK BUNDLE   # that kit end to end under Wine, cut to two rows
 ```
 

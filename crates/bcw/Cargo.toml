@@ -1,15 +1,15 @@
-# The winbcachefs image reader. Not a member of the root workspace: it links
+# The bcachefs reader. Not a member of the root workspace: it links
 # bcachefs's fs/ from bcachefs-tools/, which exists only after
 # scripts/apply-patches.sh, so the root workspace (xtask, bcw-core) builds and
 # tests without it. Its logic that needs no filesystem is bcw-core's.
 [package]
 name = "bcw"
 version = "0.1.0"
-description = "winbcachefs image reader: show-super, list, cat, export and check on a bcachefs image file, read-only"
+description = "bcachefs reader: show-super, list, cat, export and check on a bcachefs image file, read-only"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-only"
-repository = "https://github.com/windwerfer/winbcachefs"
+repository = "https://github.com/windwerfer/bcachefs-reader-windows"
 publish = false
 
 [workspace]

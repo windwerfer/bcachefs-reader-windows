@@ -1,6 +1,6 @@
 # Contributing
 
-winbcachefs is a userspace port of [bcachefs-tools](https://github.com/koverstreet/bcachefs-tools) to
+bcachefs reader for Windows is a userspace port of [bcachefs-tools](https://github.com/koverstreet/bcachefs-tools) to
 Windows. The filesystem engine, `fs/`, is upstream's and is used as it is. We add an OS layer,
 `os/windows_user`, next to upstream's `os/linux_user`, and a small command-line reader, `crates/bcw`. The
 program is **read-only**; write support, a Windows kernel driver and a rewrite of `fs/` are not planned. What

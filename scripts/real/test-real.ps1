@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 <#
 .SYNOPSIS
-  winbcachefs on a real Windows PC: reads a bcachefs filesystem with bcw.exe, read-only, and compares it with
+  bcachefs reader on a real Windows PC: reads a bcachefs filesystem with bcw.exe, read-only, and compares it with
   the manifest made on Linux. Writes one result file to send back. Guide: docs/real-windows-test.md.
 
 .DESCRIPTION
@@ -472,7 +472,7 @@ if ($SelfTest) {
 $os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
 $version = Invoke-Bcw @('version')
-Say "winbcachefs real-Windows test, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+Say "bcachefs reader, real-Windows test, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
 Say "bcw.exe: $($Utf8.GetString($version.Out).Trim())"
 Say "Windows: $($os.Caption) $($os.Version) build $($os.BuildNumber), $($os.OSArchitecture)"
 Say "Machine: $($cs.Manufacturer) $($cs.Model); hypervisor present: $($cs.HypervisorPresent)"

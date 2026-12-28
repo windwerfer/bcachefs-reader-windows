@@ -7,7 +7,7 @@ exclude = ["crates/bcw", "crates/rcu-model", "bcachefs-tools"]
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-only"
-repository = "https://github.com/windwerfer/winbcachefs"
+repository = "https://github.com/windwerfer/bcachefs-reader-windows"
 
 # Our own Rust never panics and never uses unsafe (AGENTS.md §1.9).
 # The bcachefs-tools clone (scripts/apply-patches.sh) is its own workspace.

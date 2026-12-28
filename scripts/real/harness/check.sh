@@ -34,7 +34,7 @@ command -v wine >/dev/null || skip "units passed; no Wine for bcw.exe"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "$ROOT/scripts/real/kit.sh" "$work/kit" "$BUNDLE" >"$work/kit.log" 2>&1 || { tail -20 "$work/kit.log"; fail "kit.sh"; }
-zip=$(echo "$work"/kit/winbcachefs-real-kit-*.zip)
+zip=$(echo "$work"/kit/bcachefs-reader-real-kit-*.zip)
 
 # want NAME LOG PATTERN...: each pattern is a line of LOG
 want() {

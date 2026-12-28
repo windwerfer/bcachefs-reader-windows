@@ -4,7 +4,7 @@
 # release, as scripts/winvm/corpus.sh builds it, with this commit in its version), test-real.ps1, five
 # self-test filesystems with their manifests, the Linux manifest script, the guide, the licence, SHA256SUMS.
 # usage: scripts/real/kit.sh [--manifests DIR] OUT [BUNDLE]
-#   OUT     a directory; the kit goes to OUT/winbcachefs-real-kit-COMMIT.zip (and .sha256 beside it)
+#   OUT     a directory; the kit goes to OUT/bcachefs-reader-real-kit-COMMIT.zip (and .sha256 beside it)
 #   BUNDLE  a corpus bundle (scripts/port-tests.sh bundle) for the self-test images; without one a bundle is
 #           made with the Linux oracle ($BCW_ORACLE, as scripts/verify.sh has it)
 #   DIR     what scripts/realdev.sh prepare-nvme wrote (manifests, README.txt), into the kit's nvme\
@@ -50,7 +50,7 @@ done
 
 (cd "$ROOT/crates/bcw" && BCW_COMMIT=$commit cargo build --locked --release --target "$WINDOWS")
 
-kit=$work/winbcachefs-real-kit-$commit
+kit=$work/bcachefs-reader-real-kit-$commit
 mkdir -p "$kit/selftest" "$kit/linux"
 cp "$EXE" "$ROOT/scripts/real/test-real.ps1" "$ROOT/scripts/real/README.txt" "$ROOT/LICENSE" \
   "$ROOT/docs/real-windows-test.md" "$kit/"

@@ -27,7 +27,7 @@ ci = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ci)
 
 NOW = datetime.datetime(2026, 12, 22, 12, 0, tzinfo=datetime.UTC)
-LINK = "https://github.com/windwerfer/winbcachefs/actions/runs/"
+LINK = "https://github.com/windwerfer/bcachefs-reader-windows/actions/runs/"
 FILES = {
     ".github/workflows/ci.yml": "name: CI\non:\n  push:\n",
     ".github/workflows/canary.yml": "on:\n  schedule:\n    - cron: '23 3 * * *'\n",
@@ -215,7 +215,7 @@ class Found(CiFindings):
             {"number": 5, "title": "Bump serde", "user": {"login": "dependabot[bot]"}},
             {"number": 6, "title": "Other", "user": {"login": "someone"}}]
         [line] = self.lines(1, "FINDING")
-        self.assertIn("Bump serde; https://github.com/windwerfer/winbcachefs/pull/5", line)
+        self.assertIn("Bump serde; https://github.com/windwerfer/bcachefs-reader-windows/pull/5", line)
 
     def test_dependabot_run(self):
         name = "actions in / - Update #"

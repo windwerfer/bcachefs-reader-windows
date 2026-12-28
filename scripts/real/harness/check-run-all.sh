@@ -78,7 +78,7 @@ step "build the kit"
 tail -1 "$work/build.log"
 python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$work"/zip/*.zip "$work"
 pristine=$work/pristine
-mv "$work"/winbcachefs-run-kit-* "$pristine"
+mv "$work"/bcachefs-reader-run-kit-* "$pristine"
 (cd "$pristine" && sha256sum --quiet -c FILES.txt) || fail "FILES.txt is not the list of its files"
 python3 -I "$H/part.py" rows "$pristine" "${ROWS[@]}"
 

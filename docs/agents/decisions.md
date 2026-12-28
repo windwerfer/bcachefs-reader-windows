@@ -784,3 +784,10 @@ in it, neither for speed nor because `bcw.exe` is held back. Reason: it is not t
 On the owner's decision (Thomas, 2026-12-28). In public we call the project "experimental, alpha", with a sentence on what is tested and what is not, at the top of the
 README: neither more assertive than we should be, nor as if nobody knew whether it works. Beta needs, besides W9 to W13 on a real Windows PC (the drive in Explorer among
 them), a few users who already test it. Adds to the entry of 2026-12-16 on what alpha and beta mean.
+
+## 2026-12-28 (adopted, owner): the name "bcachefs reader"
+
+On the owner's decision (Thomas, 2026-12-28). The program is called "bcachefs reader", without the system's name in it, as on Android: whoever searches for bcachefs and
+reader finds it. The repository is `windwerfer/bcachefs-reader-windows` (before: `winbcachefs`; the owner renamed it on GitHub the same day). The command stays
+`bcw`. The README says at its top that this is no official part of bcachefs and that problems are reported here. No new repository may take the old name, or
+GitHub stops forwarding it. SonarCloud's project key, folders on our computers, older entries and `patches/` keep `winbcachefs`.
