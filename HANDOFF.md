@@ -14,14 +14,13 @@ Current state only, at most 60 lines, rewritten by the manager. History is in gi
 - Two reports to upstream wait for an answer, issues 1316 and 1327 of bcachefs-tools. Only the owner writes there.
 
 ## In work
-No worker runs. The owner's second PC (real Windows, Claude session `dell-windy` by Remote Control) times how fast many small files are written, with Defender on
-(`speed.ps1`, `../bcachefs-shared/defender-speed`; backlog section 2b); it sends `speed-result.txt` in a message. Files go over the exchange server (`../bcachefs-shared/file-exchange.md`, B).
+No worker runs. The owner's second PC (real Windows, Claude session `dell-windy` by Remote Control) is free for tests. Files go over the exchange server
+(`../bcachefs-shared/file-exchange.md`, B).
 
 ## Exact next step
-1. Read the timing. If `bcw export` is hardly slower than Windows' own tools there, leave it; if it is, try `bcw.exe` in `C:\Program Files` and an export without the rename.
-2. `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops (decision of 2026-12-27).
-3. Backlog section 2: `--rescue --ignore-checksums`, a taken name refused by `hard_link`, a bound on memory; a progress display.
-4. The patch series on upstream's newest code (backlog, section 0).
+1. `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops (decision of 2026-12-27).
+2. Backlog section 2: `--rescue --ignore-checksums`, a taken name refused by `hard_link`, a bound on memory; a progress display.
+3. The patch series on upstream's newest code (backlog, section 0).
 
 ## Open questions to the owner
 1. Not urgent: which drive replaces the retired first test drive as the correctness drive?

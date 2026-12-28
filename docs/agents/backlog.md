@@ -58,7 +58,9 @@ Windows 3.6 to 3.8 s, `bcw export` 14 to 15 s, whether Defender had seen the con
   earlier test of it was too noisy to tell.
 - Several files at once gained nothing with 2 processors.
 
-First again on a real PC with more processors: if it hardly shows there, leave it. Telling users to make an exception in Defender is no solution.
+**On a real PC** (2026-12-28, i7-4790, 4 cores, Defender on, idle, two runs each): `bcw export` 4.0 and 4.5 s, `tar.exe` 1.0 and 1.2 s, its copy elsewhere 2.3 to 2.6 s, robocopy 1.4 to 1.9 s, the test
+program 1.7 to 4.0 s, whichever way it writes; its renames alone 1.3 to 2.0 s; several files at once 2.1 to 3.1 s. So still some four times `tar`, but 2 ms a file: left as it is for now
+(the manager, 2026-12-28), after what is in section 2. Then first: an export without the rename for small files, and `C:\Program Files`. Telling users to make an exception in Defender is no solution.
 
 ## 3. Small and independent
 
