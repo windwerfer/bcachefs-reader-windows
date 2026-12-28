@@ -800,3 +800,9 @@ If one hits Windows users really hard, we first look for a way not to trigger it
 work would grow without end, and repairing bcachefs is out of scope. Our own code (`crates/`, `os/windows_user/`) still answers a hostile image with an error. Supersedes
 "a crash it finds is fixed with a regression test" (2026-12-22) for the engine.
 The fixes for damaged disks already in `patches/` stay until the next move of the pin; what happens to them then is in the [backlog](backlog.md), section 0.
+
+## 2026-12-29 (adopted, owner): the measure is Linux
+
+On the owner's decision (Thomas, 2026-12-29). bcachefs as upstream writes it is the right one, and the reader behaves as it does on Linux: we do not make a better bcachefs. A
+fault that only our combination of Windows, glue and program has is patched, if upstream does not want to fix it, so that it behaves as on Linux. A fault that Linux has too is told
+upstream. A fix that is already written may stay if it changes little code and people can really meet the fault: of those for damaged disks that is patch 0014; 0010 is still open. Makes the entry of 2026-12-28 more exact.

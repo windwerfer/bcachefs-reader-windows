@@ -21,9 +21,9 @@ A trial first: what does not apply, and what it takes ([how](upstream-update.md)
 one hunk of five fails on upstream `testing` too; the report on E2 needs a version that applies there. Moving the pin needs the owner. The canary
 may need a second set of patches for master if the pin stays.
 
-**Fewer patches** ([decision](decisions.md), 2026-12-28): 0001 to 0004 and those for Windows stay. 0005 to 0014 are for damaged disks and faults that Linux has too: with the move of the
-pin each is dropped, unless the owner wants to keep it. To put to them: 0010 (a damaged root made all folders look empty, without a word) and 0014 (a disk unplugged while it was
-written did not open). The hostile run was passed for alpha with these patches in: what it asks for after that is the owner's decision too.
+**Fewer patches** ([decisions](decisions.md), 2026-12-28 and 2026-12-29): 0001 to 0004 and those for Windows stay. 0005 to 0014 are for damaged disks and faults that Linux has too:
+they are dropped with the move of the pin, but for 0014 (a disk unplugged while it was written), one changed line, which is written again for the new code and goes when upstream has a fix.
+Of 0010 (a damaged root) the owner decides then: 46 lines in `fs/init/recovery.rs` and a helper of 9 from 0007; damage of its kind with a right checksum is unlikely. The hostile run was passed for alpha with them in: what it asks for after that is the owner's decision.
 
 ## 0b. One message when the engine crashes
 
