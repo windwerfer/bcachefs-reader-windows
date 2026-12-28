@@ -2,7 +2,7 @@
 
 **Stage: alpha** (2026-12-28) · a read-only reader (`bcw.exe`) shows, lists, reads, checks and exports bcachefs image files on a real Windows PC, damaged ones included: W1 to W8 passed there ([results](docs/real-windows-results.md)). No mount yet, and no release
 
-> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-28 · **Change:** major (alpha: W1, W5 and W7 passed on a real Windows PC; beta also needs a few users) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
+> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-28 · **Change:** minor (names that Windows cannot hold are exported; before that: alpha: W1, W5 and W7 passed on a real Windows PC; beta also needs a few users) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
 
 One-page summary of how close winbcachefs is to "a Windows user can read a bcachefs filesystem". It
 is a summary: the ranked work list is [gaps](docs/gaps.md), the measured checklists are the
@@ -66,7 +66,7 @@ row is `partly` at most, ready for the real test.
 
 ## Current focus
 
-Alpha is reached. First what makes an export good to use: names that Windows cannot hold ([G8](docs/gaps.md#g8-windows-semantics)), the speed with many small files,
+Alpha is reached. Names that Windows cannot hold are done ([G8](docs/gaps.md#g8-windows-semantics)). Next what else makes an export good to use: the speed with many small files,
 progress. Then the read-only mount
 ([G9](docs/gaps.md#g9-read-only-winfsp-mount-and-its-licence)). The work queue, in order:
 [docs/agents/backlog.md](docs/agents/backlog.md).

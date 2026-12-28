@@ -18,7 +18,7 @@ No worker runs. The owner's second PC (real Windows, Claude session `dell-windy`
 (`../bcachefs-shared/file-exchange.md`, B).
 
 ## Exact next step
-1. `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops (decision of 2026-12-27).
+1. Done on 2026-12-28: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops (decision of 2026-12-27).
 2. Backlog section 2: `--rescue --ignore-checksums`, a taken name refused by `hard_link`, a bound on memory; a progress display.
 3. The patch series on upstream's newest code (backlog, section 0).
 

@@ -47,7 +47,7 @@ The rules: [decisions](decisions.md), 2026-12-23. In this order:
 
 Done on 2026-12-28 ([results](../real-windows-results.md)); W1, W5 and W7 are closed. The [plan](plan-alpha-kit.md) can be deleted, with the links to it.
 
-The first change after the kit: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops ([decision](decisions.md), 2026-12-27; [G8](../gaps.md#g8-windows-semantics)).
+Done on 2026-12-28, the first change after the kit: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops ([decision](decisions.md), 2026-12-27; [G8](../gaps.md#g8-windows-semantics)).
 
 **`export` of many small files is slow on Windows.** In the VM on 2026-12-27 (2 processors, Defender on, the computer otherwise idle), 2,000 small files, two runs each: `tar.exe` of
 Windows 3.6 to 3.8 s, `bcw export` 14 to 15 s, whether Defender had seen the content or not. No measurement for [performance](../performance.md). What it is:
