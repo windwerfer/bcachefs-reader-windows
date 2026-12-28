@@ -15,7 +15,8 @@ pub enum Problem {
     ReservedChar(char),
     /// A trailing dot or space, which Windows strips.
     TrailingDotOrSpace,
-    /// A device name: CON, PRN, AUX, NUL, COM1-9, LPT1-9, with any extension.
+    /// A device name: CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM1-9, LPT1-9, with any
+    /// extension.
     DeviceName,
     /// More than 255 UTF-16 code units.
     TooLong,
@@ -43,7 +44,7 @@ impl fmt::Display for Problem {
     }
 }
 
-const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
 
 fn is_device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
@@ -280,6 +281,8 @@ mod tests {
             "Ünïcødé",
             "icon.d",
             "CONSOLE",
+            "CONIN",
+            "CONOUT$1",
             "COM10",
             "a b",
             ".hidden",
@@ -314,6 +317,8 @@ mod tests {
             "LPT9.tar.gz",
             "AUX .x",
             "COM¹",
+            "CONIN$",
+            "conout$ .tar.gz",
         ] {
             assert_eq!(problem(d.as_bytes()), Some(Problem::DeviceName), "{d}");
         }
