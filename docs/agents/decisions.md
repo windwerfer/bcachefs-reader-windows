@@ -778,3 +778,9 @@ settles it for the mount when that contract is reviewed.
 
 On the owner's decision (Thomas, 2026-12-27). No text, message or installer of ours asks a user to switch Defender or another virus scanner off or to make an exception
 in it, neither for speed nor because `bcw.exe` is held back. Reason: it is not trustworthy. What is slow or blocked is solved on our side, or said as it is.
+
+## 2026-12-28 (adopted, owner): "experimental, alpha", and what beta needs
+
+On the owner's decision (Thomas, 2026-12-28). In public we call the project "experimental, alpha", with a sentence on what is tested and what is not, at the top of the
+README: neither more assertive than we should be, nor as if nobody knew whether it works. Beta needs, besides W9 to W13 on a real Windows PC (the drive in Explorer among
+them), a few users who already test it. Adds to the entry of 2026-12-16 on what alpha and beta mean.

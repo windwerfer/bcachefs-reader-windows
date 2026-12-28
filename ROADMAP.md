@@ -2,7 +2,7 @@
 
 **Stage: alpha** (2026-12-28) · a read-only reader (`bcw.exe`) shows, lists, reads, checks and exports bcachefs image files on a real Windows PC, damaged ones included: W1 to W8 passed there ([results](docs/real-windows-results.md)). No mount yet, and no release
 
-> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-28 · **Change:** major (alpha: W1, W5 and W7 passed on a real Windows PC) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
+> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-28 · **Change:** major (alpha: W1, W5 and W7 passed on a real Windows PC; beta also needs a few users) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
 
 One-page summary of how close winbcachefs is to "a Windows user can read a bcachefs filesystem". It
 is a summary: the ranked work list is [gaps](docs/gaps.md), the measured checklists are the
@@ -59,7 +59,8 @@ Any **no** keeps the project at the lower stage.
 | W13 Read a real USB device, read-only | beta | partly | real Windows PC (docs/real-windows-results.md, kit 2f200a4, 2026-12-16): bcw.exe read SD-card partitions 2, 3 and 4 raw (`\\.\Harddisk1PartitionN`) through a Generic- SD/MMC USB reader, 512-byte sectors; afterwards, on Linux, the sha256 of the first and the last GiB of each equal what scripts/realdev.sh recorded on 2026-12-13 (owner, 2026-12-16: partial); the rest of those partitions not hashed, 4096-byte sectors (the NVMe drive) not yet. Wine: SD-card partitions through the Linux block device, equal to the oracle and unchanged (2026-12-13, scripts/realdev.sh run). Windows 11 VM (2026-12-16): a whole USB disk and a GPT partition read raw, equal to Linux (PORT-3-2) |
 <!-- end of the generated stage gates -->
 
-**Alpha** = W1–W8 tested on a real Windows PC. **Beta** = alpha plus W9–W13 on a real Windows PC. Wine and the
+**Alpha** = W1–W8 tested on a real Windows PC. **Beta** = alpha plus W9–W13 on a real Windows PC, and a few
+users who have tried it on disks of their own (owner, 2026-12-28). Until then we call it "experimental, alpha". Wine and the
 Windows 11 VM never make a row alpha or beta (owner, 2026-12-16, [decisions](docs/agents/decisions.md)): there a
 row is `partly` at most, ready for the real test.
 

@@ -10,7 +10,11 @@
   <a href="https://github.com/windwerfer/winbcachefs/security/code-scanning"><img alt="CodeQL" src="https://github.com/windwerfer/winbcachefs/actions/workflows/codeql.yml/badge.svg?branch=main&style=flat-square"></a>
 </p>
 
-A read-only reader for [bcachefs](https://bcachefs.org) filesystems, for Windows. **Experimental.**
+A read-only reader for [bcachefs](https://bcachefs.org) filesystems, for Windows.
+
+> **Experimental, alpha.** Reading and copying files works in our tests on two real Windows PCs, with 640
+> deliberately damaged images on one of them. It never writes to the bcachefs disk. It has hardly been used on
+> real disks yet, so don't let it be your only way to get at important files.
 
 winbcachefs is a **userspace port of upstream
 [bcachefs-tools](https://github.com/koverstreet/bcachefs-tools) to Windows**.
@@ -25,12 +29,12 @@ filesystem it reads.
 
 ## Status
 
-**Tested mostly under Wine on Linux, against the Linux tools: 20 test images
-(`scripts/verify.sh 1`), and partitions of one SD card. On one real Windows 11 PC
-(2026-12-21, commit ff671ea): the kit's self-test passed 33 of 33 checks and the
-bundle of 9 test images 561 of 561 ([results](docs/real-windows-results.md)).**
+**Each change to the reader is tested under Wine on Linux, against the Linux tools: 20 test images
+(`scripts/verify.sh 1`). It also ran on two real Windows 11 PCs; the last run (2026-12-28, commit d289479,
+on one of them) passed the self-test, 33 of 33, all 706 checks of 16 test images, and 640 of 640
+damaged images without a crash, a hang or a wrong answer ([results](docs/real-windows-results.md)).**
 
-Works under Wine, each with its evidence in the [scorecard](docs/scorecard.md):
+Works under Wine, and most of it on a real Windows PC too, each with its evidence in the [scorecard](docs/scorecard.md):
 
 | What | Scorecard rows |
 |---|---|
@@ -45,7 +49,7 @@ Not there yet: a read-only mount (a drive letter in Explorer), hardlinks and
 extended attributes. Disks on real Windows (`\\.\` paths) are read, but on a
 real PC only one SD card in a USB reader so far
 ([W13](docs/scorecard.md#stage-gates-roadmapmd)). The plan, with the gates that must pass before this project
-may call itself alpha or beta, is [ROADMAP.md](ROADMAP.md); the ranked list of what
+may call itself beta, is [ROADMAP.md](ROADMAP.md); the ranked list of what
 is missing is [docs/gaps.md](docs/gaps.md).
 
 ## Is it safe for my data?
@@ -57,7 +61,7 @@ The reader opens everything read-only. The evidence, almost all of it from Linux
   ([results](scorecard/corpus-results.toml));
 - on the SD card, the kernel's write counters and the hashes of the first and last
   GiB of each partition did not change ([results](scorecard/realdev-results.toml));
-- on the real Windows PC, the 9 bundle images had the same hash after the reads, and
+- on a real Windows PC, the 16 bundle images had the same hash after the reads, and
   the SD card read there on 2026-12-16 had the same hashes of its first and last GiB
   afterwards ([results](docs/real-windows-results.md)).
 
