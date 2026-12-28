@@ -8,6 +8,12 @@ shortfall, queued or not, is in [gaps](../gaps.md).
 The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks; before it only the small 0b. First a plan: what WinFsp needs from
 `bcw-core`, the windows-semantics contract for the owner to settle, and how it is tested (it cannot run under Wine). Beta needs it.
 
+## 0c. Files that cannot be verified are copied
+
+After 0b, before the drive ([decision](decisions.md), 2026-12-29). `export` copies a file that reads well, but whose part of the index is damaged, under its own name; one line at the end says how
+many, a list names them apart from the damaged ones, exit 6. `--rescue` is then for damaged files only, and `NAME.unverified` goes. `check` counts them in the same words. Changes `judge.rs`, `ending.rs`, `report.rs`, the help, the
+corpus checks and the [test-images contract](../contracts/test-images.md). In the same go, a list for the owner of all that `bcw` says beyond Linux.
+
 ## 0a. A check against encoded files
 
 `cargo xtask verify` should refuse encoded or binary files, `GIT binary patch` in `patches/` included, that are not on a

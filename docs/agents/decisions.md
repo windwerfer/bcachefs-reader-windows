@@ -806,3 +806,9 @@ The fixes for damaged disks already in `patches/` stay until the next move of th
 On the owner's decision (Thomas, 2026-12-29). bcachefs as upstream writes it is the right one, and the reader behaves as it does on Linux: we do not make a better bcachefs. A
 fault that only our combination of Windows, glue and program has is patched, if upstream does not want to fix it, so that it behaves as on Linux. A fault that Linux has too is told
 upstream. A fix that is already written may stay if it changes little code and people can really meet the fault: of those for damaged disks that is patch 0014; 0010 is still open. Makes the entry of 2026-12-28 more exact.
+
+## 2026-12-29 (adopted, owner): files that cannot be verified are copied, and how we speak
+
+On the owner's decision (Thomas, 2026-12-29), for all three readers. A file that reads well, but whose part of the index is damaged, is copied under its own name, and it is said once at the end, with a
+list, and exit 6. A damaged file stays left out and named. The price is known: such a file can be wrong, and nobody is told which. Replaces, for these files, the strict rule of 2026-12-23. Holds once it is built.
+A message says what happened, not what we suspect, and what the user can do; it does not blame bcachefs, and says so if the fault can be ours. Only after a crash of the engine a "may" is right.
