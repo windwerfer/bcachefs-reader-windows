@@ -1,7 +1,7 @@
 # Plan: the drive in Explorer
 
 Of 2026-12-29, for [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence). The owner wants it next ([backlog](backlog.md), section 00). First a trial that shows whether the way works and how fast it is; only
-then the finished drive.
+then the finished drive. **Part 1 is done** (2026-12-29); part 2 waits for the owner's word.
 
 ## What a user gets at the end
 
@@ -30,19 +30,24 @@ What is left out on purpose: the engine in a process of its own, names that Wind
 
 **Stop after it and show the owner,** with the numbers and a new estimate.
 
+**Result, 2026-12-29:** all five points hold, in the VM (`scripts/winvm/mount.sh`, 36 PASS); speeds and what is left out are in [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence). A review found eleven faults, all fixed but for a line in AGENTS.md that waits for the owner.
+Not tried: a real PC, log-off and shutdown, WinFsp removed while the drive is there, an engine that hangs.
+
 ## Part 2, the finished drive
 
-In this order, each its own brief; the order may change after the trial.
+In this order, changed after the trial; each its own brief.
 
 1. **The engine in a process of its own,** one for each disk: a crash or a hang leaves the drive with an error, not Explorer without an answer. What was asked at a crash is not asked again by itself; "stop" always works; the rules are the
    same for all three readers.
-2. **Names:** as `export`, lookalikes for forbidden characters ([decision](decisions.md), 2026-12-29); equal names get a number. The drive cannot know where Explorer copies to, and need not.
-3. Symlinks as Windows links (same decision; what Explorer does when it copies one is to be tried), times, attributes, snapshots, folders with 100,000 entries, several questions at once.
-4. **Real disks,** which need an administrator's rights, encrypted ones, and several together. The Dell, if the owner makes partitions there.
-5. **A log:** the Windows Event Log, as Linux writes to the kernel's and NTFS to the system's (the owner, 2026-12-29). In it: damage, files that could not be read, with their names, a crash, the drive opened and closed; not the same error
-   again and again. WinFsp has a function for it (`FspEventLog`); to be tried whether it needs no registration of ours, and under whose name the entries stand. The commands go on writing to the terminal and their lists.
-6. How somebody without a command line starts and ends it: a small window or a symbol beside the clock, with "stop".
+2. **Real disks,** which need an administrator's rights, encrypted ones, and several together. A drive made with these rights is not seen by the normal Explorer; the mount point `\\.\X:` showed it to both in a first try in the VM. The Dell, if
+   the owner makes partitions there.
+3. **Names:** as `export`, lookalikes for forbidden characters ([decision](decisions.md), 2026-12-29); equal names get a number. The drive cannot know where Explorer copies to, and need not. Symlinks as Windows links (same
+   decision; what Explorer does when it copies one is to be tried).
+4. Several questions at once, snapshots, large folders: two of more than 200,000 names used in turn still drive each other out of the memory.
+5. How somebody without a command line starts and ends it: a small window or a symbol beside the clock, with "stop". With it **a log:** the Windows Event Log, as Linux writes to the kernel's and NTFS to the system's (the owner,
+   2026-12-29). In it: damage, files that could not be read, with their names, a crash, the drive opened and closed; not the same error again and again. WinFsp's `FspEventLog` works for an ordinary user and needs no registration
+   (tried in the VM): Application log, source "WinFsp", the text begins with our name. The commands go on writing to the terminal and their lists.
 
-## Open, for the owner, after the trial
+## Open, for the owner
 
-- whether part 2 begins with 1 or with 2.
+- whether part 2 begins now, with 1 and 2.

@@ -5,7 +5,7 @@ shortfall, queued or not, is in [gaps](../gaps.md).
 
 ## 00. Next: the drive in Explorer
 
-The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks. The plan: [plan-mount](plan-mount.md), a trial first. Beta needs it.
+The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks. The plan: [plan-mount](plan-mount.md). The trial is done and merged (2026-12-29); part 2 waits for the owner's word. Beta needs it.
 
 ## 0d. Shorter messages, and no output limit
 
