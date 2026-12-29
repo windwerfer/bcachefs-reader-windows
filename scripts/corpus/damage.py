@@ -21,9 +21,10 @@ CSUM, MAGIC, SEQ, FLAGS, U64S, LAST_SEQ, START = 0, 16, 24, 36, 40, 48, 56
 NO_FLUSH = 1 << 5
 SET_U64S, SET_KEYS = 22, 24  # in a set of keys: how long they are; the first one, which starts with its size
 SECTORS_DIRTY = 1 << 6  # an inode's flag: its count of sectors is not to be believed
-INODES, DIRENTS, DT_REG = 1, 2, 8  # btrees; a dirent's type, which its inode number is before and its name after
+EXTENTS, INODES, DIRENTS, DT_REG = 0, 1, 2, 8  # btrees; a dirent's type, which its inode number is before and its name after
 UNSEEN = (10, 11, 12, 13, 20)  # btrees for writing only: lru, freespace, need_discard, backpointers, accounting
 KEY_TYPE, KEY_OFFSET, KEY_VALUE, DIRENT = 2, 24, 40, 10  # in an unpacked key; the type of a dirent's
+PTR_GENERATION = 7  # in a pointer to data: of which use of the bucket it is
 PTR_WRITTEN = 16  # in a pointer to a node: how many of its sectors are
 MIN_KEY, MAX_KEY = 32, 52  # of a node: snapshot, offset and inode number, 4, 8 and 8 bytes
 KEYS, ROOT, LOG = 0, 1, 9  # types of a journal entry's items, and of the clean field's
@@ -159,6 +160,24 @@ def extents(listing, size):
     if len(found) != 1:
         raise ValueError("%d files end where one of %d bytes does" % (len(found), size))
     return found[0]
+
+
+def point_astray(image, extent):
+    """The pointer of @extent made one to an older use of its bucket, as if that had been given to other data since, the
+    checksums of its sets of keys made again; in how many places."""
+    old, changed = struct.pack("<Q", 1 | extent.at // 512 << 4), 0
+    for node in nodes(image, EXTENTS):
+        for at in key_sets(image, node):
+            csum, end, right = key_checksum(image, node, at)
+            if not right:
+                raise ValueError("keys at %d: not a right crc32c checksum" % at)
+            found = image.find(old, at + SET_KEYS, end)
+            while found >= 0:
+                image[found + PTR_GENERATION] = 255
+                changed += 1
+                found = image.find(old, found + 8, end)
+            struct.pack_into("<I", image, csum, crc32c(image[csum + 16:end]))
+    return changed
 
 
 def break_later_leaves(image, number, field=CSUM):

@@ -258,6 +258,31 @@ fn inconsistency(fs: &Fs) -> bool {
         .any(|f| fs.flags.get(f))
 }
 
+/// The flags of an error that `fs/` sets, before and after something was read.
+pub struct Faults {
+    error: bool,
+    others: [bool; 3],
+}
+
+impl Faults {
+    pub fn of(fs: &Fs) -> Faults {
+        let others = [
+            FsFlag::errors_not_fixed,
+            FsFlag::topology_error,
+            FsFlag::emergency_ro,
+        ];
+        Faults {
+            error: fs.flags.get(FsFlag::error),
+            others: others.map(|f| fs.flags.get(f)),
+        }
+    }
+
+    /// Whether since @before nothing was met but an inconsistency that sets no other flag.
+    pub fn only_error_since(&self, before: &Faults) -> bool {
+        self.error && !before.error && self.others == before.others
+    }
+}
+
 /// How many devices of @fs were given, and how many it has.
 pub fn devices_given(fs: &Fs) -> (usize, usize) {
     (fs.online_members().count(), fs.members().count())
@@ -647,6 +672,23 @@ mod tests {
             unverified: Cell::new(0),
             checksums: Cell::new(3),
             extents_gone: Cell::new(false),
+        }
+    }
+
+    #[test]
+    fn an_inconsistency_is_tied_to_a_read_only_if_that_met_nothing_else() {
+        let flags = |error, other| Faults {
+            error,
+            others: [false, other, false],
+        };
+        for (before, after, only) in [
+            (flags(false, false), flags(true, false), true),
+            (flags(false, true), flags(true, true), true),
+            (flags(false, false), flags(false, false), false),
+            (flags(true, false), flags(true, false), false),
+            (flags(false, false), flags(true, true), false),
+        ] {
+            assert_eq!(after.only_error_since(&before), only);
         }
     }
 

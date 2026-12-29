@@ -416,3 +416,6 @@ Entry shape:
 - 2026-12-29, session mount: an entry of the drive that is damaged (no inode, two kinds, a size that cannot be) is listed with the kind its folder gives it, size 0 and no times, and opening it is a disk error.
   Reason: left out, a copy of the folder would end well without it; ending the list with an error would hide the good entries after it. Tried in the VM: Explorer's copy stops at it with a window that
   names it (error 0x8007045D), and `robocopy` ends with exit code 9.
+- 2026-12-29, session short: a pointer of a file to a place that was given to other data since, or that its device does not have, is that file's damage alone. `fs/` sets its flag `error` for it, which put every file read later in doubt;
+  `bcw` takes the flag back if it was not set before the read, no other flag of an error was set with it, and an extent of just that range does point astray. Reason: the flag then says nothing of other files, and while it is set a later
+  inconsistency would go unseen. In every other case it stays and no later file is vouched for. The corpus check `astray` failed before.

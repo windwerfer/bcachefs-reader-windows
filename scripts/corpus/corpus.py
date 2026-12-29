@@ -1630,6 +1630,31 @@ def check_counts(t, img, p, scratch):
     return good
 
 
+def check_astray(t, img, p, scratch):
+    """A copy of the image @img of v1.40-plain in which an extent of BIG points to data that is no longer its own. The engine
+    calls that an inconsistency of the filesystem, but it is that of one file: only BIG is damaged, and every other file was
+    checked, those read after it too."""
+    copy = os.path.join(scratch, "astray.img")
+    base = p.native(EXPORT, [img], out=os.path.join(scratch, "base"))
+    text = p.native(["cat", IMGS, BIG.decode()], [img]).stdout
+    extents = damage.extents(p.oracle(["list", "-b", "extents", IMGS], [img]).stdout, len(text))
+    with open(img, "rb") as f:
+        data = bytearray(f.read())
+    changed, rest, good = damage.point_astray(data, extents[1]), {f: s for f, s in base.files.items() if f != BIG}, True
+    with open(copy, "wb") as f:
+        f.write(data)
+    part = bytearray(text)
+    part[extents[1].start:extents[1].end] = bytes(min(extents[1].end, len(text)) - extents[1].start)
+    for args, want in ((EXPORT, rest), (RESCUE, {**rest, BIG + b".incomplete": sha(part)})):
+        for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+            good &= t.check(changed == 1 and a.returncode == Exit.READ and a.files == {**want, SKIPPED: list_of(a)} and named(a, BIG)
+                            and not unchecked_files(a) and INDEX_DAMAGED not in a.stderr,
+                            "astray: %s: %s: exit %d, want %d and only %r damaged; %d pointers changed: %s"
+                            % (asked(args), who, a.returncode, Exit.READ, BIG, changed, a.stderr[-300:]))
+    print("%-14s %s" % ("astray", ok(good)))
+    return good
+
+
 EARLY = b"big/entry-00000-"
 
 
@@ -2152,7 +2177,7 @@ def check_losses(t, built, p, work, fixture=None):
         return lambda t, img, p, scratch: check(t, p, scratch)
     checks = [(DAMAGED_BASE, check_lost), (DAMAGED_BASE, check_rescue), (DAMAGED_BASE, check_unreached),
               *((row, functools.partial(check_parts, row=row)) for row in PARTS),
-              ("v1.40-plain", check_counts), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
+              ("v1.40-plain", check_counts), ("v1.40-plain", check_astray), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
               ("unclean", check_journal),
               ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("v1.40-plain", own(check_links)),
               ("multi-2dev", own(check_one_disk)),

@@ -4,7 +4,7 @@
 //! upstream's `list` and `fusemount` open one. Names are bytes throughout.
 
 use crate::damage::{
-    Damage, Watch, devices_given, leads_to_files, missing_devices, without_a_device,
+    Damage, Faults, Watch, devices_given, leads_to_files, missing_devices, without_a_device,
 };
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
 use crate::left::never_used;
@@ -18,15 +18,16 @@ use bcachefs_kernel::c;
 use bcachefs_kernel::data::reflink_format::ReflinkP;
 use bcachefs_kernel::data::{
     extents::{Allocation, BkeyVExtents, ReadFlags},
+    extents_format::ExtentPtr,
     ptrs::{BkeyVPtrs, Ptrs},
     read::{self, Rbio},
 };
 use bcachefs_kernel::errcode::BchError;
 use bcachefs_kernel::format::{Bpos, Btree, DegradedAction, ErrorAction};
-use bcachefs_kernel::fs::{Fs, OpenFs};
+use bcachefs_kernel::fs::{Fs, FsFlag, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{BioBox, BioSubmit, Buffer, io_buf};
-use bcachefs_kernel::os::rcu::GraceDomain;
+use bcachefs_kernel::os::rcu::{self, GraceDomain};
 use bcachefs_kernel::os::workqueue::Queue;
 use bcachefs_kernel::posix::dirent_format::DirentTarget;
 use bcachefs_kernel::posix::inode::{self, InodeUnpacked};
@@ -275,23 +276,15 @@ impl Image {
         self.fs().block_bytes().max(512)
     }
 
-    /// Where the extents of @range of file @inum start and end, and every block
-    /// of those that `fs/` reads in parts, to @cuts.
-    fn extent_ends(
+    /// The extents of @range of file @inum, and the shared ones they point to, given to
+    /// @each with where in the file they are.
+    fn extents_in(
         &self,
         inum: SubvolInum,
         range: &Range<u64>,
-        cuts: &mut Vec<u64>,
+        each: &mut dyn FnMut(BkeySC<'_>, Range<u64>),
     ) -> std::result::Result<(), BchError> {
-        let (fs, block) = (self.fs(), self.block());
-        let mut add = |k: BkeySC<'_>, at: Range<u64>| {
-            cuts.extend([at.start, at.end]);
-            let in_parts = |k: BkeySC<'_, Ptrs>| k.ptrs_decoded(fs).any(|d| !d.p.crc.is_encoded());
-            if k.arm::<Ptrs>().is_some_and(in_parts) {
-                cuts.extend(at.step_by(block as usize));
-            }
-        };
-        let trans = bcachefs_kernel::btree_trans!(fs);
+        let trans = bcachefs_kernel::btree_trans!(self.fs());
         let (first, end) = (range.start >> 9, range.end.div_ceil(512));
         let mut shared = Vec::new();
         let mut iter = BtreeIter::new(
@@ -311,7 +304,7 @@ impl Image {
                 if let Some(p) = k.arm::<ReflinkP>() {
                     shared.push((at.start, p.v().idx(), u64::from(k.k.size)));
                 }
-                add(k, at);
+                each(k, at);
                 Ok(())
             },
         )?;
@@ -322,11 +315,46 @@ impl Image {
             let end = idx.saturating_add(size);
             iter.for_each_max(&trans, pos(0, end), |_, _, k| {
                 let at = |sector: u64| start + ((sector.clamp(idx, end) - idx) << 9);
-                add(k, at(k.k.start_offset())..at(k.k.p.offset));
+                each(k, at(k.k.start_offset())..at(k.k.p.offset));
                 Ok(())
             })?;
         }
         Ok(())
+    }
+
+    /// Where the extents of @range of file @inum start and end, and every block
+    /// of those that `fs/` reads in parts.
+    fn extent_ends(
+        &self,
+        inum: SubvolInum,
+        range: &Range<u64>,
+    ) -> std::result::Result<Vec<u64>, BchError> {
+        let (fs, block, mut cuts) = (self.fs(), self.block(), Vec::new());
+        self.extents_in(inum, range, &mut |k, at| {
+            cuts.extend([at.start, at.end]);
+            let in_parts = |k: BkeySC<'_, Ptrs>| k.ptrs_decoded(fs).any(|d| !d.p.crc.is_encoded());
+            if k.arm::<Ptrs>().is_some_and(in_parts) {
+                cuts.extend(at.step_by(block as usize));
+            }
+        })?;
+        Ok(cuts)
+    }
+
+    /// Whether an extent of @range of file @inum points to a place that is not its own by
+    /// now, or that its device doesn't have: what `fs/` calls an inconsistency of the
+    /// filesystem is that file's alone then.
+    fn points_astray(&self, inum: SubvolInum, range: &Range<u64>) -> bool {
+        let (fs, mut astray) = (self.fs(), false);
+        let read = self.extents_in(inum, range, &mut |k, _| {
+            let rcu = rcu::read_lock();
+            let stale = |p: &ExtentPtr| {
+                let dev = fs.dev_rcu(p.dev().into(), &rcu);
+                !p.cached() && dev.is_some_and(|ca| ca.dev_ptr_stale(p, &rcu))
+            };
+            let any = |k: BkeySC<'_, Ptrs>| k.ptrs_decoded(fs).any(|d| stale(d.ptr));
+            astray |= k.arm::<Ptrs>().is_some_and(any);
+        });
+        read.is_ok() && astray
     }
 
     /// @len bytes of the file from @offset, a multiple of the block size;
@@ -631,7 +659,16 @@ impl Tree for Image {
         self.watch.file(bi.bi_sectors);
         let len = (range.end - range.start) as usize;
         let aligned = len.next_multiple_of(self.block() as usize);
-        let mut data = self.read_aligned(inum, bi, range.start, aligned)?;
+        let before = Faults::of(self.fs());
+        let data = self.read_aligned(inum, bi, range.start, aligned);
+        // else no file after this one could be vouched for
+        if Faults::of(self.fs()).only_error_since(&before)
+            && self.points_astray(inum, &range)
+            && Faults::of(self.fs()).only_error_since(&before)
+        {
+            self.fs().flags.set(FsFlag::error, false);
+        }
+        let mut data = data?;
         data.truncate(len);
         Ok(data)
     }
@@ -639,8 +676,7 @@ impl Tree for Image {
     /// The ends of its extents, as `fs/` checks one that has a checksum or is
     /// compressed whole; every block of one that is neither.
     fn cuts(&self, (inum, _): File<'_>, range: Range<u64>) -> Option<Vec<u64>> {
-        let mut cuts = Vec::new();
-        self.extent_ends(inum, &range, &mut cuts).ok()?;
+        let mut cuts = self.extent_ends(inum, &range).ok()?;
         cuts.retain(|c| c % self.block() == 0);
         Some(cuts)
     }

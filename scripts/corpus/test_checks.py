@@ -474,6 +474,7 @@ class CmdCheck(unittest.TestCase):
                     mock.patch.object(corpus, "programs", lambda *a: world.programs()), \
                     mock.patch.object(corpus, "check_parts", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_counts", lambda *a, **kw: True), \
+                    mock.patch.object(corpus, "check_astray", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unfinished", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_repaired", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unchecked", lambda *a: True), \
@@ -1140,6 +1141,43 @@ class Counts(unittest.TestCase):
         self.assertEqual(len(self.check(self.reader(), found=0)), 20)
 
 
+class Astray(unittest.TestCase):
+    """The copy with a pointer to data of another use of its bucket."""
+    TEXT = b"t" * 8192
+
+    def check(self, end=b"", rest="1", found=1):
+        """check_astray()'s failures with a bcw.exe that says @end besides, and that wrote @rest as another file."""
+        def bcw(end=b"", rest="1"):
+            def read(args, imgs, key=b"", timeout=600, **places):
+                if args[0] == "cat":
+                    return answer(0, self.TEXT)
+                if imgs[0].endswith("a.img"):
+                    return answer(0, files={b"a": "1", corpus.BIG: corpus.sha(self.TEXT)})
+                files, err = {b"a": rest}, not_read(corpus.BIG) + end
+                if args == corpus.RESCUE:
+                    files[corpus.BIG + b".incomplete"] = corpus.sha(self.TEXT[:4096] + bytes(4096))
+                return answer(6, err=err, files={**files, LIST: corpus.list_of(answer(0, err=err))})
+            return read
+        t = corpus.Tally()
+        extents = [damage.Extent(0, 4096, 0, False), damage.Extent(4096, 8192, 4096, False)]
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(corpus.damage, "extents", lambda *a: extents), \
+                mock.patch.object(corpus.damage, "point_astray", lambda *a: found):
+            img = os.path.join(d, "a.img")
+            with open(img, "wb"):
+                pass
+            good = corpus.check_astray(t, img, corpus.Programs(lambda *a: answer(0), bcw(), bcw(end, rest), False), d)
+        self.assertEqual((t.checks, good), (4, not t.failures))
+        return [f.split(": exit ")[0] for f in t.failures]
+
+    def test_only_the_file_with_the_pointer_is_damaged(self):
+        both = ["astray: export: bcw.exe", "astray: export --rescue --all: bcw.exe"]
+        self.assertEqual(self.check(rest="1"), [])
+        self.assertEqual(self.check(rest="2"), both)
+        self.assertEqual(self.check(damaged_line(b"an inconsistency, see above", b". 1 file was copied that could not be checked"), "1"), both)
+        self.assertEqual(len(self.check(rest="1", found=0)), 4)
+
+
 class Unreached(unittest.TestCase):
     """The copies with a snapshot that cannot be come to: an image that holds what kvdb was to change."""
     ENTRY = b"u64s 7 type dirent 21:48:4294967293 len 0 ver 0  : s1 -> 1 -> 2 type subvol\n"
@@ -1486,7 +1524,7 @@ class Links(unittest.TestCase):
 
 class Losses(unittest.TestCase):
     """That cmd_check runs the checks of lost data, on the rows that were built."""
-    CHECKS = ("lost rescue parts counts order links unreached unfinished repaired "
+    CHECKS = ("lost rescue parts counts astray order links unreached unfinished repaired "
               "above journal early unchecked one_disk unplugged deep").split()
 
     def run_check(self, rows, blocked=(), passes=True):
@@ -1515,12 +1553,12 @@ class Losses(unittest.TestCase):
 
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
-        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
+        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "astray", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
                  "unplugged", "deep"]
-        self.assertEqual(self.run_check(rows), (every, 0, "17"))
+        self.assertEqual(self.run_check(rows), (every, 0, "18"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-2], 0, "12"))
-        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "unfinished", "repaired", "unchecked", "links"], 0, "6"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-2], 0, "13"))
+        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "astray", "unfinished", "repaired", "unchecked", "links"], 0, "7"))
 
 
 class BtiCalls(unittest.TestCase):

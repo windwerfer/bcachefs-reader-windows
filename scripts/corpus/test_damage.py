@@ -191,6 +191,23 @@ class Btrees(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a right crc32c"):
             damage.change_inodes(image, 32, 5)
 
+    def test_a_pointer_leads_to_an_older_use_of_its_bucket(self):
+        image, crc, node = bytearray(64 << 10), superblock.crc32c, 8192
+        extent = damage.Extent(0, 4096, 54 * damage.BUCKET, False)
+        struct.pack_into("<Q", image, 4096 + 40, UUID)
+        struct.pack_into("<QQ", image, node + 16, UUID ^ damage.BTREE_NODE_MAGIC, damage.EXTENTS)
+        struct.pack_into("<QQIHH", image, node + 136, 0xabcd, 0, superblock.CSUM_CRC32C_NONZERO, 0, 2)
+        struct.pack_into("<QQ", image, node + 160, 1 | extent.at // 512 << 4, 1 | (extent.at // 512 + 8) << 4)
+        struct.pack_into("<I", image, node, crc(image[node + 16:node + 176]))
+        before = bytes(image)
+        self.assertEqual(damage.point_astray(image, extent), 1)
+        self.assertEqual([i for i in range(node + 16, len(image)) if image[i] != before[i]], [node + 167])
+        self.assertEqual(damage.key_checksum(image, node, node + 136), (node, node + 176, True))
+        self.assertEqual(damage.point_astray(image, extent), 0)
+        image[node] ^= 1
+        with self.assertRaisesRegex(ValueError, "not a right crc32c"):
+            damage.point_astray(image, extent)
+
     def test_a_dirent_s_inode_number_is_changed(self):
         before = btree_image()
         for at in (1000, 8192 + 600):  # in no node, and in one of the dirents; then a longer name, and a directory
