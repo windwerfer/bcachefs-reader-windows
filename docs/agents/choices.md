@@ -429,3 +429,4 @@ Entry shape:
   when it came can explain what is found lost later, so it must be kept, not dropped. Such a byte in the engine's log (a name in a hostile image) shows a line of the log, no more. That the lines are marked is told by the argument `--engine-part-sieved`; the
   variable `BCW_ENGINE_LOG` is for a report of a fault and for tests, and in no help text.
 - 2026-12-29, session short: "the target is full" gets "or cannot hold a file this large (FAT32: 4 GiB at most)" only for a file larger than that, as Windows gives the same error for both. An error 87 counts as "too large" only for a file that claims more than 1 TiB: of a small one it means something else.
+- 2026-12-29, session short: if the target does not take a folder, all in it is named as not copied and not tried. A full target that takes no new file at all is asked once for each file, without reading the file first.

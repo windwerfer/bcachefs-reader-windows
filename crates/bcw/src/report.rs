@@ -34,6 +34,9 @@ pub struct Report<'a> {
     unfinished: u64,
     unfinished_parts: u64,
     unwritten: u64,
+    /// Those of them that are not there at all, and whether there was no room for one.
+    not_copied: u64,
+    no_room: bool,
     /// Subvolumes that were not come to.
     unreached: u64,
     unsupported: u64,
@@ -157,6 +160,8 @@ impl<'a> Report<'a> {
             unfinished: 0,
             unfinished_parts: 0,
             unwritten: 0,
+            not_copied: 0,
+            no_room: false,
             unreached: 0,
             unsupported: 0,
             check: false,
@@ -254,6 +259,13 @@ impl<'a> Report<'a> {
     pub fn unwritten(&mut self, path: &str, why: impl Display) {
         self.unwritten += 1;
         self.name("not written", self.unwritten, path, why, LOST);
+    }
+
+    /// The file or folder @path of the image is not on the host, for lack of room or not.
+    pub fn not_copied(&mut self, path: &str, why: impl Display, no_room: bool) {
+        self.not_copied += 1;
+        self.no_room |= no_room;
+        self.unwritten(path, why);
     }
 
     /// @path of the image is of a kind that is not given: no error. If there is to be a list
@@ -411,7 +423,9 @@ impl<'a> Report<'a> {
             damaged: self.unread - self.folders,
             parts: self.parts,
             folders: self.folders,
-            unwritten: self.unwritten,
+            unwritten: self.unwritten - self.not_copied,
+            not_copied: self.not_copied,
+            no_room: self.no_room,
             unreached: self.unreached,
             check: self.check,
             too_long: self.too_long,

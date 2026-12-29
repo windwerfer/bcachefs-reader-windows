@@ -56,7 +56,7 @@ impl How {
 /// the end all that is not there, or not whole, goes to a list.
 /// A damaged file is not exported, or to be rescued under the name of a part. One that
 /// only cannot be checked is, and the list names it.
-/// Nothing is said about sizes before: a full target ends it. Holes are not read, so the
+/// Nothing is said about sizes before: what does not fit is named, and it goes on, as `cp` does. Holes are not read, so the
 /// time grows with the data and not with what an inode claims.
 pub fn export(
     img: &dyn Tree,
@@ -85,6 +85,7 @@ pub fn export(
         names,
         renamed: Renamed::default(),
         folders: HashSet::new(),
+        unmade: HashSet::new(),
         files: Good::default(),
     };
     let mut stopped = None;
@@ -110,11 +111,26 @@ pub fn export(
     done
 }
 
+/// Why the host did not take a file of @size bytes, or a folder, at @to.
+fn refused(to: &Path, why: &io::Error, size: u64) -> String {
+    if is_too_large(why, size) {
+        return format!("the file claims {size} bytes, more than the target can hold");
+    }
+    let said = host(host_shown(to), why).msg;
+    match (is_full(why), size > FAT32_MAX) {
+        (false, _) => said,
+        (true, false) => said + "; the target is full",
+        (true, true) => {
+            said + "; the target is full or cannot hold a file this large (FAT32: 4 GiB at most)"
+        }
+    }
+}
+
 /// Whether every other file would meet @e too, or, for a file that is there
 /// already, @dir is not the place for this export.
 fn ends_the_export(e: &io::Error) -> bool {
     use io::ErrorKind::{AlreadyExists, ReadOnlyFilesystem};
-    is_full(e) || matches!(e.kind(), AlreadyExists | ReadOnlyFilesystem)
+    matches!(e.kind(), AlreadyExists | ReadOnlyFilesystem)
 }
 
 /// Whether what is at @to is called so, but for the case of letters, and was not found by
@@ -152,6 +168,8 @@ struct Export<'a> {
     renamed: Renamed<'a>,
     /// The directories that a rescue has found or made.
     folders: HashSet<&'a [u8]>,
+    /// Those that the target did not take: nothing in them can be written.
+    unmade: HashSet<&'a [u8]>,
     files: Good,
 }
 
@@ -159,9 +177,19 @@ impl<'a> Export<'a> {
     /// @e exported, skipped, or noted in @report; an error ends the export.
     fn entry(&mut self, e: &'a Entry, report: &mut Report<'_>) -> Result<()> {
         let to = host_path(self.dir, &self.names.of(&e.path));
+        if e.kind == Kind::Dir {
+            self.judge.names_of(e, report);
+        }
+        if matches!(e.kind, Kind::Dir | Kind::File) && self.unmade.contains(parent(&e.path)) {
+            if e.kind == Kind::Dir {
+                self.unmade.insert(&e.path);
+            }
+            let path = below(self.judge.at, &e.path);
+            report.not_copied(&path, "its folder could not be made", false);
+            return Ok(());
+        }
         let written = match e.kind {
             Kind::Dir => {
-                self.judge.names_of(e, report);
                 // else only what a file needs is made
                 match self.how.good() {
                     true => self.make_dir(&e.path, &to),
@@ -229,29 +257,15 @@ impl<'a> Export<'a> {
                 let mut e = host(host_shown(&to), &why);
                 if why.kind() == io::ErrorKind::AlreadyExists {
                     e.msg += "; nothing is overwritten, so export into an empty folder";
-                } else if is_full(&why) {
-                    e.msg += match size > FAT32_MAX {
-                        true => {
-                            "; the target is full or cannot hold a file this large (FAT32: 4 GiB \
-                             at most), so export to another one, or one folder at a time"
-                        }
-                        false => {
-                            "; the target is full, so export to a larger one, or one folder at a \
-                             time"
-                        }
-                    };
                 }
                 Err(e)
             }
             Err(why) => {
-                let path = below(self.judge.at, &e.path);
-                match is_too_large(&why, size) {
-                    true => report.unwritten(
-                        &path,
-                        format_args!("the file claims {size} bytes, more than the target can hold"),
-                    ),
-                    false => report.unwritten(&path, host(host_shown(&to), &why)),
+                if e.kind == Kind::Dir {
+                    self.unmade.insert(&e.path);
                 }
+                let said = refused(&to, &why, size);
+                report.not_copied(&below(self.judge.at, &e.path), said, has_no_room(&why));
                 Ok(())
             }
             Ok(()) => Ok(()),
@@ -302,7 +316,7 @@ impl<'a> Export<'a> {
             self.unless_taken(&e.path, None, &mut to, free)
                 .map_err(Failed::Host)?;
         }
-        match self.part_file(e, &to) {
+        match self.part_file(e, &to).map_err(Failed::Host)? {
             Some((at, out)) => self.in_pieces(e, &to, (at, out), report),
             None => self.at_once(e, &to, report),
         }
@@ -398,7 +412,7 @@ impl<'a> Export<'a> {
         report: &mut Report<'_>,
     ) -> std::result::Result<Option<String>, Failed> {
         let mut to = to.to_path_buf();
-        let (at, out) = match self.part_file(e, &to) {
+        let (at, out) = match self.part_file(e, &to).map_err(Failed::Host)? {
             Some((place, out)) => (place.path, out),
             None => {
                 let create = self.create;
@@ -619,16 +633,18 @@ impl<'a> Export<'a> {
 
     /// A new file for the parts of @e beside @to, under a name no entry of the
     /// image has. None if there can be none, as on a disk that takes only short
-    /// names.
-    fn part_file(&self, e: &Entry, to: &Path) -> Option<(Place, Box<dyn Out>)> {
+    /// names. A full one is an error: it would take no other name, and all of @e be read for
+    /// nothing.
+    fn part_file(&self, e: &Entry, to: &Path) -> io::Result<Option<(Place, Box<dyn Out>)>> {
         for place in self.places(e, to) {
             match (self.create)(&place.path) {
-                Ok(out) => return Some((place, out)),
+                Ok(out) => return Ok(Some((place, out))),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(_) => return None,
+                Err(e) if is_full(&e) => return Err(e),
+                Err(_) => return Ok(None),
             }
         }
-        None
+        Ok(None)
     }
 }
 
@@ -1758,7 +1774,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_disk_ends_the_export_at_once() {
+    fn what_does_not_fit_is_named_and_the_export_goes_on() {
         let img = TestTree::new()
             .file("a", &[1; PIECE])
             .file_cut("b", b"unreadable", 0)
@@ -1766,23 +1782,32 @@ mod tests {
             .file("d", b"small");
         for full in [io::ErrorKind::StorageFull, io::ErrorKind::QuotaExceeded] {
             let to = Scratch::new("full");
-            let (code, said) = exported_by(&disk_with(2 * PIECE, full), &img, &to);
+            let (code, said) = exported_by(&disk_with(2 * PIECE + 9, full), &img, &to);
             assert_eq!(code, 3, "{said}");
-            assert_eq!(to.holds(), ["a"]);
+            // small as it is, there is room for it
+            assert_eq!(to.holds(), ["a", "d"]);
             let c = to.0.join("c").display().to_string();
             let lines = lines(&said);
             assert!(lines[0].starts_with("not read: /b: "), "{said}");
-            assert!(lines[1].starts_with(&format!("Export stopped at /c: {c}: ")));
-            let end = "; the target is full, so export to a larger one, or one folder at a time. \
-                       What comes after it was not copied.";
-            assert!(lines[1].ends_with(end), "{said}");
-            assert_eq!(lines[2], "  1 file copied");
+            assert!(lines[1].starts_with(&format!("not written: /c: {c}: ")));
+            assert!(lines[1].ends_with("; the target is full"), "{said}");
+            let end = [
+                "Export finished with errors.",
+                "  2 files copied",
+                "  1 damaged file skipped",
+                "  1 file or folder not copied: the target did not take it",
+            ];
+            assert_eq!(lines[2..6], end);
             assert!(
-                lines[4].starts_with("  (the list of them could not be written: "),
+                lines[6].starts_with("  (the list of them could not be written: "),
                 "{said}"
             );
-            assert_eq!(lines[3], "  1 damaged file skipped");
-            assert_eq!(lines.len(), 6);
+            assert_eq!(
+                lines[7],
+                "Not everything fits: export what is missing to another target, or one folder at \
+                 a time."
+            );
+            assert_eq!(lines.len(), 9);
         }
     }
 
@@ -1791,12 +1816,12 @@ mod tests {
     #[test]
     fn a_target_that_takes_no_file_so_large_is_not_only_called_full() {
         const LARGE: &str = "; the target is full or cannot hold a file this large (FAT32: 4 GiB at \
-                             most), so export to another one, or one folder at a time. ";
+                             most)\n";
         const MORE: &str = " bytes, more than the target can hold\n";
         use io::ErrorKind::{FileTooLarge, InvalidInput, StorageFull};
         for (n, (size, why, words)) in [
             (FAT32_MAX + 1, StorageFull, LARGE),
-            (FAT32_MAX, StorageFull, "; the target is full, so "),
+            (FAT32_MAX, StorageFull, "; the target is full\n"),
             (1 << 45, InvalidInput, MORE),
             (1 << 33, FileTooLarge, MORE),
             // not of its size
@@ -1822,12 +1847,94 @@ mod tests {
     fn an_export_that_stopped_says_so_with_nothing_else_to_name() {
         let to = Scratch::new("stopped");
         let img = TestTree::new().dir("d").file("d/a", &[1; PIECE]);
-        let full = disk_with(0, io::ErrorKind::StorageFull);
-        let (code, said) = exported_by(&full, &img, &to);
+        std::fs::create_dir(&to.0).unwrap();
+        std::fs::write(to.0.join("d"), b"mine").unwrap();
+        let (code, said) = exported(&img, &to);
         assert_eq!(code, 3, "{said}");
-        assert!(said.starts_with("bcw: Export stopped at /d/a: "), "{said}");
+        assert!(said.starts_with("bcw: Export stopped at /d: "), "{said}");
         assert_eq!(said.lines().count(), 1);
-        assert_eq!(to.holds(), ["d/"]);
+        assert_eq!(to.holds(), ["d"]);
+    }
+
+    /// create() on a disk that is full before the first file, or takes only the first @n.
+    fn takes(n: u32) -> impl Fn(&Path) -> io::Result<Box<dyn Out>> {
+        let left = std::cell::Cell::new(n);
+        move |path| match left.get() {
+            0 => Err(io::ErrorKind::StorageFull.into()),
+            n => {
+                left.set(n - 1);
+                create(path)
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_disk_leaves_no_part_of_a_file_and_each_is_named_once() {
+        let mut img = TestTree::new().file_cut("bad", b"b", 0);
+        for n in 0..150 {
+            img = img.file(&format!("f{n:03}"), &data(2 * PIECE));
+        }
+        let to = Scratch::new("full-many");
+        let (code, said) = exported_by(&takes(1), &img, &to);
+        // of what was not written, before what was not read
+        assert_eq!(code, 3, "{said}");
+        assert_eq!(to.holds(), ["f000"]);
+        assert_eq!(said.matches("bcw: not written: /f").count(), 100);
+        assert!(said.contains("bcw: not written: more, only counted from here on\n"));
+        assert!(said.contains("\n  1 file copied\n"), "{said}");
+        assert!(
+            said.contains("\n  149 files or folders not copied: the target did not take them\n")
+        );
+        assert!(said.contains("\n  (the list of them could not be written: "));
+        // no file was read for nothing: only the first and the bad one
+        assert!(img.reads() < 10, "{}", img.reads());
+    }
+
+    #[test]
+    fn a_rescue_goes_on_past_what_does_not_fit() {
+        let img = TestTree::new()
+            .file_bad("a", &data(3 * PIECE), 512, &[1])
+            .file("b", &data(2 * PIECE))
+            .file("c", b"small");
+        let to = Scratch::new("full-rescue");
+        let full = disk_with(PIECE, io::ErrorKind::StorageFull);
+        let (code, said) = ended(|report| export(&img, &full, &[], &to.0, RESCUE, report));
+        assert_eq!(code, 3, "{said}");
+        assert_eq!(to.holds(), ["bcw-skipped.txt", "c"]);
+        assert!(said.contains("bcw: not read: /a: "), "{said}");
+        assert!(said.contains("bcw: not written: /b: "), "{said}");
+        assert!(said.contains("\n  1 file copied\n"), "{said}");
+    }
+
+    /// A folder that is refused: all in it is named, and what is beside it copied.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_tried_in_a_folder_that_could_not_be_made() {
+        // one of these makes a path that Linux does not take
+        let mut img = TestTree::new().file("z", b"1");
+        let mut dir = String::new();
+        for _ in 0..20 {
+            dir = format!("{dir}/{}", "n".repeat(250))
+                .trim_start_matches('/')
+                .into();
+            img = img.dir(&dir);
+        }
+        let img = img.file(&format!("{dir}/f"), &data(3 * PIECE));
+        let to = Scratch::new("no-folder");
+        let (code, said) = exported(&img, &to);
+        assert_eq!(code, 3, "{said}");
+        let text = list(&to);
+        let unmade = "n: its folder could not be made";
+        assert!(!text[0].contains("could not be made"), "{}", text[0]);
+        assert!(text[1..text.len() - 1].iter().all(|l| l.ends_with(unmade)));
+        assert!(text[text.len() - 1].ends_with("n/f: its folder could not be made"));
+        let end = format!(
+            "\n  1 file copied\n  {} files or folders not copied: ",
+            text.len()
+        );
+        assert!(said.contains(&end), "{said}");
+        // no lack of room
+        assert!(!said.contains("Not everything fits"), "{said}");
     }
 
     #[test]

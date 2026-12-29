@@ -28,8 +28,9 @@ Reads a bcachefs image file, read-only.
                                       until Ctrl+C (a trial, see below)
   bcw version
 
-Export never overwrites a file: one that is there already ends it, and so does a
-full disk. Then export to a larger one, or one folder at a time. A hole in a file
+Export never overwrites a file: one that is there already ends it. A file that does
+not fit is named and left out, and the next one is copied, as cp does: export what is
+missing to another disk, or one folder at a time. A hole in a file
 takes no room where the disk can have them, as Linux's and NTFS can, but exFAT and FAT
 cannot. If the size of a damaged file may be wrong too, cat ends at its last data.
 
@@ -42,7 +43,7 @@ and how many it skipped, and lists those in bcw-skipped.txt in dir (at most
 16 MiB; bcw-skipped-2.txt and so on if the image or dir has that name). Symlinks and
 special files are skipped too, for now: only the list names them, and they are no error. If
 the disk's index is damaged the list begins with what an expert may ask for. If it
-stopped early (a full disk), it says where: what comes after that is not listed.
+stopped early (a file is there already), it says where: what comes after that is not listed.
 It skips a damaged file: its data cannot all be read, or is known not to be all.
 --rescue saves those, and only those: export without it first, then with it into
 the same dir; or both at once with --rescue --all. A damaged file never gets its own

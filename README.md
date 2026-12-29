@@ -106,8 +106,8 @@ found in 1200 files." Otherwise it names what `export` would skip (the first 100
 free space, second copies, the parts of the index that no file leads to, and whether what a symlink points to is there. A file that is in several snapshots counts, and is
 read, once in each. In a file whose checksums its owner switched off nobody can notice damage.
 
-There is no limit on how much `bcw export` writes. If the target is full it stops, says at which file, and the exit code is 3: export to a larger
-disk, or one folder at a time. What was copied until then is whole. Holes in a file take no room on NTFS and on most Linux filesystems, whatever size the file claims;
+There is no limit on how much `bcw export` writes. A file that does not fit is named and left out, and the export goes on with the
+next one, as `cp` does; the exit code is 3. Export what is missing to another disk, or one folder at a time. What was copied is whole. Holes in a file take no room on NTFS and on most Linux filesystems, whatever size the file claims;
 on exFAT and FAT32 they take as much as data. FAT32 holds no file larger than 4 GiB.
 
 **Names that Windows cannot hold** are changed, on every system alike: `Screenshot 12:30.png` becomes `Screenshot 12：30.png`, with a character that looks almost

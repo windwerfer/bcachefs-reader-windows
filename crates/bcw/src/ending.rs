@@ -37,8 +37,11 @@ pub struct Ending {
     pub unreached: u64,
     /// Directories whose path Windows cannot hold: not read.
     pub too_long: u64,
-    /// What the target did not take, or not as it should.
+    /// What is on the target, but not as it should be.
     pub unwritten: u64,
+    /// Files and folders that the target did not take, and whether it had no room for one.
+    pub not_copied: u64,
+    pub no_room: bool,
     /// The name of the list of all that is not there, or why there is none.
     pub list: Option<Result<String, String>>,
     /// How many names had to be changed, and the name of the list of them, or why there
@@ -80,7 +83,7 @@ impl Ending {
     }
 
     fn any_lost(&self) -> bool {
-        self.any_damage() || self.unfinished + self.unwritten + self.too_long != 0
+        self.any_damage() || self.unfinished + self.unwritten + self.not_copied + self.too_long != 0
     }
 
     /// It in words. Of @missing_disk so many disks were given, of so many, if not all. @why is
@@ -132,6 +135,10 @@ impl Ending {
             );
         }
         self.where_the_list_is(&mut text);
+        if self.no_room {
+            text += "\nNot everything fits: export what is missing to another target, or one \
+                     folder at a time.";
+        }
         if missing_disk.is_some() {
             text += &format!("\n{} Then export again into an empty folder.", give_all());
             return text;
@@ -329,7 +336,7 @@ impl Ending {
         ]
     }
 
-    fn other_kinds(&self) -> [Kind; 4] {
+    fn other_kinds(&self) -> [Kind; 5] {
         [
             (
                 self.folders,
@@ -345,6 +352,11 @@ impl Ending {
                 self.too_long,
                 "folder was not read: its path is longer than Windows can hold",
                 "folders were not read: their paths are longer than Windows can hold",
+            ),
+            (
+                self.not_copied,
+                "file or folder not copied: the target did not take it",
+                "files or folders not copied: the target did not take them",
             ),
             (
                 self.unwritten,
