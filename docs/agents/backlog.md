@@ -97,3 +97,13 @@ program 1.7 to 4.0 s, whichever way it writes; its renames alone 1.3 to 2.0 s; s
   ([how](../real-windows-test.md#the-nvme-4k-test)). It erases the test drive: needs the owner.
 - **A previous version of a file, and undelete** ([ROADMAP](../../ROADMAP.md#phases)): one trial with `journal_rewind` for both.
 - **Phase 2, the read-only mount** ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)): after alpha.
+
+## Later: `export` into one tar file
+
+The owner, 2026-12-29: a useful extra, not important, after the drive. `bcw export --tar FILE`: names stay as they are on the disk, and only there; links, permissions and owners can be kept too. What becomes of the names when
+it is unpacked on Windows is the unpacking program's matter, as with every archive made on Linux: no renaming and no warning of ours (the owner, same day). To be measured: whether many small files are faster so, as Defender looks at each new file.
+
+## Later: `export` of many small files
+
+In the VM on 2026-12-29 it took about three times as long as robocopy from the trial drive: 23.0 s against 6.7 s for 2,000 files, 86.7 s against 26.9 s for 10,000 (medians of 3); one file of 1 GiB took the same.
+Where the time goes is not known; a VM says little of a real computer, so measure there first.
