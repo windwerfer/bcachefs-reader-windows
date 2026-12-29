@@ -11,8 +11,15 @@ use std::ffi::OsString;
 use std::io::{self, stderr, stdout};
 use std::panic;
 use std::path::Path;
-use std::process::{self, ExitStatus};
+use std::process::{self, Child, ExitStatus};
 use std::sync::Once;
+
+// Without a flush, which would wait for the lock that engine_part() holds on stdout; Windows:
+// without the process's own exit work, as in main.rs.
+#[cfg(windows)]
+use bcachefs_kernel::os::process::exit_now;
+#[cfg(not(windows))]
+use std::process::exit as exit_now;
 
 /// The first argument of the second process. An argument and no variable, as the
 /// environment can hold anything: so the second never starts a third.
@@ -31,18 +38,31 @@ pub fn start(args: &[OsString]) -> i32 {
     }
     match cli::parse(args) {
         // without a second process it still reads
-        Ok(command) if command.reads_image() => {
-            second(args).map_or_else(|_| engine_part(args), |status| passed_on(status, &command))
-        }
+        Ok(command) if command.reads_image() => match second(args) {
+            Ok(mut second) => match second.wait() {
+                Ok(status) => passed_on(status, &command),
+                Err(why) => exit_code(Err(unknown_end(&why)), &mut stderr()),
+            },
+            Err(_) => engine_part(args),
+        },
         _ => run(args, &mut stdout().lock(), &mut stderr()),
     }
 }
 
-fn second(args: &[OsString]) -> io::Result<ExitStatus> {
+fn second(args: &[OsString]) -> io::Result<Child> {
     process::Command::new(std::env::current_exe()?)
         .arg(ENGINE)
         .args(args)
-        .status()
+        .spawn()
+}
+
+/// It has run, so it is not run again: it may have written all or part of an export.
+fn unknown_end(why: &io::Error) -> Error {
+    let msg = format!(
+        "Nobody knows how the part that reads the disk has ended ({why}). What it has written \
+         may not be complete. Nothing on the disk was changed."
+    );
+    Error::new(Class::HostIo, msg)
 }
 
 fn engine_part(args: &[OsString]) -> i32 {
@@ -63,7 +83,7 @@ fn end_on_panic() {
         // the engine's log can have begun a line
         HEADING.call_once(|| eprintln!("\nbcw: The next lines are for a report of the fault:"));
         say(info);
-        process::exit(PANICKED);
+        exit_now(PANICKED);
     }));
 }
 
@@ -178,7 +198,15 @@ fn holds_any(dir: &Path) -> bool {
 
 /// Crashes for the tests: not in a release build.
 #[cfg(debug_assertions)]
-mod crash {
+pub mod crash {
+    /// A panic in another thread while the engine's threads work and the command has stdout,
+    /// if BCW_TEST_CRASH is "work".
+    pub fn at_work() {
+        if std::env::var("BCW_TEST_CRASH").as_deref() == Ok("work") {
+            let _ = std::thread::spawn(panic).join();
+        }
+    }
+
     /// The crash that BCW_TEST_CRASH names, if it is set.
     pub fn if_asked() {
         match std::env::var("BCW_TEST_CRASH").as_deref() {

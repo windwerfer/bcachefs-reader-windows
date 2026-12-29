@@ -14,8 +14,8 @@ reason is its safety comment (AGENTS.md rule 1.9).
 | Directory | Sites | Lines | With a comment | Without |
 |---|---|---|---|---|
 | `xtask` | 0 | 0 | 0 | 0 |
-| `bcachefs-tools/os/windows_user` | 60 | 157 | 10 | 50 |
-| All | 60 | 157 | 10 | 50 |
+| `bcachefs-tools/os/windows_user` | 60 | 157 | 11 | 49 |
+| All | 60 | 157 | 11 | 49 |
 
 ## Sites
 
@@ -30,7 +30,7 @@ reason is its safety comment (AGENTS.md rule 1.9).
 | bcachefs-tools/os/windows_user/module.rs | 16 | 11 | no | `#[unsafe(link_section = ".CRT$XCU")]` |
 | bcachefs-tools/os/windows_user/percpu_tests.rs | 11 | 1 | no | `let mut c: PROCESS_MEMORY_COUNTERS_EX = unsafe { core::mem::zeroed() }` |
 | bcachefs-tools/os/windows_user/percpu_tests.rs | 13 | 1 | no | `let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw m` |
-| bcachefs-tools/os/windows_user/process.rs | 19 | 1 | no | `unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };` |
+| bcachefs-tools/os/windows_user/process.rs | 25 | 1 | yes | `unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };` |
 | bcachefs-tools/os/windows_user/rcu_tests.rs | 77 | 5 | no | `unsafe extern "C" fn counted_cb(head: *mut c::rcu_head) {` |
 | bcachefs-tools/os/windows_user/rcu_tests.rs | 89 | 1 | no | `unsafe { GraceDomain::RCU.call_raw(&raw mut (*obj).head, counted_cb) }` |
 | bcachefs-tools/os/windows_user/rcu_tests.rs | 163 | 1 | no | `unsafe { urcu::synchronize_rcu() };` |

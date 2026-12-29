@@ -180,6 +180,8 @@ impl Image {
         let image = &source.image;
         let devs = devices(image)?;
         process_init();
+        #[cfg(debug_assertions)]
+        crate::parts::crash::at_work();
         let key = unlock::user_key(&devs, &opts, source.passphrase_file.as_deref())?;
         let not_opened = |e: BchError| {
             let what = format!("{}: not opened", host_shown(image));

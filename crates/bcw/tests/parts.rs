@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const CRASHED: &str = "bcw: The part that reads the disk has stopped unexpectedly. ";
 const MAY: &str = "The disk may be damaged, or this is a fault in the program. Nothing on the disk \
@@ -52,6 +53,31 @@ fn a_panic_of_any_thread_is_said_in_plain_words_after_its_own() {
         assert_eq!((before, after.matches(" panicked at ").count()), ("\n", 1));
         assert!(said.ends_with(&format!("\n{CRASHED}{MAY}\n")), "{said}");
     }
+}
+
+#[test]
+fn a_panic_ends_the_process_while_the_main_thread_has_stdout_and_the_engine_works() {
+    let to = Scratch::new("work");
+    let (img, err) = (to.0.join("no.img"), to.0.join("err"));
+    std::fs::write(&img, vec![0; 1 << 20]).unwrap();
+    let mut first = bcw("work", &["list", img.to_str().unwrap()])
+        .stderr(std::fs::File::create(&err).unwrap())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = first.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > until {
+            first.kill().unwrap();
+            panic!("no end: {}", std::fs::read_to_string(&err).unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let said = std::fs::read_to_string(&err).unwrap();
+    assert_eq!(status.code(), Some(6), "{said}");
+    assert!(said.contains(REPORT) && said.contains(CRASHED), "{said}");
 }
 
 #[test]
@@ -132,7 +158,6 @@ mod stopped {
     use std::io::{BufRead, BufReader};
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Child, ChildStderr};
-    use std::time::{Duration, Instant};
 
     /// bcw in a process group of its own, as a shell starts it, and its second process.
     fn waiting() -> (Child, BufReader<ChildStderr>, String) {
@@ -166,6 +191,29 @@ mod stopped {
             assert!(Instant::now() < until, "{second} is still there");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Where SIGCHLD is ignored nobody can wait for a process.
+    #[test]
+    fn a_second_process_whose_end_is_not_known_is_not_run_again() {
+        const UNKNOWN: &str = "bcw: Nobody knows how the part that reads the disk has ended (";
+        let ended = |how: &str| {
+            let out = Command::new("env")
+                .args(["--ignore-signal=CHLD", env!("CARGO_BIN_EXE_bcw")])
+                .args(["list", "no.img"])
+                .env("BCW_TEST_CRASH", how)
+                .output()
+                .unwrap();
+            (out.status.code(), said(&out))
+        };
+        let (code, said) = ended("");
+        assert_eq!(code, Some(3), "{said}");
+        assert_eq!(said.matches("bcw: no.img: ").count(), 1, "{said}");
+        assert!(said.lines().last().unwrap().starts_with(UNKNOWN), "{said}");
+        let (code, said) = ended("panic");
+        assert_eq!(code, Some(3), "{said}");
+        assert_eq!(said.matches(" panicked at ").count(), 1, "{said}");
+        assert!(said.lines().last().unwrap().starts_with(UNKNOWN), "{said}");
     }
 
     #[test]

@@ -181,7 +181,8 @@ Both options, as the owner decided (2026-12-18):
   adds `os/windows_user/process.rs`: `exit(code)` flushes std's stdout and stderr, then calls
   `TerminateProcess(GetCurrentProcess(), code)`. If that call returns, it falls back to `std::process::exit`. One new
   FFI `unsafe` site (`process.rs:19`, unsafe report total 157). bcw's `main()` calls it on Windows for its one exit
-  path. The module constructor's start-up failure path (`module.rs`, exit 1 before `main()`) is unchanged.
+  path. Since 2026-12-29 `exit_now(code)` beside it is the same without the flush, for a panic hook: another thread can hold the
+  lock of stdout. The module constructor's start-up failure path (`module.rs`, exit 1 before `main()`) is unchanged.
 
 **The regression test**, `os::exit_tests::exit_while_threads_free_never_faults` (patch 0015). hang1's sketch,
 "threads keep freeing large blocks while the child ends", did not fail before the fix. Every exit then skipped a held

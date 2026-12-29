@@ -1,4 +1,4 @@
-From abc7c5ec641525d015e37cbf5124c5ac97f39dbf Mon Sep 17 00:00:00 2001
+From 13fb9f2ec36f31a94a150dbe57ad8e208ec09431 Mon Sep 17 00:00:00 2001
 From: Thomas Barth <windwerfer@gmail.com>
 Date: Fri, 18 Dec 2026 16:21:32 +0100
 Subject: [PATCH] windows_user: end the process with TerminateProcess
@@ -22,8 +22,8 @@ its 100 exits faulted under WINEDEBUG=warn+heap.
 ---
  os/windows_user/exit_tests.rs | 81 +++++++++++++++++++++++++++++++++++
  os/windows_user/mod.rs        |  1 +
- os/windows_user/process.rs    | 21 +++++++++
- 3 files changed, 103 insertions(+)
+ os/windows_user/process.rs    | 27 ++++++++++++
+ 3 files changed, 109 insertions(+)
  create mode 100644 os/windows_user/process.rs
 
 diff --git a/os/windows_user/exit_tests.rs b/os/windows_user/exit_tests.rs
@@ -137,10 +137,10 @@ index de8d3d9..68b9bce 100644
  #[path = "../linux_user/rwsem.rs"]
 diff --git a/os/windows_user/process.rs b/os/windows_user/process.rs
 new file mode 100644
-index 0000000..c56601a
+index 0000000..20802c6
 --- /dev/null
 +++ b/os/windows_user/process.rs
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,27 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +//! Leaving the process. ExitProcess(), which std::process::exit() calls,
@@ -159,6 +159,12 @@ index 0000000..c56601a
 +pub fn exit(code: i32) -> ! {
 +    let _ = std::io::stdout().flush();
 +    let _ = std::io::stderr().flush();
++    exit_now(code)
++}
++
++/// exit() without the flush, which waits for whoever holds the lock of stdout:
++/// for a panic hook.
++pub fn exit_now(code: i32) -> ! {
 +    unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
 +    std::process::exit(code)
 +}
