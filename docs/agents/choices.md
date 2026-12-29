@@ -414,4 +414,5 @@ Entry shape:
 - 2026-12-29, session mount: a read of damaged data gives Windows' disk error (`STATUS_IO_DEVICE_ERROR`), as Linux gives EIO; a folder of which a part cannot be read shows its other entries, then the error.
 - 2026-12-29, session mount: Windows may keep what it has read of the drive in its cache for as long as the drive is there. Reason: an image opened read-only does not change.
 - 2026-12-29, session mount: an entry of the drive that is damaged (no inode, two kinds, a size that cannot be) is listed with the kind its folder gives it, size 0 and no times, and opening it is a disk error.
-  Reason: left out, a copy of the folder would end well without it; ending the list with an error would hide the good entries after it. On Linux `ls` shows such a name too.
+  Reason: left out, a copy of the folder would end well without it; ending the list with an error would hide the good entries after it. Tried in the VM: Explorer's copy stops at it with a window that
+  names it (error 0x8007045D), and `robocopy` ends with exit code 9.
