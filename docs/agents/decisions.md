@@ -812,3 +812,9 @@ upstream. A fix that is already written may stay if it changes little code and p
 On the owner's decision (Thomas, 2026-12-29), for all three readers. A file that reads well, but whose part of the index is damaged, is copied under its own name, and it is said once at the end, with a
 list, and exit 6. A damaged file stays left out and named. The price is known: such a file can be wrong, and nobody is told which. Replaces, for these files, the strict rule of 2026-12-23. Holds once it is built.
 A message says what happened, not what we suspect, and what the user can do; it does not blame bcachefs, and says so if the fault can be ours. Only after a crash of the engine a "may" is right.
+
+## 2026-12-29 (adopted, owner): lookalikes for characters that Windows cannot hold
+
+On the owner's decision (Thomas, 2026-12-29). A character that Windows does not allow in a name is replaced by one that looks almost the same (`:` by its fullwidth form U+FF1A), as rclone does, in the drive and in
+`export`, no longer by `_`. Reason: the name still reads right, and as each has its own substitute, a user can turn it back with find and replace. Supersedes the `_` of 2026-12-27; the rest of that entry stays.
+A symlink shows in the drive as a Windows link.

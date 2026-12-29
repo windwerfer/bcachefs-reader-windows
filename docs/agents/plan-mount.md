@@ -36,13 +36,11 @@ In this order, each its own brief; the order may change after the trial.
 
 1. **The engine in a process of its own,** one for each disk: a crash or a hang leaves the drive with an error, not Explorer without an answer. What was asked at a crash is not asked again by itself; "stop" always works; the rules are the
    same for all three readers.
-2. **Names:** the [contract](../contracts/windows-semantics.md) with the owner. `export` puts `_` for a forbidden character (decision of 2026-12-27); the draft for the drive says private-use characters.
-3. Times, attributes, symlinks, snapshots, folders with 100,000 entries, several questions at once.
+2. **Names:** as `export`, lookalikes for forbidden characters ([decision](decisions.md), 2026-12-29); equal names get a number. The drive cannot know where Explorer copies to, and need not.
+3. Symlinks as Windows links (same decision; what Explorer does when it copies one is to be tried), times, attributes, snapshots, folders with 100,000 entries, several questions at once.
 4. **Real disks,** which need an administrator's rights, encrypted ones, and several together. The Dell, if the owner makes partitions there.
 5. How somebody without a command line starts and ends it: a small window or a symbol beside the clock, with "stop".
 
 ## Open, for the owner, after the trial
 
-- the names in the drive: `_` as with `export`, or characters that can be turned back;
-- a symlink: as Windows' own, or what it points to;
 - whether part 2 begins with 1 or with 2.
