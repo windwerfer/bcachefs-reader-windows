@@ -358,6 +358,10 @@ impl Tree for TestTree {
         places.for_each(|(root, place)| each(*root, place.clone()));
     }
 
+    fn details(&self) -> Option<String> {
+        None
+    }
+
     fn disk_missing(&self) -> bool {
         self.disk_missing
     }

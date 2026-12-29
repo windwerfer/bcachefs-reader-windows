@@ -46,6 +46,9 @@ pub trait Tree {
     /// Whether one of its disks was not given: what cannot be read may be there.
     fn disk_missing(&self) -> bool;
 
+    /// What of its index is known to be damaged by now, for an expert.
+    fn details(&self) -> Option<String>;
+
     /// @range of @file, from a multiple of piece() or one of its cuts(): all of
     /// it, or an error.
     fn read(&self, file: File<'_>, range: Range<u64>) -> Result<Vec<u8>>;

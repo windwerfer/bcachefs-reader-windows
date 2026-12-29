@@ -39,7 +39,9 @@ files may be missing, or be an older version, even if all could be read.
 What a damaged image does not give is left out: list and export name it on
 stderr (the first 100) and exit with 6. Export ends with how many files it copied
 and how many it skipped, and lists those in bcw-skipped.txt in dir (at most
-16 MiB; bcw-skipped-2.txt and so on if the image or dir has that name). If it
+16 MiB; bcw-skipped-2.txt and so on if the image or dir has that name). Symlinks and
+special files are skipped too, for now: only the list names them, and they are no error. If
+the disk's index is damaged the list begins with what an expert may ask for. If it
 stopped early (a full disk), it says where: what comes after that is not listed.
 It skips a damaged file: its data cannot all be read, or is known not to be all.
 --rescue saves those, and only those: export without it first, then with it into
@@ -50,6 +52,8 @@ A file that reads well is copied under its own name also if the part of the disk
 index that leads to it is damaged, so that nobody can tell whether it is right:
 probably it is. How many there are is said at the end, the list names them in a part
 of its own, and the exit code is 6.
+A disk that is marked as having lost data earlier, but reads well now, is no error: that
+is said in one line.
 bcw repairs nothing: copy a dying disk with ddrescue first, then give bcw the copy.
 A file that export was writing when it was killed is NAME.incomplete too.
 

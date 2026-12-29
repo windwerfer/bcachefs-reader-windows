@@ -2,7 +2,7 @@
 //! What a command could not give: each entry named on stderr as it is met,
 //! all of them counted at the end, and which error the command ends with.
 
-use crate::damage::{Damage, State};
+use crate::damage::{Damage, MARKED};
 use crate::doubt::Verdict;
 use crate::ending::{Ending, Good};
 use crate::left::CUT_OFF;
@@ -49,8 +49,9 @@ pub struct Report<'a> {
     ending: Option<Ending>,
 }
 
-/// What is named, in groups: what was lost, the files that could not be checked, and what is not supported, which is no error. The first ones get
-/// their room in MAX_KEPT from the later ones.
+/// What is named, in groups: what was lost, the files that could not be checked, and what is
+/// not supported, which is no error. The first ones get their room in MAX_KEPT from the later
+/// ones.
 #[derive(Default)]
 struct Kept {
     groups: [Group; 3],
@@ -96,19 +97,17 @@ impl Kept {
         first[group].add(named, &mut self.bytes);
     }
 
-    /// Whether anything is named that is an error.
-    fn any_lost(&self) -> bool {
-        self.groups[..UNSUPPORTED].iter().any(|g| g.all != 0)
-    }
-
     fn any(&self) -> bool {
         self.groups.iter().any(|g| g.all != 0)
     }
 
-    /// The list, a line each, after @stopped, if the export did not come to its end. The
-    /// files that could not be checked come last, below @heading.
-    fn text(&self, stopped: Option<&str>, heading: &str) -> String {
-        let mut text = stopped.map_or(String::new(), |s| format!("{s}\n"));
+    /// The list, a line each, after the lines @first. The files that could not be checked come
+    /// last, below @heading.
+    fn text(&self, first: &[Option<String>], heading: &str) -> String {
+        let mut text = String::new();
+        for line in first.iter().flatten() {
+            text += &format!("{line}\n");
+        }
         for group in [LOST, UNSUPPORTED, UNVERIFIED] {
             let entries = &self.groups[group].entries;
             if group == UNVERIFIED && !entries.is_empty() {
@@ -208,7 +207,7 @@ impl<'a> Report<'a> {
 
     /// The file @path of the image is given, but nobody can tell whether it is right. One
     /// broken place in the index can stand for any number of them: only the list names them,
-    /// or if it cannot be written, name_unchecked().
+    /// or if it cannot be written, name_unlisted().
     pub fn unchecked(&mut self, path: &str, why: String) {
         self.unverified += 1;
         if let Some(kept) = &mut self.kept {
@@ -252,10 +251,21 @@ impl<'a> Report<'a> {
         self.name("not written", self.unwritten, path, why, LOST);
     }
 
-    /// @path of the image is of a kind that is not exported: no error.
+    /// @path of the image is of a kind that is not given: no error. If there is to be a list
+    /// only that names it, as in unchecked().
     pub fn unsupported(&mut self, path: &str, why: impl Display) {
         self.unsupported += 1;
-        self.name("not supported", self.unsupported, path, why, UNSUPPORTED);
+        let what = "not supported";
+        if let Some(kept) = &mut self.kept {
+            let named = Named {
+                what,
+                path: path.to_owned(),
+                why: why.to_string(),
+            };
+            kept.add(UNSUPPORTED, named);
+        } else {
+            self.name(what, self.unsupported, path, why, UNSUPPORTED);
+        }
     }
 
     /// An entry of such a kind that a check met: only counted.
@@ -307,28 +317,29 @@ impl<'a> Report<'a> {
     }
 
     /// An export came to its end, or to the path @stopped, with these @good files.
-    /// If something was lost, all that was named since keep() goes to a list,
-    /// which @write_list makes of its text; it gives the list's name.
+    /// All that was named or counted since keep(), and the line @details on the damage, go to a
+    /// list, which @write_list makes of its text; it gives the list's name.
     pub fn ended(
         &mut self,
         good: Good,
         rescue: bool,
         stopped: Option<String>,
+        details: Option<String>,
         write_list: impl FnOnce(&str) -> Result<String>,
     ) {
         let mut kept = self.kept.take().unwrap_or_default();
-        let list = (kept.any_lost()).then(|| {
+        let list = (kept.any() || details.is_some()).then(|| {
             let stop = stopped.as_ref().map(|path| {
                 format!("The export stopped at {path}: what comes after it is not listed.")
             });
             write_list(&kept.text(
-                stop.as_deref(),
+                &[stop, details],
                 "These files were copied, but could not be checked:",
             ))
             .map_err(|e| e.msg)
         });
         if let Some(Err(_)) = list {
-            self.name_unchecked(&mut kept);
+            self.name_unlisted(&mut kept);
         }
         self.ending = Some(Ending {
             list,
@@ -347,19 +358,21 @@ impl<'a> Report<'a> {
     }
 
     /// A check came to its end, of all or of what is below the directory @part, with
-    /// these @good files. @write_list gets the text of
-    /// the list, which can be empty, and gives its name, if one is wanted.
+    /// these @good files. @write_list gets the text of the list, @details on the damage first,
+    /// which can be empty, and gives its name, if one is wanted.
     pub fn checked(
         &mut self,
         good: Good,
         part: Option<String>,
+        details: Option<String>,
         write_list: impl FnOnce(&str) -> Option<std::result::Result<String, String>>,
     ) {
         let mut kept = self.kept.take().unwrap_or_default();
-        let list = write_list(&kept.text(None, "These files could not be checked:"))
-            .filter(|l| l.is_err() || kept.any());
+        let any = kept.any() || details.is_some();
+        let list = write_list(&kept.text(&[details], "These files could not be checked:"))
+            .filter(|l| l.is_err() || any);
         if let Some(Err(_)) = list {
-            self.name_unchecked(&mut kept);
+            self.name_unlisted(&mut kept);
         }
         self.ending = Some(Ending {
             list,
@@ -368,14 +381,16 @@ impl<'a> Report<'a> {
         });
     }
 
-    /// The first files of @kept that could not be checked, on stderr: there is no list to
-    /// name them.
-    fn name_unchecked(&mut self, kept: &mut Kept) {
-        let unchecked = std::mem::take(&mut kept.groups[UNVERIFIED]);
-        for (nth, e) in (1..).zip(unchecked.entries) {
-            self.name(e.what, nth, &e.path, e.why, UNVERIFIED);
-            if nth > MAX_NAMED {
-                break;
+    /// The first of each kind of @kept that only the list would have named, on stderr: there is
+    /// none.
+    fn name_unlisted(&mut self, kept: &mut Kept) {
+        for group in [UNSUPPORTED, UNVERIFIED] {
+            let all = std::mem::take(&mut kept.groups[group]);
+            for (nth, e) in (1..).zip(all.entries) {
+                self.name(e.what, nth, &e.path, e.why, group);
+                if nth > MAX_NAMED {
+                    break;
+                }
             }
         }
     }
@@ -435,7 +450,10 @@ impl<'a> Report<'a> {
         if cut_off {
             self.say(CUT_OFF);
         }
-        let state = damage.as_ref().map_or(State::Healthy, Damage::state);
+        if damage.as_ref().is_some_and(Damage::is_marked) {
+            self.say(MARKED);
+        }
+        let damage = damage.filter(Damage::is_error);
         let class = match &done {
             Err(e) => Some(e.class),
             Ok(()) if self.unwritten != 0 => Some(Class::HostIo),
@@ -446,11 +464,9 @@ impl<'a> Report<'a> {
         if let Some(mut ending) = self.ending.take() {
             // it says itself what to do, that the index is damaged, and that a disk is missing
             ending.index = damage.as_ref().and_then(Damage::index);
-            if ending.index.is_none() && !matches!(state, State::DiskMissing(..)) {
-                words.extend(damage.map(|d| d.what()));
-            }
+            let missing_disk = damage.as_ref().and_then(Damage::missing_disk);
             let why = done.err().map_or(String::new(), |e| e.msg);
-            words.push(ending.text(state, &why));
+            words.push(ending.text(missing_disk, &why));
         } else {
             if self.unread != 0 {
                 words.push(format!(
@@ -489,6 +505,9 @@ impl<'a> Report<'a> {
 mod tests {
     use super::*;
 
+    type Note = dyn Fn(&mut Report<'_>, u64);
+    type End<'a> = dyn Fn(&mut Report<'_>, &mut String) + 'a;
+
     fn end(done: Result<()>, damage: bool, unread: bool) -> (Result<()>, String) {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
@@ -511,14 +530,14 @@ mod tests {
         assert_eq!(e.class, Class::Read);
         assert!(
             e.msg
-                .contains(" (Damaged: btrees: snapshots)\nbcw: Rescue your files first, ")
+                .contains("Part of the disk's index is damaged.\nbcw: Rescue ")
         );
         assert!(said.is_empty(), "run() says the error");
 
         let missing = || Error::new(Class::NotFound, "/a: no such file or directory");
         let (r, said) = end(Err(missing()), true, false);
         assert_eq!(r, Err(missing()));
-        assert!(said.starts_with("bcw: Part of the disk's index is damaged. ("));
+        assert!(said.starts_with("bcw: Part of the disk's index is damaged.\n"));
     }
 
     const GOOD: Good = Good {
@@ -533,7 +552,7 @@ mod tests {
         report.keep();
         met(&mut report);
         let mut text = String::new();
-        report.ended(GOOD, false, None, |t| {
+        report.ended(GOOD, false, None, None, |t| {
             text = t.into();
             Ok("list".into())
         });
@@ -547,16 +566,16 @@ mod tests {
         let mut report = Report::new(&mut err);
         report.keep();
         report.unwritten("/f", "refused");
-        report.ended(GOOD, false, None, |_| Ok("list".into()));
+        report.ended(GOOD, false, None, None, |_| Ok("list".into()));
         let e = report
             .end(Ok(()), Some(Damage::of_btrees(&["inodes"])), false)
             .unwrap_err();
         assert_eq!(e.class, Class::HostIo);
         assert_eq!(
             e.msg,
-            "Export finished, but the image is damaged.\n  3 files copied\n  \
+            "Export finished with errors.\n  3 files copied\n  \
              1 problem with writing to the target\n  (list: list)\n\
-             Part of the disk's index is damaged. (Damaged: btrees: inodes)\n\
+             Part of the disk's index is damaged.\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy."
         );
@@ -663,32 +682,97 @@ mod tests {
     }
 
     #[test]
-    fn without_a_list_the_first_files_that_could_not_be_checked_are_named_on_stderr() {
-        let said = |files: u64, check: bool| {
+    fn without_a_list_the_first_of_what_only_it_names_are_named_on_stderr() {
+        let said = |note: &Note, many: u64, check: bool| {
             let mut err = Vec::new();
             let mut report = Report::new(&mut err);
             report.keep();
-            (0..files).for_each(|n| report.unchecked(&format!("/{n}"), "inodes".into()));
+            (0..many).for_each(|n| note(&mut report, n));
             match check {
-                true => report.checked(GOOD, None, |_| Some(Err("full".into()))),
-                false => report.ended(GOOD, false, None, |_| {
+                true => report.checked(GOOD, None, None, |_| Some(Err("full".into()))),
+                false => report.ended(GOOD, false, None, None, |_| {
                     Err(Error::new(Class::HostIo, "full"))
                 }),
             }
-            report.end(Ok(()), None, false).unwrap_err();
+            let _ = report.end(Ok(()), None, false);
             String::from_utf8(err).unwrap()
         };
-        for check in [false, true] {
-            assert_eq!(
-                said(2, check),
-                "bcw: not verified: /0: inodes\nbcw: not verified: /1: inodes\n"
-            );
-            let many = said(150, check);
-            assert_eq!(many.lines().count(), 101);
-            assert!(
-                many.ends_with("/99: inodes\nbcw: not verified: more, only counted from here on\n")
-            );
+        let unchecked = |r: &mut Report<'_>, n: u64| r.unchecked(&format!("/{n}"), "inodes".into());
+        let link = |r: &mut Report<'_>, n: u64| r.unsupported(&format!("/{n}"), "a symlink");
+        for (note, check, what, why) in [
+            (&unchecked as &Note, false, "not verified", "inodes"),
+            (&unchecked, true, "not verified", "inodes"),
+            (&link, false, "not supported", "a symlink"),
+        ] {
+            let two = format!("bcw: {what}: /0: {why}\nbcw: {what}: /1: {why}\n");
+            assert!(said(note, 2, check).starts_with(&two));
+            let many = said(note, 150, check);
+            assert_eq!(many.matches(&format!("bcw: {what}: ")).count(), 101);
+            let last = format!("/99: {why}\nbcw: {what}: more, only counted from here on\n");
+            assert!(many.contains(&last), "{many}");
         }
+    }
+
+    #[test]
+    fn what_is_not_supported_is_no_error_and_only_the_list_names_it() {
+        let mut err = Vec::new();
+        let mut report = Report::new(&mut err);
+        report.unsupported("/first", "a symlink");
+        report.keep();
+        report.unsupported("/l", "a symlink");
+        report.ended(GOOD, false, None, None, |text| {
+            assert_eq!(text, "not supported: /l: a symlink\n");
+            Ok("list".into())
+        });
+        assert_eq!(report.end(Ok(()), None, false), Ok(()));
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "bcw: not supported: /first: a symlink\nbcw: Export finished. 3 files copied.\n  \
+             2 symlinks or special files left out: not supported yet\n  (list: list)\n"
+        );
+    }
+
+    #[test]
+    fn the_details_of_the_damage_are_in_the_list_alone() {
+        let details = || Damage::of_btrees(&["inodes"]).details();
+        let ends: [&End<'_>; 2] = [
+            &|report, text| {
+                report.ended(GOOD, false, None, details(), |t| {
+                    text.push_str(t);
+                    Ok("list".into())
+                });
+            },
+            &|report, text| {
+                report.checks();
+                report.checked(GOOD, None, details(), |t| {
+                    text.push_str(t);
+                    Some(Ok("list".into()))
+                });
+            },
+        ];
+        for end in ends {
+            let (mut err, mut text) = (Vec::new(), String::new());
+            let mut report = Report::new(&mut err);
+            report.keep();
+            end(&mut report, &mut text);
+            let damage = Some(Damage::of_btrees(&["inodes"]));
+            let e = report.end(Ok(()), damage, false).unwrap_err();
+            assert_eq!(text, "Damaged: btrees: inodes\n");
+            assert!(e.msg.contains("\n  (list: list)\nPart of the"), "{}", e.msg);
+            assert!(!e.msg.contains("btree"), "{}", e.msg);
+        }
+    }
+
+    #[test]
+    fn a_mark_of_data_lost_earlier_is_said_and_is_no_error() {
+        let end = |damage| {
+            let mut err = Vec::new();
+            let r = Report::new(&mut err).end(Ok(()), Some(damage), false);
+            (r, String::from_utf8(err).unwrap())
+        };
+        let line = "bcw: This disk is marked as having lost data earlier.\n";
+        assert_eq!(end(Damage::of_a_mark()), (Ok(()), line.into()));
+        assert_eq!(end(Damage::of_btrees(&["inodes"])).1, "");
     }
 
     #[test]
@@ -697,7 +781,7 @@ mod tests {
         assert!(
             r.unwrap_err()
                 .msg
-                .starts_with("Part of the disk's index is damaged. (")
+                .starts_with("Part of the disk's index is damaged.\n")
         );
         assert!(said.starts_with("bcw: not read: /f: EIO\nbcw: not read, in all: 1."));
         assert_eq!(said.lines().count(), 2);
@@ -709,7 +793,7 @@ mod tests {
         let mut report = Report::new(&mut err);
         report.keep();
         report.bad_file("/f", Verdict::Damaged, false, "EIO");
-        report.ended(GOOD, false, None, |_| Ok("bcw-skipped.txt".into()));
+        report.ended(GOOD, false, None, None, |_| Ok("bcw-skipped.txt".into()));
         let e = report
             .end(Ok(()), Some(Damage::of_a_missing_device()), false)
             .unwrap_err();
@@ -733,11 +817,11 @@ mod tests {
     fn r1_without_a_disk_nothing_ends_well_though_all_could_be_read() {
         let may = "files may be missing, or be an older version";
         let exported = |report: &mut Report<'_>| {
-            report.ended(GOOD, false, None, |_| Ok("list".into()));
+            report.ended(GOOD, false, None, None, |_| Ok("list".into()));
         };
         let checked = |report: &mut Report<'_>| {
             report.checks();
-            report.checked(GOOD, None, |_| None);
+            report.checked(GOOD, None, None, |_| None);
         };
         let missing = "a disk of this file system is missing (1 of 2 given)";
         for (met, start) in [
@@ -770,7 +854,7 @@ mod tests {
             report.keep();
             report.not_entered("/d", Error::new(Class::Read, "too long"));
             if ended {
-                report.ended(GOOD, false, None, |text| {
+                report.ended(GOOD, false, None, None, |text| {
                     assert_eq!(text, "not read: /d: too long\n");
                     Ok("list".into())
                 });
@@ -794,7 +878,7 @@ mod tests {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
         report.keep();
-        report.ended(Good::default(), false, None, |_| Ok(String::new()));
+        report.ended(Good::default(), false, None, None, |_| Ok(String::new()));
         assert_eq!(report.end(Ok(()), None, true), Ok(()));
         assert_eq!(
             String::from_utf8(err).unwrap(),

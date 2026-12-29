@@ -2,7 +2,7 @@
 //! The last words of an export or a check: short, with numbers instead of names. Each
 //! entry was named when it was met, and is in the list.
 
-use crate::damage::{ADVICE, OLDER, State, give_all, index_damaged};
+use crate::damage::{ADVICE, OLDER, give_all, index_damaged};
 
 /// The files of an export that are not damaged: those left out were not asked for. A
 /// check has only the first, and copies none.
@@ -26,7 +26,7 @@ pub struct Ending {
     /// them as copied too, a check not as good.
     pub unverified: u64,
     /// [`Damage::index`](crate::damage::Damage::index).
-    pub index: Option<(bool, String)>,
+    pub index: Option<bool>,
     /// Files that were being changed when the disk was unplugged.
     pub unfinished: u64,
     /// Those of them that were kept.
@@ -76,25 +76,25 @@ fn lines(kinds: impl IntoIterator<Item = Kind>, text: &mut String) {
 
 impl Ending {
     fn any_damage(&self) -> bool {
-        self.damaged + self.unverified + self.folders + self.unreached != 0
+        self.index.is_some() || self.damaged + self.unverified + self.folders + self.unreached != 0
     }
 
     fn any_lost(&self) -> bool {
         self.any_damage() || self.unfinished + self.unwritten + self.too_long != 0
     }
 
-    /// It in words, of an image in this @state. @why is what stopped it.
-    pub fn text(&self, state: State, why: &str) -> String {
+    /// It in words. Of @missing_disk so many disks were given, of so many, if not all. @why is
+    /// what stopped it.
+    pub fn text(&self, missing_disk: Option<(usize, usize)>, why: &str) -> String {
         if self.check {
-            return self.of_a_check(state);
+            return self.of_a_check(missing_disk);
         }
         let copied = count(self.good.copied, "file copied", "files copied");
-        let mut text = match (&self.stopped, state) {
+        let mut text = match (&self.stopped, missing_disk) {
             (Some(path), _) => {
                 format!("Export stopped at {path}: {why}. What comes after it was not copied.")
             }
-            (None, State::Damaged) => "Export finished, but the image is damaged.".into(),
-            (None, State::DiskMissing(given, disks)) => format!(
+            (None, Some((given, disks))) => format!(
                 "Export finished, but a disk of this file system is missing ({given} of {disks} \
                  given): {OLDER}."
             ),
@@ -104,18 +104,17 @@ impl Ending {
             }
             (None, _) => format!("Export finished. {copied}."),
         };
-        if let (Some(_), State::DiskMissing(given, disks)) = (&self.stopped, state) {
+        if let (Some(_), Some((given, disks))) = (&self.stopped, missing_disk) {
             text += &format!(
                 "\n  a disk of this file system is missing ({given} of {disks} given): {OLDER}"
             );
         }
-        let whole = self.stopped.is_none() && state == State::Healthy && !self.any_lost();
+        let whole = self.stopped.is_none() && missing_disk.is_none() && !self.any_lost();
         if !whole && self.good.copied != 0 {
             text += &format!("\n  {copied}");
         }
         self.other_names(&mut text);
-        let disk_missing = matches!(state, State::DiskMissing(..));
-        self.lost(disk_missing, &mut text);
+        self.lost(missing_disk.is_some(), &mut text);
         if self.good.left_out != 0 {
             text += "\n  ";
             text += &count(
@@ -133,14 +132,11 @@ impl Ending {
             );
         }
         self.where_the_list_is(&mut text);
-        if disk_missing {
+        if missing_disk.is_some() {
             text += &format!("\n{} Then export again into an empty folder.", give_all());
             return text;
         }
         self.of_the_index(&mut text);
-        if state == State::Damaged || self.any_damage() {
-            text += &format!("\n{ADVICE}");
-        }
         let skipped = self.damaged - self.parts + self.unfinished - self.unfinished_parts;
         if skipped != 0 && !self.rescue {
             let files = if skipped == 1 { "file" } else { "files" };
@@ -153,24 +149,23 @@ impl Ending {
 
     /// The words of a check. It read files and what leads to them, so it calls no
     /// disk healthy.
-    fn of_a_check(&self, state: State) -> String {
+    fn of_a_check(&self, missing_disk: Option<(usize, usize)>) -> String {
         let files = count(self.good.copied, "file", "files");
-        let mut text = match state {
-            State::Damaged => "Check finished: the image is damaged.".into(),
-            State::DiskMissing(given, disks) => format!(
+        let mut text = match missing_disk {
+            Some((given, disks)) => format!(
                 "Check finished, but a disk of this file system is missing ({given} of {disks} \
                  given): {OLDER}."
             ),
-            State::Healthy if self.any_damage() => "Check finished: damage was found.".into(),
-            State::Healthy if self.any_lost() => {
+            None if self.any_damage() => "Check finished with errors.".into(),
+            None if self.any_lost() => {
                 "Check finished: no damage found, but not all could be checked.".into()
             }
-            State::Healthy => match &self.part {
+            None => match &self.part {
                 Some(part) => format!("Check finished: no damage found in {files} below {part}."),
                 None => format!("Check finished: no damage found in {files}."),
             },
         };
-        let bad = state != State::Healthy || self.any_lost();
+        let bad = missing_disk.is_some() || self.any_lost();
         if let Some(part) = self.part.as_ref().filter(|_| bad) {
             text += &format!("\n  only what is below {part} was read");
         }
@@ -183,8 +178,8 @@ impl Ending {
             "of the names are hard links to files read before: their data was read once",
         );
         lines([linked], &mut text);
-        let kinds = match state {
-            State::DiskMissing(..) => vec![
+        let kinds = match missing_disk {
+            Some(_) => vec![
                 (
                     self.damaged,
                     "file that cannot be read",
@@ -196,7 +191,7 @@ impl Ending {
                     "files that could not be checked",
                 ),
             ],
-            _ => vec![(self.damaged, "damaged file", "damaged files")],
+            None => vec![(self.damaged, "damaged file", "damaged files")],
         };
         let others = [
             (
@@ -219,19 +214,15 @@ impl Ending {
         );
         lines([new_names], &mut text);
         self.where_the_list_is(&mut text);
-        match state {
-            State::DiskMissing(..) => text += &format!("\n{} Then check again.", give_all()),
-            _ => {
-                self.of_the_index(&mut text);
-                if state == State::Damaged || self.any_damage() {
-                    text += &format!("\n{ADVICE}");
-                }
-            }
+        match missing_disk {
+            Some(_) => text += &format!("\n{} Then check again.", give_all()),
+            None => self.of_the_index(&mut text),
         }
         text
     }
 
-    /// A line on the damaged index, if it is, with what is known of the files.
+    /// A line on the damaged index, if it is, with what is known of the files, and one on what
+    /// to do.
     fn of_the_index(&self, text: &mut String) {
         if self.index.is_none() && self.unverified == 0 {
             return;
@@ -244,15 +235,12 @@ impl Ending {
             ),
         };
         let files = (self.unverified != 0).then(|| count(self.unverified, one, many));
-        let (names, rest) = self
-            .index
-            .as_ref()
-            .map_or((false, ""), |(names, rest)| (*names, rest));
-        let missing = names || self.folders + self.unreached != 0;
-        *text += &format!("\n{}{rest}", index_damaged(files.as_deref(), missing));
+        let missing = self.index == Some(true) || self.folders + self.unreached != 0;
+        *text += &format!("\n{}", index_damaged(files.as_deref(), missing));
         if self.check && files.is_some() && self.list.is_none() {
             *text += " --list FILE names them.";
         }
+        *text += &format!("\n{ADVICE}");
     }
 
     fn other_names(&self, text: &mut String) {
@@ -383,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn r1_r3_a_damaged_image_ends_with_numbers_and_what_to_do() {
+    fn r1_r3_damaged_files_end_with_numbers_and_what_to_do() {
         let end = Ending {
             good: copied(1195),
             damaged: 5,
@@ -391,13 +379,11 @@ mod tests {
             ..Ending::default()
         };
         assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
+            end.text(None, ""),
+            "Export finished with errors.\n  \
              1195 files copied\n  \
              5 damaged files skipped\n  \
              (list: bcw-skipped.txt)\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy.\n\
              To save what can be read of the skipped files, run it again with --rescue."
         );
         let one = Ending {
@@ -406,13 +392,11 @@ mod tests {
             ..end
         };
         assert_eq!(
-            one.text(State::Healthy, ""),
+            one.text(None, ""),
             "Export finished with errors.\n  \
              1 file copied\n  \
              1 damaged file skipped\n  \
              (list: bcw-skipped.txt)\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy.\n\
              To save what can be read of the skipped file, run it again with --rescue."
         );
     }
@@ -427,13 +411,11 @@ mod tests {
             ..Ending::default()
         };
         assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
+            end.text(None, ""),
+            "Export finished with errors.\n  \
              5 damaged files saved as NAME.incomplete, as far as they can be read\n  \
              2 damaged files skipped\n  \
-             (list: bcw-skipped.txt)\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy."
+             (list: bcw-skipped.txt)"
         );
     }
 
@@ -445,31 +427,31 @@ mod tests {
             good: copied(1195),
             damaged: 3,
             unverified: 312,
-            index: Some((false, " (Damaged: btrees: inodes)".into())),
+            index: Some(false),
             list: listed(),
             ..Ending::default()
         };
-        let first = "Export finished, but the image is damaged.\n  1195 files copied\n  ";
+        let first = "Export finished with errors.\n  1195 files copied\n  ";
         assert_eq!(
-            end.text(State::Damaged, ""),
+            end.text(None, ""),
             format!(
                 "{first}3 damaged files skipped\n  (list: bcw-skipped.txt)\n\
                  Part of the disk's index is damaged. 312 files were copied that could not be \
-                 checked. (Damaged: btrees: inodes){ADVICE}\n\
+                 checked.{ADVICE}\n\
                  To save what can be read of the skipped files, run it again with --rescue."
             )
         );
         // nobody can name what is missing if what leads to files is damaged
-        for (index, folders) in [(Some((true, String::new())), 0), (None, 1)] {
+        for (index, folders) in [(Some(true), 0), (None, 1)] {
             (end.damaged, end.unverified) = (0, 1);
             (end.index, end.folders) = (index, folders);
-            let said = end.text(State::Damaged, "");
+            let said = end.text(None, "");
             let line = "\nPart of the disk's index is damaged. 1 file was copied that could not \
                         be checked, and files may be missing.";
             assert!(said.ends_with(&format!("{line}{ADVICE}")), "{said}");
         }
-        (end.unverified, end.index) = (0, Some((true, String::new())));
-        let said = end.text(State::Damaged, "");
+        (end.unverified, end.index) = (0, Some(true));
+        let said = end.text(None, "");
         let line = "\nPart of the disk's index is damaged, and files may be missing.\nRescue";
         assert!(said.contains(line), "{said}");
     }
@@ -487,16 +469,14 @@ mod tests {
             ..Ending::default()
         };
         assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
+            end.text(None, ""),
+            "Export finished with errors.\n  \
              5 damaged files saved as NAME.incomplete, as far as they can be read\n  \
-             1195 other files left out: --rescue --all copies them too\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy."
+             1195 other files left out: --rescue --all copies them too"
         );
         (end.damaged, end.parts, end.good.left_out) = (0, 0, 1);
         assert_eq!(
-            end.text(State::Healthy, ""),
+            end.text(None, ""),
             "Export finished. There is nothing to rescue.\n  \
              1 other file left out: --rescue --all copies it too"
         );
@@ -506,11 +486,13 @@ mod tests {
     fn r1_damage_is_said_though_no_file_shows_it() {
         let end = Ending {
             good: copied(2),
+            index: Some(false),
             ..Ending::default()
         };
         assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  2 files copied\n\
+            end.text(None, ""),
+            "Export finished with errors.\n  2 files copied\n\
+             Part of the disk's index is damaged.\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy."
         );
@@ -522,13 +504,10 @@ mod tests {
             good: copied(1200),
             ..Ending::default()
         };
-        assert_eq!(
-            end.text(State::Healthy, ""),
-            "Export finished. 1200 files copied."
-        );
+        assert_eq!(end.text(None, ""), "Export finished. 1200 files copied.");
         end.unsupported = 1;
         assert_eq!(
-            end.text(State::Healthy, ""),
+            end.text(None, ""),
             "Export finished. 1200 files copied.\n  \
              1 symlink or special file left out: not supported yet"
         );
@@ -548,7 +527,7 @@ mod tests {
             "Give all its image files together, joined by `{joined}`. Then export again into an \
              empty folder."
         );
-        let state = State::DiskMissing(1, 2);
+        let state = Some((1, 2));
         let first = format!(
             "Export finished, but a disk of this file system is missing (1 of 2 given): {OLDER}."
         );
@@ -592,14 +571,12 @@ mod tests {
             ..Ending::default()
         };
         assert_eq!(
-            end.text(State::Healthy, "out/c: no space"),
+            end.text(None, "out/c: no space"),
             "Export stopped at /c: out/c: no space. What comes after it was not copied.\n  \
              3 files copied\n  \
              1 folder that may hold more files than were found\n  \
              2 problems with writing to the target\n  \
-             (the list of them could not be written: full)\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy."
+             (the list of them could not be written: full)"
         );
     }
 
@@ -611,12 +588,12 @@ mod tests {
             ..Ending::default()
         };
         assert_eq!(
-            end.text(State::Healthy, ""),
+            end.text(None, ""),
             "Check finished: no damage found in 1200 files."
         );
         (end.good.copied, end.unsupported) = (1, 2);
         assert_eq!(
-            end.text(State::Healthy, ""),
+            end.text(None, ""),
             "Check finished: no damage found in 1 file.\n  \
              2 symlinks or special files, not counted as files"
         );
@@ -641,30 +618,33 @@ mod tests {
              be missing. --list FILE names them.\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy.";
-        for (state, first) in [
-            (State::Damaged, "Check finished: the image is damaged."),
-            (State::Healthy, "Check finished: damage was found."),
-        ] {
-            assert_eq!(end.text(state, ""), format!("{first}{REST}"));
+        for index in [None, Some(false), Some(true)] {
+            end.index = index;
+            assert_eq!(
+                end.text(None, ""),
+                format!("Check finished with errors.{REST}")
+            );
         }
         end.list = listed();
         assert!(
-            end.text(State::Damaged, "")
+            end.text(None, "")
                 .contains("changes them\n  (list: bcw-skipped.txt)\nPart of the disk's index")
         );
-        assert!(!end.text(State::Damaged, "").contains("--list"));
+        assert!(!end.text(None, "").contains("--list"));
     }
 
     #[test]
     fn r1_a_check_of_a_damaged_image_says_so_though_every_file_is_whole() {
         let end = Ending {
             good: copied(2),
+            index: Some(false),
             check: true,
             ..Ending::default()
         };
         assert_eq!(
-            end.text(State::Damaged, ""),
-            "Check finished: the image is damaged.\n  2 files whole\n\
+            end.text(None, ""),
+            "Check finished with errors.\n  2 files whole\n\
+             Part of the disk's index is damaged.\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy."
         );
@@ -681,7 +661,7 @@ mod tests {
         };
         let joined = if cfg!(windows) { ';' } else { ':' };
         assert_eq!(
-            end.text(State::DiskMissing(1, 2), ""),
+            end.text(Some((1, 2)), ""),
             format!(
                 "Check finished, but a disk of this file system is missing (1 of 2 given): {OLDER}.\n  \
                  3 files whole\n  \

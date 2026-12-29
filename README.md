@@ -93,7 +93,8 @@ This reader is experimental. Do not rely on it as your only way to your data.
 2. **`bcw export disk.img folder`** copies every file that can be read whole. Damaged files are skipped, counted, and named in
    `bcw-skipped.txt`. If a part of the disk's index is damaged, files that read well are copied all the same, although nobody can tell
    whether they are right; they probably are. The end says how many, the list names them in a part of its own, and it says
-   "files may be missing" if what leads to files is damaged. With any of these the exit code is 6.
+   "files may be missing" if what leads to files is damaged. With any of these the exit code is 6. Symlinks and special files are not copied
+   yet: the end says how many there are, the list names them, and that alone is no error.
 3. **`bcw export --rescue disk.img folder`**, into the same folder, then saves the damaged files too, and only those, never under their own names. One is called
    `NAME.incomplete`: what could not be read is zeroes, and the rest is at its place. The list says how many bytes are missing;
    where it says "up to", what was read may be old or at a wrong place too. With `--rescue --all` the other files come too, for an empty folder.
@@ -117,7 +118,9 @@ possible, nothing is written and the exit code is 7.
 
 `bcw` never overwrites a file, so start with an empty folder. A place whose checksum is wrong counts as unreadable.
 
-### If files are damaged
+### If the disk's index is damaged
+
+`bcw` says "Part of the disk's index is damaged." then.
 
 1. **Rescue your files first,** before you use or repair the disk on a Linux computer: steps 2 and 3 above, which also say what the
    ending `.incomplete` means. `bcw` leaves the disk as it is, so you can try again. A computer that uses a

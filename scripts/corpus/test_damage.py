@@ -452,9 +452,9 @@ class Journal(unittest.TestCase):
 
 
 WHOLE, OLDER = b"f 0644 1 1.5 a\nf 0644 1 1.5 b\n", b"f 0644 1 1.5 a\n"
-DAMAGED = (b"bcw: Part of the disk's index is damaged, and files may be missing. (Damaged: journal entries: 1)\n"
+DAMAGED = (b"bcw: Part of the disk's index is damaged, and files may be missing.\n"
            b"bcw: " + corpus.ADVICE + b"\n")
-REPAIRED = DAMAGED.replace(b"journal entries: 1", b"the journal or a btree root, see above")
+REPAIRED = b"Damaged: the journal or a btree root\n"  # what the list says then
 TORN = b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost.\n"
 IN_USE = TORN.replace(b"were cut off and are lost", b"may be lost")  # as bcw had it until 2026-12-29, though nothing was known to be lost
 
@@ -463,10 +463,11 @@ def reply(code, out, err=b""):
     return corpus.Answer(code, out, err, corpus.sha(out), {})
 
 
-def exported(*unchecked, files=(b"a", b"b")):
-    """An export of @files, of which it says that @unchecked could not be checked; or if the image is not damaged, of all."""
+def exported(*unchecked, files=(b"a", b"b"), damaged=b"Damaged: journal entries: 1\n"):
+    """An export of @files, of which it says that @unchecked could not be checked; or if the image is not damaged, of all. Its list
+    begins with @damaged."""
     err = DAMAGED.replace(b"damaged,", b"damaged. %d files were copied that could not be checked," % len(unchecked), 1)
-    listed = corpus.UNCHECKED_PART + b"".join(b"not verified: /%s: all of it\n" % f for f in unchecked)
+    listed = damaged + corpus.UNCHECKED_PART + b"".join(b"not verified: /%s: all of it\n" % f for f in unchecked)
     return corpus.Answer(6, b"", b"  (list: bcw-skipped.txt)\n" + err, corpus.sha(b""), {**dict.fromkeys(files, "1"), corpus.SKIPPED: "1"}, listed)
 
 
@@ -477,12 +478,13 @@ def good_reader(args, imgs, key=b"", timeout=600, **places):
     whole = {e.seq: e for e in damage.entries(image)}
     if args == corpus.EXPORT and imgs[0].endswith("unclean.img"):
         return corpus.Answer(0, b"", b"", corpus.sha(b""), {b"a": "1", b"b": "1"})
+    dropped = any(not image[at + 8] for e in whole.values() for at, _, _, kind in damage.items(image, e.at + damage.START, e.end))
     if args == corpus.EXPORT:
-        return exported(b"a", b"b")
+        return exported(b"a", b"b", **({"damaged": REPAIRED} if dropped else {}))
     if 13 not in whole:
         return reply(0, OLDER, TORN)
-    if any(not image[at + 8] for e in whole.values() for at, _, _, kind in damage.items(image, e.at + damage.START, e.end)):
-        return reply(6, WHOLE, REPAIRED)
+    if dropped:
+        return reply(6, WHOLE, DAMAGED)
     return reply(0, WHOLE) if set(range(whole[13].last_seq, 13)) <= set(whole) else reply(6, WHOLE, DAMAGED)
 
 
@@ -521,10 +523,10 @@ class CheckJournal(unittest.TestCase):
     def test_each_flaw_of_either_reader_is_a_failure(self):
         damaged, torn = (6, DAMAGED), (0, TORN)
         for was, now, want in (
-                (damaged, reply(0, WHOLE), "journal: a replayed entry wrong: %s: exit 0, want 6; answer as undamaged"),
-                (damaged, reply(0, WHOLE, DAMAGED), "journal: a replayed entry wrong: %s: exit 0, want 6"),
-                (damaged, reply(6, WHOLE), "journal: a replayed entry wrong: %s: exit 6, want 6"),
-                (damaged, reply(6, OLDER, DAMAGED), "journal: a replayed entry wrong: %s: exit 6, want 6; answer of the"),
+                (damaged, reply(0, WHOLE), "journal: %s wrong: %%s: exit 0, want 6; answer as undamaged"),
+                (damaged, reply(0, WHOLE, DAMAGED), "journal: %s wrong: %%s: exit 0, want 6"),
+                (damaged, reply(6, WHOLE), "journal: %s wrong: %%s: exit 6, want 6"),
+                (damaged, reply(6, OLDER, DAMAGED), "journal: %s wrong: %%s: exit 6, want 6; answer of the"),
                 (torn, reply(0, OLDER), "journal: %s wrong: %%s: exit 0, want 0; answer of the state"),
                 (torn, reply(0, OLDER, IN_USE), "journal: %s wrong: %%s: exit 0, want 0; answer of the state"),
                 (torn, reply(0, b"", TORN), "journal: %s wrong: %%s: exit 0, want 0; answer another"),
@@ -532,12 +534,25 @@ class CheckJournal(unittest.TestCase):
                 (torn, reply(0, OLDER.replace(b"1.5", b"1.6"), TORN),
                  "journal: %s wrong: %%s: exit 0, want 0; answer another"),
                 (torn, reply(6, OLDER, DAMAGED), "journal: %s wrong: %%s: exit 6, want 0")):
-            wants = [want % what for what in ("the newest entry", "the newest entry's second half",
-                                             "the newest entry's header", "the last entry's header")] if was == torn else [want]
+            wants = [want % what for what in (("the newest entry", "the newest entry's second half", "the newest entry's header",
+                                               "the last entry's header") if was == torn else
+                                              ("a replayed entry", "a key in a replayed entry"))]
             failures = self.flawed(was, now)
             self.assertEqual(len(failures), 2 * len(wants), failures)
             for f, start in zip(failures, [w % who for who in ("bcw.exe", "native") for w in wants]):
                 self.assertTrue(f.startswith(start), f)
+
+    def test_what_is_damaged_is_in_the_list(self):
+        def reader(flawed):
+            def read(args, imgs, *a, **kw):
+                got = good_reader(args, imgs)
+                return dataclasses.replace(got, **flawed(got)) if args == corpus.EXPORT and got.returncode else got
+            return read
+        for flawed in (lambda a: {"listed": a.listed.partition(b"\n")[2]}, lambda a: {"stderr": a.stderr + b"Damaged: btrees: inodes\n"},
+                       lambda a: {"listed": a.listed.replace(b"Damaged: ", b"Damaged: a ")}):
+            _, failures = self.check(windows=reader(flawed))
+            self.assertEqual([f[:f.index(": exit")] for f in failures], [
+                "journal: %s wrong: export: bcw.exe" % what for what in ("a replayed entry", "a key in a replayed entry")])
 
     def test_no_file_is_trusted_after_a_damaged_entry_was_replayed(self):
         for flawed in (exported(b"a"), exported(b"a", b"b", files=(b"a",)), dataclasses.replace(exported(), files={})):

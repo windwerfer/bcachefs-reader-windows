@@ -6,7 +6,7 @@
 use crate::damage::{
     Damage, Faults, Watch, devices_given, leads_to_files, missing_devices, without_a_device,
 };
-use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
+use crate::doubt::{DATA_MISSING, Doubt, Evidence, Extent, Extents, Said};
 use crate::left::never_used;
 use crate::place::{Above, Places};
 use crate::unfinished::Unfinished;
@@ -674,6 +674,10 @@ impl Tree for Image {
         roots.iter().for_each(|&root| each(root, places.of(root)));
     }
 
+    fn details(&self) -> Option<String> {
+        self.damage()?.details()
+    }
+
     fn disk_missing(&self) -> bool {
         self.missing_disk().is_some()
     }
@@ -776,10 +780,7 @@ fn symlink_target(mut data: Vec<u8>, size: u64) -> Result<Vec<u8>> {
     if size == len || size == len + 1 {
         return Ok(data);
     }
-    Err(Error::new(
-        Class::Read,
-        format!("its inode counts {size} bytes of a symlink's target, and {len} were found"),
-    ))
+    Err(Error::new(Class::Read, DATA_MISSING))
 }
 
 fn check_symlink_size(size: u64) -> Result<()> {

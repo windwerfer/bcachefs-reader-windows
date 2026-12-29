@@ -150,7 +150,7 @@ pub fn mount(
         report.say(format_args!(
             "left out of the drive: {left_out}, for a name that Windows cannot hold, or as \
              symlinks and special files are not shown yet. Folders that nobody opened are not \
-             counted. export copies such files too."
+             counted. export copies the files among them, under names that Windows can hold."
         ));
     }
     if !by_user {

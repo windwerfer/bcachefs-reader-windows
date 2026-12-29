@@ -96,7 +96,7 @@ pub fn export(
         done
     });
     let Export { names, renamed, .. } = &export;
-    report.ended(export.files, how.rescue, stopped, |text| {
+    report.ended(export.files, how.rescue, stopped, img.details(), |text| {
         write_list((create, dir), names, "bcw-skipped", |out| {
             out.write(text.as_bytes())
         })
@@ -621,7 +621,6 @@ fn bad(lost: &Lost, say: impl FnOnce(String) -> String) -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::ADVICE;
     use crate::ended;
     use crate::judge::DOUBTFUL_NAMES;
     use crate::out::create;
@@ -701,7 +700,6 @@ mod tests {
                 "  3 files copied",
                 "  1 damaged file skipped",
                 "  (list: bcw-skipped.txt)",
-                ADVICE,
                 "To save what can be read of the skipped file, run it again with --rescue.",
             ]
         );
@@ -766,7 +764,6 @@ mod tests {
                 "  1 file copied",
                 "  2 damaged files skipped",
                 "  (list: bcw-skipped.txt)",
-                ADVICE,
                 AGAIN,
             ]
         );
@@ -814,7 +811,6 @@ mod tests {
                     "  2 files copied",
                     "  1 damaged file saved as NAME.incomplete, as far as it can be read",
                     "  (list: bcw-skipped.txt)",
-                    ADVICE,
                 ]
             );
             let time = std::fs::metadata(part).unwrap().modified().unwrap();
@@ -833,10 +829,10 @@ mod tests {
         assert_eq!(code, 6, "{said}");
         assert_eq!(to.holds(), ["bcw-skipped.txt", "c.incomplete"]);
         assert!(said.contains("/a: damaged: reading file data: EIO\n"));
-        assert!(said.ends_with(&format!(
+        assert!(said.ends_with(
             "\n  1 damaged file saved as NAME.incomplete, as far as it can be read\n  \
-             2 damaged files skipped\n  (list: bcw-skipped.txt)\n{ADVICE}\n"
-        )));
+             2 damaged files skipped\n  (list: bcw-skipped.txt)\n"
+        ));
     }
 
     #[test]
@@ -1050,9 +1046,8 @@ mod tests {
             lines[0],
             "not read: /a: damaged: its extents are wrong; its folder says that it is a file, and its inode that it is a symlink"
         );
-        assert_eq!(lines[1], "not supported: /b: a symlink");
-        assert_eq!(lines[2], format!("not read: /d: {DOUBTFUL_NAMES}"));
-        assert_eq!(lines[3], "Export finished with errors.");
+        assert_eq!(lines[1], format!("not read: /d: {DOUBTFUL_NAMES}"));
+        assert_eq!(lines[2], "Export finished with errors.");
         assert_eq!(
             to.holds(),
             ["bcw-skipped.txt", "d/", "e/", "e/f", "g", "h/"]
@@ -1068,9 +1063,10 @@ mod tests {
             (img().doubtful("l", 0), 0),
             (img().doubtful_dir(""), 6),
         ] {
-            let (got, said) = exported(&img, &Scratch::new("symlinks"));
+            let to = Scratch::new("symlinks");
+            let (got, said) = exported(&img, &to);
             assert_eq!(got, code, "{said}");
-            assert!(said.contains("bcw: not supported: /l: a symlink\n"));
+            assert!(list(&to).contains(&"not supported: /l: a symlink".into()));
             assert!(
                 said.contains("\n  1 symlink or special file left out: not supported yet"),
                 "{said}"
@@ -1145,7 +1141,9 @@ mod tests {
                 "not read: /empty: damaged: a symlink without a target"
             );
             assert_eq!(lines[1], "not read: /l: damaged: reading file data: EIO");
-            assert_eq!(said.contains("not supported: /m: a symlink\n"), !how.rescue);
+            assert!(!said.contains("not supported: /"), "{said}");
+            let link = "not supported: /m: a symlink".to_owned();
+            assert_eq!(list(&to).contains(&link), !how.rescue);
             assert!(said.contains("\n  2 damaged files skipped\n"), "{said}");
         }
     }
@@ -1763,8 +1761,7 @@ mod tests {
                 "{said}"
             );
             assert_eq!(lines[3], "  1 damaged file skipped");
-            assert_eq!(lines[5], ADVICE);
-            assert_eq!(lines.len(), 7);
+            assert_eq!(lines.len(), 6);
         }
     }
 
@@ -1839,7 +1836,6 @@ mod tests {
                 "  1 damaged file skipped",
                 "  1 problem with writing to the target",
                 "  (list: bcw-skipped.txt)",
-                ADVICE,
                 "To save what can be read of the skipped file, run it again with --rescue.",
             ]
         );
@@ -1869,7 +1865,7 @@ mod tests {
             // past the first hundred one line says that there are more
             let more = "not read: more, only counted from here on";
             assert_eq!(said.contains(&more), n > 100);
-            assert_eq!(said.len(), n.min(101) + 6);
+            assert_eq!(said.len(), n.min(101) + 5);
         }
     }
 
@@ -1960,12 +1956,13 @@ mod tests {
         assert_eq!(
             lines(&said),
             [
-                "not supported: /l: a symlink",
                 "Export finished. 1 file copied.",
                 "  1 symlink or special file left out: not supported yet",
+                "  (list: bcw-skipped.txt)",
             ]
         );
-        assert_eq!(to.holds(), ["a"]);
+        assert_eq!(list(&to), ["not supported: /l: a symlink"]);
+        assert_eq!(to.holds(), ["a", "bcw-skipped.txt"]);
     }
 
     #[test]

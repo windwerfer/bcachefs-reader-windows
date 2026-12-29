@@ -61,7 +61,7 @@ pub fn check(
     }
     let part = (!path.is_empty()).then(|| shown(path));
     report.would_rename(renamed);
-    report.checked(good, part, |text| {
+    report.checked(good, part, img.details(), |text| {
         let (at, out) = list?;
         Some(match written(out, |out| out.write(text.as_bytes())) {
             Ok(_) => Ok(host_shown(at)),
@@ -188,7 +188,7 @@ mod tests {
             said,
             format!(
                 "bcw: not read: /b: damaged: reading file data: EIO\n\
-                 bcw: Check finished: damage was found.\n  \
+                 bcw: Check finished with errors.\n  \
                  2 files whole\n  \
                  1 damaged file\n  \
                  1 symlink or special file, not counted as a file\n\
@@ -309,7 +309,7 @@ mod tests {
             assert_eq!((code, named(&said).len()), (6, 1), "{said}");
             assert!(said.starts_with(&format!("bcw: not read: /a: {why}\n")));
             assert!(
-                said.contains("damage was found.\n  1 file whole\n"),
+                said.contains("Check finished with errors.\n  1 file whole\n"),
                 "{said}"
             );
             let at = |report: &mut Report<'_>| check(&img, &create, &[b"a".to_vec()], None, report);
@@ -352,7 +352,7 @@ mod tests {
             assert!(said.starts_with(&named), "{said}");
             assert!(
                 said.contains(
-                    "\nbcw: Check finished: damage was found.\n  1 file whole\n  1 subvolume or \
+                    "\nbcw: Check finished with errors.\n  1 file whole\n  1 subvolume or \
                      snapshot that was not reached: nothing in it was read\n"
                 ),
                 "{said}"
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(code, 6);
         let named = "bcw: not checked: subvolume 2: its path is longer than Windows can hold; ";
         assert!(said.starts_with(named), "{said}");
-        assert!(!said.contains("damage was found"), "{said}");
+        assert!(!said.contains("Check finished with errors"), "{said}");
     }
 
     #[test]
@@ -415,7 +415,9 @@ mod tests {
         let (code, said) = part(&img.file_cut("d/c", b"3", 0));
         assert_eq!(code, 6);
         assert!(
-            said.contains("damage was found.\n  only what is below /d was read\n  1 file whole\n"),
+            said.contains(
+                "Check finished with errors.\n  only what is below /d was read\n  1 file whole\n"
+            ),
             "{said}"
         );
     }

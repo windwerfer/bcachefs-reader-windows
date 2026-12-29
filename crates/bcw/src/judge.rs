@@ -47,8 +47,7 @@ pub fn find(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> Result
     Ok(Found { entries, unread })
 }
 
-pub const DOUBTFUL_NAMES: &str =
-    "what the image says of the names in it is damaged: some may be missing";
+pub const DOUBTFUL_NAMES: &str = "its list of names is damaged";
 
 /// The directory that holds @path.
 pub fn parent(path: &[u8]) -> &[u8] {

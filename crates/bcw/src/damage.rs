@@ -380,7 +380,7 @@ fn gone(made_up: u64, keys: u64, nodes: u64) -> u64 {
     made_up & (!keys | nodes)
 }
 
-/// What was found, for the line that names it.
+/// What was found, for the line that names it in a list: for an expert.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Found {
     /// The open repaired something no btree's loss explains.
@@ -405,13 +405,13 @@ impl fmt::Display for Found {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts = Vec::new();
         if self.repaired {
-            parts.push("the journal or a btree root, see above".to_owned());
+            parts.push("the journal or a btree root".to_owned());
         }
         if self.journal != 0 {
             parts.push(format!("journal entries: {}", self.journal));
         }
         if self.other && parts.is_empty() && self.btrees.is_empty() {
-            parts.push("an inconsistency, see above".to_owned());
+            parts.push("an inconsistency".to_owned());
         }
         if !self.btrees.is_empty() {
             parts.push(format!("btrees: {}", self.btrees.join(", ")));
@@ -425,7 +425,7 @@ impl fmt::Display for Found {
 enum Cause {
     /// So many devices given, of so many.
     DeviceMissing(usize, usize),
-    /// All of it was noted on the image before.
+    /// All of it was noted on the image before, and what was read now reads well.
     Marked,
     /// Damage met now; whether some was noted on the image before.
     Damaged { marked: bool },
@@ -486,17 +486,7 @@ pub fn without_a_device(given: usize, devices: usize) -> Option<Damage> {
     })
 }
 
-/// What is known of an image, for the end of an export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Healthy,
-    Damaged,
-    /// So many of its disks were given, of so many. What cannot be read then may be
-    /// damaged, or on the others.
-    DiskMissing(usize, usize),
-}
-
-/// Why an answer may be incomplete or wrong.
+/// Why an answer may be incomplete or wrong, or that the image has a mark of that.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Damage {
     cause: Cause,
@@ -504,11 +494,23 @@ pub struct Damage {
 }
 
 impl Damage {
-    pub fn state(&self) -> State {
+    /// So many of its disks were given, of so many, if not all. What cannot be read then may
+    /// be damaged, or on the others.
+    pub fn missing_disk(&self) -> Option<(usize, usize)> {
         match self.cause {
-            Cause::DeviceMissing(given, devices) => State::DiskMissing(given, devices),
-            _ => State::Damaged,
+            Cause::DeviceMissing(given, devices) => Some((given, devices)),
+            _ => None,
         }
+    }
+
+    /// Whether the answer cannot be relied on: not for a mark alone, as on Linux.
+    pub fn is_error(&self) -> bool {
+        self.cause != Cause::Marked
+    }
+
+    /// Whether the image says itself that it lost data before.
+    pub fn is_marked(&self) -> bool {
+        matches!(self.cause, Cause::Marked | Cause::Damaged { marked: true })
     }
 
     #[cfg(test)]
@@ -516,6 +518,14 @@ impl Damage {
         Damage {
             cause: Cause::DeviceMissing(1, 2),
             found: Found::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn of_a_mark() -> Self {
+        Damage {
+            cause: Cause::Marked,
+            ..Damage::of_btrees(&["inodes"])
         }
     }
 
@@ -548,43 +558,22 @@ pub fn index_damaged(files: Option<&str>, missing: bool) -> String {
 pub const ADVICE: &str = "Rescue your files first, before you use or repair the disk on a Linux \
                           computer. Repair only a copy.";
 
+/// What is said of a disk with such a mark.
+pub const MARKED: &str = "This disk is marked as having lost data earlier.";
+
 impl Damage {
     /// Of damage to the index that was met now: whether files may be missing that nobody can
-    /// name, and what an expert asks for.
-    pub fn index(&self) -> Option<(bool, String)> {
-        let Cause::Damaged { marked } = self.cause else {
-            return None;
-        };
-        let mark = match marked {
-            true => " Its mark of data lost earlier stays until a repair.",
-            false => "",
-        };
-        Some((self.found.names, format!("{mark}{}", self.found())))
+    /// name.
+    pub fn index(&self) -> Option<bool> {
+        matches!(self.cause, Cause::Damaged { .. }).then_some(self.found.names)
     }
 
-    /// What was found, in brackets.
-    fn found(&self) -> String {
-        match self.found.any() {
-            true => format!(" (Damaged: {})", self.found),
-            false => String::new(),
-        }
-    }
-
-    /// What happened, and what an expert asks for.
-    pub fn what(&self) -> String {
-        if let Some((missing, rest)) = self.index() {
-            return index_damaged(None, missing) + &rest;
-        }
-        let what = match self.cause {
-            Cause::DeviceMissing(given, devices) => {
-                let missing = missing_device(given, devices);
-                format!("{missing}: {OLDER}. What was read is still there.")
-            }
-            _ => "the image is marked as having lost data earlier: files may be missing or \
-                  wrong. What was read is still there. The mark stays until a repair."
-                .into(),
-        };
-        what + &self.found()
+    /// What was found now, for an expert: a line of a list.
+    pub fn details(&self) -> Option<String> {
+        (self.is_error() && self.found.any()).then(|| match self.cause {
+            Cause::DeviceMissing(..) => format!("Damaged, or on the missing disk: {}", self.found),
+            _ => format!("Damaged: {}", self.found),
+        })
     }
 }
 
@@ -592,11 +581,21 @@ impl Damage {
 /// what to do.
 impl fmt::Display for Damage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let advice = match self.cause {
-            Cause::DeviceMissing(..) => give_all(),
-            _ => ADVICE.into(),
-        };
-        write!(f, "{}\nbcw: {advice}", self.what())
+        match self.cause {
+            Cause::DeviceMissing(given, devices) => {
+                let missing = missing_device(given, devices);
+                let read = "What was read is still there.";
+                write!(f, "{missing}: {OLDER}. {read}\nbcw: {}", give_all())
+            }
+            Cause::Marked => write!(f, "{MARKED}"),
+            Cause::Damaged { .. } => {
+                write!(
+                    f,
+                    "{}\nbcw: {ADVICE}",
+                    index_damaged(None, self.found.names)
+                )
+            }
+        }
     }
 }
 
@@ -783,15 +782,12 @@ mod tests {
             (found(false, 0, true, &["inodes"]), "btrees: inodes"),
             (
                 found(true, 2, false, &["inodes", "snapshots"]),
-                "the journal or a btree root, see above; journal entries: 2; \
+                "the journal or a btree root; journal entries: 2; \
                  btrees: inodes, snapshots",
             ),
-            (
-                found(true, 0, true, &[]),
-                "the journal or a btree root, see above",
-            ),
+            (found(true, 0, true, &[]), "the journal or a btree root"),
             (found(false, 1, true, &[]), "journal entries: 1"),
-            (found(false, 0, true, &[]), "an inconsistency, see above"),
+            (found(false, 0, true, &[]), "an inconsistency"),
         ] {
             assert!(got.any(), "{want}");
             assert_eq!(got.to_string(), want);
@@ -800,46 +796,42 @@ mod tests {
 
     #[test]
     fn the_message_says_what_happened_and_what_to_do_in_two_lines() {
-        let said = |cause, btree| {
-            let d = Damage {
-                cause,
-                ..Damage::of_btrees(&[btree])
-            };
-            let lines: Vec<String> = d.to_string().lines().map(str::to_owned).collect();
-            assert_eq!(lines.len(), 2, "{lines:?}");
-            let what = lines[0].strip_suffix(&format!(" (Damaged: btrees: {btree})"));
-            (what.unwrap().to_owned(), lines[1].clone())
+        let damage = |cause, btree| Damage {
+            cause,
+            ..Damage::of_btrees(&[btree])
         };
         let advice = "bcw: Rescue your files first, before you use or repair the disk on a Linux \
                       computer. Repair only a copy.";
         const INDEX: &str = "Part of the disk's index is damaged";
-        let damaged = Cause::Damaged { marked: false };
-        assert_eq!(
-            said(damaged, "inodes"),
-            (format!("{INDEX}."), advice.into())
-        );
-        assert_eq!(
-            said(damaged, "dirents").0,
-            format!("{INDEX}, and files may be missing.")
-        );
-        assert_eq!(
-            said(Cause::Damaged { marked: true }, "inodes").0,
-            format!("{INDEX}. Its mark of data lost earlier stays until a repair.")
-        );
+        for marked in [false, true] {
+            let now = Cause::Damaged { marked };
+            let inodes = damage(now, "inodes");
+            assert_eq!(inodes.to_string(), format!("{INDEX}.\n{advice}"));
+            assert_eq!(
+                damage(now, "dirents").to_string(),
+                format!("{INDEX}, and files may be missing.\n{advice}")
+            );
+            assert!(inodes.is_error());
+            assert_eq!(inodes.is_marked(), marked);
+            assert_eq!(inodes.details().unwrap(), "Damaged: btrees: inodes");
+        }
 
-        let marked = said(Cause::Marked, "inodes");
-        assert!(marked.0.contains("lost data earlier"));
-        assert!(marked.0.ends_with("The mark stays until a repair."));
-        assert_eq!(marked.1, advice);
+        let marked = damage(Cause::Marked, "inodes");
+        assert_eq!(marked.to_string(), MARKED);
+        assert!(marked.is_marked() && !marked.is_error());
+        assert_eq!((marked.index(), marked.details()), (None, None));
 
-        let missing = said(Cause::DeviceMissing(1, 2), "inodes");
-        assert!(
-            missing
-                .0
-                .contains("device of this filesystem is missing (1 of 2 found)")
+        let missing = damage(Cause::DeviceMissing(1, 2), "inodes");
+        let said = missing.to_string();
+        let lines: Vec<_> = said.lines().collect();
+        assert!(lines[0].contains("device of this filesystem is missing (1 of 2 found)"));
+        assert!(lines[1].contains("all its image files"));
+        assert!(!said.contains("amaged"));
+        assert_eq!(
+            missing.details().unwrap(),
+            "Damaged, or on the missing disk: btrees: inodes"
         );
-        assert!(missing.1.contains("all its image files"));
-        assert!(!missing.0.contains("is damaged"));
+        assert_eq!(Damage::of_a_missing_device().details(), None);
     }
 
     #[test]

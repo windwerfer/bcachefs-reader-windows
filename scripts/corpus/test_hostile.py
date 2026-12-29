@@ -94,6 +94,19 @@ def listing(m, now="2.5"):
     return ("\n".join(lines) + "\n").encode()
 
 
+def with_links(a, m):
+    """The export @a that left out the symlinks and special files of the manifest @m: said and listed as bcw does."""
+    others = sorted(p for p, e in m.items() if e["kind"] not in "fd")
+    if others or a.returncode:
+        a.listed += b"".join(b"not supported: /%s: a symlink\n" % corpus.esc(p).encode() for p in others)
+        if others:
+            a.stderr += b"  %d symlink%s left out: not supported yet\n" % (
+                len(others), b" or special file" if len(others) == 1 else b"s or special files")
+        a.stderr += b"  (list: bcw-skipped.txt)\n"
+        a.files[corpus.SKIPPED] = corpus.list_of(a)
+    return a
+
+
 def damaged_reply(name, args, m=None):
     """What bcw answers to @args on the DAMAGED row @name's image, whose manifest is @m: stderr as the fs/ log and
     bcw's line, and all but what is below the unreadable directory."""
@@ -108,9 +121,7 @@ def damaged_reply(name, args, m=None):
         out = listing(m) if args == corpus.LIST else b""
         files = {p: e["sha256"] for p, e in m.items() if e["kind"] == "f"} if args == corpus.EXPORT else {}
         a = corpus.Answer(code, out, b"missing subvolume 999\n" + line + b"ENOENT\n", corpus.sha(out), files)
-        if args == corpus.EXPORT:
-            files[corpus.SKIPPED] = corpus.list_of(a)
-        return a
+        return with_links(a, m) if args == corpus.EXPORT else a
     if args[0] == "cat":
         return corpus.Answer(0, b"<k>", b"", MANIFEST[want]["sha256"], {})
     return corpus.Answer(0, b"d 0755 0 1.5 back\n", b"", corpus.sha(b"d 0755 0 1.5 back\n"), {})

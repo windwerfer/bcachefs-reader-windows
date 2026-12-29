@@ -2,6 +2,9 @@
 //! What a file's extents say of damage that a read does not show: a lost or
 //! misplaced one reads as a hole.
 
+/// Said of a file whose data does not fit what its inode says of it, or that has less of it.
+pub const DATA_MISSING: &str = "part of its data is missing";
+
 /// Why a file that could be read is damaged all the same.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Doubt {
@@ -88,29 +91,17 @@ impl Extents {
         };
         let past = if inode.size_dirty { 0 } else { self.past };
         let bytes = |sectors: u64| sectors.saturating_mul(512);
-        let mut why = Vec::new();
-        if counted != self.found {
-            why.push(format!(
-                "its inode counts {} bytes of data, and {} were found",
-                bytes(counted),
-                bytes(self.found)
-            ));
-        }
-        if past != 0 {
-            why.push(format!("{} bytes of data lie past its end", bytes(past)));
-        }
-        if self.unwritten != 0 {
-            why.push(format!(
-                "{} bytes with a checksum are marked as never written",
-                bytes(self.unwritten)
-            ));
-        }
         let missing = counted
             .saturating_sub(self.found)
             .saturating_add(past)
             .saturating_add(self.unwritten);
-        (!why.is_empty()).then(|| Doubt {
-            why: why.join("; "),
+        let why = match missing {
+            0 if counted == self.found => return None,
+            0 => "more data was found than belongs to it",
+            _ => DATA_MISSING,
+        };
+        Some(Doubt {
+            why: why.into(),
             missing: bytes(missing),
         })
     }
@@ -202,11 +193,10 @@ mod tests {
     fn a_wrong_count_is_one_unless_the_inode_disowns_it() {
         let few = doubt(&[data(0, 8)], &said(24)).unwrap();
         assert_eq!(few.missing, 16 * 512);
-        assert_eq!(
-            few.why,
-            "its inode counts 12288 bytes of data, and 4096 were found"
-        );
-        assert_eq!(doubt(&[data(0, 8)], &said(1)).unwrap().missing, 0);
+        assert_eq!(few.why, DATA_MISSING);
+        let many = doubt(&[data(0, 8)], &said(1)).unwrap();
+        assert_eq!(many.missing, 0);
+        assert_eq!(many.why, "more data was found than belongs to it");
         let disowned = Said {
             sectors_dirty: true,
             ..said(24)
@@ -225,10 +215,7 @@ mod tests {
             let extents = [data(0, 8), moved];
             let got = doubt(&extents, &said(16)).unwrap();
             assert_eq!(got.missing, past * 512);
-            assert_eq!(
-                got.why,
-                format!("{} bytes of data lie past its end", past * 512)
-            );
+            assert_eq!(got.why, DATA_MISSING);
             let cut_short = Said {
                 size_dirty: true,
                 ..said(16)
@@ -241,10 +228,7 @@ mod tests {
     fn data_marked_as_never_written_is_one_if_it_has_a_checksum() {
         let got = doubt(&[data(0, 8), reserved(8, 16, true)], &said(16)).unwrap();
         assert_eq!(got.missing, 8 * 512);
-        assert_eq!(
-            got.why,
-            "4096 bytes with a checksum are marked as never written"
-        );
+        assert_eq!(got.why, DATA_MISSING);
     }
 
     #[test]
