@@ -62,6 +62,12 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. What 
   A test that crashes on purpose sets `WINEDLLOVERRIDES=winedbg.exe=d` and has a time limit (2026-12-25).
 - **Wine gives a program the `TEMP` of its own registry,** not the one of the shell; `wine cmd /c "set TEMP=...&&PROGRAM"` changes it.
 
+- **A drive letter belongs to one logon.** What a `bcw` with administrator's rights (or one started over ssh) mounts as `X:` is not seen by
+  Explorer, which has none. With the name `\\.\X:` for the mount point, which needs those rights, WinFsp asks Windows' mount manager, and then
+  everybody sees it (both tried in the VM, 2026-12-29).
+- **A scheduled task runs with low priority** (7), and so does all it starts: in the VM a PowerShell script then took minutes to begin. `-Priority 4`.
+- **The snapshot `clean` logs its user on at its first start only.** What needs the desktop starts from `clean`, not from a snapshot made later.
+
 ## Real devices
 
 - **`realdev.sh prepare-nvme` does not notice every mounted partition.** It looks for the partition's device number in

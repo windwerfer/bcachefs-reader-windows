@@ -1,0 +1,61 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# `bcw mount` in the Windows 11 test VM, from the snapshot `clean`, whose first start logs the user on, which a
+# later one does not; so WinFsp is installed anew each time. bcw.exe and the images go in, mount.ps1 runs at the desktop as a user without administrator's
+# rights, its results come out, then a picture of Explorer with the drive, and the VM stops. The VM proves nothing
+# for alpha or beta (docs/agents/decisions.md, 2026-12-16).
+# usage: scripts/winvm/mount.sh IMAGES OUT [PARTS]
+#   IMAGES  a directory with mixed.img, damaged.img, many.img, small.img, large.img (mount-images.py)
+#   OUT     a directory for results.txt and explorer.png
+#   PARTS   of mixed,damaged,ends,speed; all without it
+# Exit 0 only if results.txt has a PASS and no FAIL.
+source "$(dirname "$0")/lib.sh"
+
+ROOT=$(cd "$WINVM/../.." && pwd)
+WINDOWS=x86_64-pc-windows-gnu
+EXE=${CARGO_TARGET_DIR:-$ROOT/crates/bcw/target}/$WINDOWS/release/bcw.exe
+GUEST='C:\mount' GUEST_SCP=C:/mount
+WAIT=${WINVM_MOUNT_TIMEOUT:-3600}
+
+[[ $# -eq 2 || $# -eq 3 ]] || die "usage: mount.sh IMAGES OUT [PARTS]"
+images=$1 out=$2 parts=${3:-mixed,damaged,ends,speed}
+[[ "$parts" =~ ^[a-z,]+$ ]] || die "$parts: not a list of parts"
+running && die "the VM is running; scripts/winvm/stop.sh first (this run starts from the snapshot clean)"
+need=()
+[[ "$parts" != *mixed* && "$parts" != *ends* ]] || need+=("$images/mixed.img")
+[[ "$parts" != *damaged* ]] || need+=("$images/damaged.img")
+[[ "$parts" != *speed* ]] || need+=("$images"/{many,small,large}.img)
+[[ " ${need[*]} " == *"/mixed.img "* ]] || need+=("$images/mixed.img")  # for the picture
+for f in "${need[@]}"; do [[ -f "$f" ]] || die "$f is missing (scripts/winvm/mount-images.py makes it)"; done
+mkdir -p "$out"
+check_lock winfsp-msi
+msi=$(lock_path winfsp-msi)
+
+(cd "$ROOT/crates/bcw" && cargo build --locked --release --target "$WINDOWS")
+
+trap '"$WINVM/stop.sh"' EXIT
+"$WINVM/snapshot.sh" restore clean
+"$WINVM/start.sh"
+vm_ssh "mkdir $GUEST"
+"$WINVM/copy-in.sh" "$msi" "$GUEST_SCP/winfsp.msi"
+vm_ssh "start /wait msiexec /i $GUEST\\winfsp.msi /qn /norestart"
+"$WINVM/copy-in.sh" "$EXE" "$WINVM/mount.ps1" "${need[@]}" "$GUEST_SCP/"
+
+# at_desktop TASK ARGS...: mount.ps1 with ARGS in the session of whoever is logged on, without administrator's rights
+at_desktop() { vm_ssh "powershell -NoProfile -ExecutionPolicy Bypass -File $GUEST\\mount.ps1 -Start $*"; }
+
+wait_for 300 vm_ssh 'tasklist /fi "imagename eq explorer.exe" | findstr /i explorer.exe' >/dev/null 2>&1 \
+  || die "nobody is logged on at the VM's desktop"
+at_desktop bcw-check -Only "$parts"
+code=0
+wait_for "$WAIT" vm_ssh "if not exist $GUEST\\done.txt exit 1" || { echo "winvm: mount.ps1 did not end in ${WAIT}s" >&2; code=1; }
+"$WINVM/copy-out.sh" "$GUEST_SCP/results.txt" "$out/results.txt" || code=1
+cat "$out/results.txt"
+grep -aq '^PASS' "$out/results.txt" || code=1
+! grep -aq 'FAIL ' "$out/results.txt" || code=1
+
+at_desktop bcw-show -Show mixed.img
+wait_for 300 vm_ssh "if not exist $GUEST\\shown.txt exit 1" || { echo "winvm: no drive to show" >&2; code=1; }
+sleep "${WINVM_SHOW_WAIT:-20}"  # for Explorer to draw it
+"$WINVM/screen.sh" "$out/explorer.png"
+exit "$code"
