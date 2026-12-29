@@ -194,9 +194,15 @@ impl Watch {
             || (btree == Btree::extents && self.extents_gone.get())
     }
 
+    /// Whether what was found cannot be tied to a btree, `fs/` having met an
+    /// @inconsistency or not: any file may be wrong then, and any name missing.
+    fn anywhere(&self, inconsistency: bool) -> bool {
+        self.repaired || self.journal.unverified != 0 || inconsistency
+    }
+
     /// Whether something is lost that cannot be tied to single files, so that
     /// none can be trusted: a btree that all depend on or without its root, or
-    /// what the journal replayed. Data marked as lost before this open is not
+    /// what can be anywhere. Data marked as lost before this open is not
     /// that: every node in use may be good. Only the btrees @of count.
     pub fn untied(&self, fs: &Fs, of: impl Fn(Btree) -> bool) -> bool {
         let of_all = |b: Btree| {
@@ -205,9 +211,7 @@ impl Watch {
             let node = !TIED.contains(&b) && self.unverified.get() & bit(b) != 0;
             root || extents || node || fs.btree.cache.roots.error(b.0).is_some()
         };
-        self.repaired
-            || self.journal.unverified != 0
-            || fs.flags.get(FsFlag::topology_error)
+        self.anywhere(inconsistency(fs))
             || (0..BTREES)
                 .map(Btree)
                 .any(|b| of(b) && relevant(fs, b) && of_all(b))
@@ -226,14 +230,9 @@ impl Watch {
         let found = Found {
             repaired: self.repaired,
             journal: self.journal.unverified,
-            other: [FsFlag::error, FsFlag::topology_error, FsFlag::emergency_ro]
-                .into_iter()
-                .any(|f| fs.flags.get(f)),
+            other: inconsistency(fs),
             btrees: lost.iter().map(|b| b.to_string()).collect(),
-            names: self.repaired
-                || self.journal.unverified != 0
-                || fs.flags.get(FsFlag::topology_error)
-                || lost.iter().any(|&b| leads_to_files(b)),
+            names: self.anywhere(inconsistency(fs)) || lost.iter().any(|&b| leads_to_files(b)),
         };
         if !found.any() {
             return without_a_device(given, devices);
@@ -249,6 +248,14 @@ impl Watch {
             found,
         })
     }
+}
+
+/// Whether `fs/` met an inconsistency, which it does not say where. A sound image
+/// sets none of these, nor do a damaged node, an unclean end or a missing device.
+fn inconsistency(fs: &Fs) -> bool {
+    [FsFlag::error, FsFlag::topology_error, FsFlag::emergency_ro]
+        .into_iter()
+        .any(|f| fs.flags.get(f))
 }
 
 /// How many devices of @fs were given, and how many it has.
@@ -669,6 +676,17 @@ mod tests {
         ] {
             assert_eq!(w.noted(b), lost, "{b}");
         }
+    }
+
+    #[test]
+    fn what_nobody_can_attribute_can_be_anywhere() {
+        let mut w = watch();
+        assert!(!w.anywhere(false));
+        assert!(w.anywhere(true));
+        w.repaired = true;
+        assert!(w.anywhere(false));
+        (w.repaired, w.journal.unverified) = (false, 1);
+        assert!(w.anywhere(false));
     }
 
     #[test]

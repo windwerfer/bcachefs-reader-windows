@@ -397,8 +397,10 @@ Entry shape:
 - 2026-12-29, session speak: the checks take a crash from what `bcw` says ("has stopped unexpectedly") since its exit code is 6 then; a hang is ended with all its processes. Reason: else the hostile runs would
   count a crash as a clean error.
 - 2026-12-29, session speak: files that could not be checked are not named on the screen, only in the list: one broken place can stand for thousands. `bcw check` without `--list` says that `--list FILE` names them.
-- 2026-12-29, session speak: "files may be missing" is said if `dirents`, `subvolumes`, `snapshots` or a btree unknown to this version is damaged, if a journal entry or an open that had to repair is not to be trusted, or if a
+- 2026-12-29, session speak: "files may be missing" is said if `dirents`, `subvolumes`, `snapshots` or a btree unknown to this version is damaged, if a journal entry or an open that had to repair is not to be trusted, if `fs/` met an inconsistency that nobody can attribute (its flags `error`, `topology_error`, `emergency_ro`), or if a
   folder or snapshot could not be read whole; not for `inodes`, `extents` and `reflink`, as a file whose inode or data is gone is named.
+- 2026-12-29, session speak: after such an inconsistency no file that is read later is vouched for either: it is copied and counts as not checked. None of the three flags is set on a sound image, an
+  unclean one, one with a disk missing or one whose nodes only have wrong checksums (every image of the corpus and `LOST`, looked at one by one).
 - 2026-12-29, session speak: a file that could not be checked and has no room in the target is left out as damaged, with the reason, only if its inode is in doubt, as its size may be wrong then; else the disk is full, and that ends the export.
 - 2026-12-29, session speak: `--rescue` alone saves damaged files only; what else there is counts as "left out that are not damaged". `--rescue --all` stays: all in one go, for an empty folder.
 - 2026-12-29, session speak: these checks changed because the behaviour was decided anew, none to let a fault pass: `untrue()` and `unexplained()` take a wrong or extra file only if the list names it as not checked, and now also compare
