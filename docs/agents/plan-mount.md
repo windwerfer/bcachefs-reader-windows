@@ -1,7 +1,7 @@
 # Plan: the drive in Explorer
 
 Of 2026-12-29, for [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence). The owner wants it next ([backlog](backlog.md), section 00). First a trial that shows whether the way works and how fast it is; only
-then the finished drive. **Part 1 is done** (2026-12-29); part 2 waits for the owner's word.
+then the finished drive. **Part 1 is done** (2026-12-29); of part 2 the owner has ordered point 1 (2026-12-29).
 
 ## What a user gets at the end
 
@@ -43,11 +43,11 @@ In this order, changed after the trial; each its own brief.
    the owner makes partitions there.
 3. **Names:** as `export`, lookalikes for forbidden characters ([decision](decisions.md), 2026-12-29); equal names get a number. The drive cannot know where Explorer copies to, and need not. Symlinks as Windows links (same
    decision; what Explorer does when it copies one is to be tried).
-4. Several questions at once, snapshots, large folders: two of more than 200,000 names used in turn still drive each other out of the memory.
+4. The real space that a file takes, as `du` shows it on Linux, for "Size on disk": now the drive gives the full size for both. Several questions at once, snapshots, large folders: two of more than 200,000 names used in turn still drive each other out of the memory.
 5. How somebody without a command line starts and ends it: a small window or a symbol beside the clock, with "stop". With it **a log:** the Windows Event Log, as Linux writes to the kernel's and NTFS to the system's (the owner,
    2026-12-29). In it: damage, files that could not be read, with their names, a crash, the drive opened and closed; not the same error again and again. WinFsp's `FspEventLog` works for an ordinary user and needs no registration
    (tried in the VM): Application log, source "WinFsp", the text begins with our name. The commands go on writing to the terminal and their lists.
 
 ## Open, for the owner
 
-- whether part 2 begins now, with 1 and 2.
+- whether point 2 follows.

@@ -844,3 +844,9 @@ it; exFAT and FAT have no such files.
 ## 2026-12-29 (the owner): a file that does not fit is skipped
 
 As `cp` on Linux: `export` names it and goes on with the next, even if that is not perfect on a full disk. Supersedes "`export` stops when the target is full" of the same day.
+
+## 2026-12-29 (the owner): the engine of the drive in a process of its own
+
+For all three readers. What the user and Explorer talk to runs in a process without the engine; the engine has one of its own for each disk. After a crash the drive stays, the user is told in plain words, and the engine starts
+again. What was asked when it crashed is not asked again by itself, only if the user wishes it; after a few crashes of one disk it stops for good. A hang has no time limit of ours, as a slow disk looks
+the same; "stop" always works. Real disks come after it, on the owner's word.

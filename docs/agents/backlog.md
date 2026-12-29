@@ -5,14 +5,11 @@ shortfall, queued or not, is in [gaps](../gaps.md).
 
 ## 00. Next: the drive in Explorer
 
-The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks. The plan: [plan-mount](plan-mount.md). The trial is done and merged (2026-12-29); part 2 waits for the owner's word. Beta needs it.
+The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks. The plan: [plan-mount](plan-mount.md). The trial is done and merged (2026-12-29); of part 2 the owner has ordered point 1, the engine in a process of its own. Beta needs it.
 
-## 0d. Shorter messages, and no output limit
+## 0d. How much fuzzing
 
-What the owner approved on 2026-12-29 ([decision](decisions.md), "messages beyond Linux, and no output limit"), one small change. Exit code 8, `--max-output` and `--no-limit` go with the limit; the contract and the corpus rows
-change with them, the floor for `output_limited` by the same decision. To look at in the same go: one file's pointer to a wrong place sets the engine's `error`, and then every later file counts as not checked, more than is true.
-
-After it: how much fuzzing of the engine is still of use, as it finds mostly upstream's faults.
+How much fuzzing of the engine is still of use, as it finds mostly upstream's faults.
 
 ## 0a. A check against encoded files
 
