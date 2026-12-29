@@ -125,6 +125,8 @@ class Exit(enum.IntEnum):
 
 
 CLEAN_CODES = {0, *Exit}
+# bcw says itself that its second process, with the engine in it, crashed, and ends with Exit.READ. Here that stays a crash
+CRASHED, CRASHED_LINE = 101, b"bcw: The part that reads the disk has stopped unexpectedly. "
 MIN_SUPER_LINES = 20  # an oracle show-super shorter than this printed an error, not a superblock
 # upstream src/bcachefs.rs warns about the host kernel (no CONFIG_RUST), not about the image
 ORACLE_HOST_WARNING = ("WARNING:", "         please")
@@ -389,11 +391,11 @@ LEFT_OVER = 10  # seconds a killed program's output may stay open: another progr
 def run_limited(cmd, timeout, secret):
     """subprocess.run with its output captured, but on Windows that waits without a limit for the output of a program
     it killed. The TimeoutExpired says so if the output stayed open."""
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
         out, err = p.communicate(secret, timeout)
     except subprocess.TimeoutExpired as e:
-        p.kill()
+        end_all(p)
         try:
             out, err = p.communicate(timeout=LEFT_OVER)
         except subprocess.TimeoutExpired as left:
@@ -401,9 +403,21 @@ def run_limited(cmd, timeout, secret):
                 b"\n(killed, but a program it left behind still held its output open %d s later)" % LEFT_OVER)
         raise subprocess.TimeoutExpired(cmd, timeout, out, err) from None
     except BaseException:
-        p.kill()
+        end_all(p)
         raise
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def end_all(p):
+    """The program @p of run_limited() ended by force, and the second process that bcw is: with the first one alone gone it
+    would read on, or hang for ever."""
+    if ON_WINDOWS:
+        with contextlib.suppress(OSError):  # the first process ends all the same
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
+    p.kill()
 
 
 def remove_tree(path, waits=(0.2, 0.5, 1, 2, 5)):
@@ -474,7 +488,8 @@ class Program:
         if out:
             remove_tree(out)
         r = run(self.command(args, imgs, **places), timeout, key)
-        a = Answer(r.returncode, r.stdout, r.stderr, sha(r.stdout), file_shas(out) if out else {})
+        code = CRASHED if CRASHED_LINE in r.stderr else r.returncode
+        a = Answer(code, r.stdout, r.stderr, sha(r.stdout), file_shas(out) if out else {})
         for name in (f for f in a.files if is_list(a, f)):
             with open(os.path.join(os.fsencode(out), name), "rb") as f:
                 text = f.read()
@@ -564,9 +579,9 @@ WINE_HEAP = b":warn:heap:"
 
 class Wine(Program):
     """bcw.exe under Wine, its heap watched: a run Wine warns of a damaged heap in answers with the
-    exit code Windows would have ended it with."""
+    exit code Windows would have ended it with. A crash waits for no debugger of Wine's."""
     def __init__(self, exe):
-        super().__init__(["env", "WINEDEBUG=-all,warn+heap", "wine", exe], ";")
+        super().__init__(["env", "WINEDEBUG=-all,warn+heap", "WINEDLLOVERRIDES=winedbg.exe=d", "wine", exe], ";")
 
     def __call__(self, args, imgs, key=b"", timeout=600, **places):
         a = super().__call__(args, imgs, key, timeout, **places)

@@ -109,6 +109,12 @@ function Invoke-Bcw([string[]]$Arguments, [switch]$Hash) {
     return [pscustomobject]@{ Code = $p.ExitCode; Out = $data; Err = $err.Result }
 }
 
+# Ends bcw.exe, which is two processes: the one that was started here, and one of its own that reads.
+function Stop-Bcw($p) {
+    if ($env:OS -eq 'Windows_NT') { cmd /c "taskkill /PID $($p.Id) /T /F >nul 2>nul" | Out-Null }
+    try { $p.Kill() } catch [System.InvalidOperationException] { }  # it has ended
+}
+
 # The same for the small images of the self-test, where a command that takes longer than $LimitSeconds hangs, or its
 # crash shows a window: it is ended, with the code -1. $InARow of these or crashes in a row end the self-test.
 function Wait-Limited($p, $stdout, $err, [bool]$hash) {
@@ -122,11 +128,12 @@ function Wait-Limited($p, $stdout, $err, [bool]$hash) {
         $code, $text = $p.ExitCode, $err.Result
         $data = $ms.ToArray()
     } else {
-        try { $p.Kill() } catch [System.InvalidOperationException] { }  # it has just ended
+        Stop-Bcw $p
         $code, $text = -1, "no exit within $LimitSeconds s, so it was ended"
     }
-    # bcw's own exit codes are small; Windows' for a crash are 0xC0000005 and such, negative here
-    if ($code -lt 0 -or $code -gt 255) { $Script:Broken++ } else { $Script:Broken = 0 }
+    # bcw's own exit codes are small; Windows' for a crash are 0xC0000005 and such, negative here. Of a crash of its second
+    # process bcw says so itself
+    if ($code -lt 0 -or $code -gt 255 -or $text -match 'The part that reads the disk has stopped unexpectedly') { $Script:Broken++ } else { $Script:Broken = 0 }
     if ($Script:Broken -ge $InARow) { throw "stopped after $InARow crashes or hangs of bcw.exe in a row, the last: exit $code, $(Last-Lines $text 2)" }
     $out = $data
     if ($hash) { $out = ([System.Security.Cryptography.SHA256]::Create().ComputeHash($data) | ForEach-Object { $_.ToString('x2') }) -join '' }

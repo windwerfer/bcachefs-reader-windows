@@ -83,7 +83,7 @@ An image on several files is given as a list, separated as in PATH (`;` on
 Windows, `:` elsewhere). Paths inside the image are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
 or the image is damaged or a disk of it was not given, and files may be missing or wrong
-in what was read (stderr says so), 7 a name Windows cannot hold (export --strict-names), 8 over the output limit: nothing written.
+in what was read (stderr says so), or bcw stopped unexpectedly, 7 a name Windows cannot hold (export --strict-names), 8 over the output limit: nothing written.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6.";
 
@@ -134,6 +134,13 @@ pub enum Command {
     },
     Version,
     Help,
+}
+
+impl Command {
+    /// Whether it opens an image.
+    pub fn reads_image(&self) -> bool {
+        !matches!(self, Command::Version | Command::Help)
+    }
 }
 
 fn usage(msg: impl std::fmt::Display) -> Error {
@@ -361,6 +368,18 @@ mod tests {
         let alone = parsed(&["export", "--all", "a.img", "out"]).unwrap_err();
         assert_eq!(alone.class, Class::Usage);
         assert!(alone.msg.starts_with("--all needs --rescue: "));
+    }
+
+    #[test]
+    fn help_and_version_read_no_image() {
+        for (a, reads) in [
+            (&["help"][..], false),
+            (&["version"], false),
+            (&["show-super", "a.img"], true),
+            (&["export", "a.img", "out"], true),
+        ] {
+            assert_eq!(parsed(a).unwrap().reads_image(), reads, "{a:?}");
+        }
     }
 
     #[test]

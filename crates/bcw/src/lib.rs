@@ -16,6 +16,7 @@ mod left;
 mod lost;
 mod origin;
 mod out;
+pub mod parts;
 mod place;
 mod renamed;
 mod report;

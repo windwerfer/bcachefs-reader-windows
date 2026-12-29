@@ -1,6 +1,6 @@
 # Hostile images
 
-> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-28 · **Change:** minor (names that `export` changes; the path of a subvolume is found by steps of our own; `bcw check` has no output limit; a repaired superblock; details of findings in the engine are kept outside until they are reported; panics only Windows has; an export's checks of a damaged file; `list` and `export` go on past what cannot be read; damage that `fs/` reads past ends with an error; the hostile run compares answers; a damaged btree root is an error or a recorded loss; a pointer to another btree node no longer loops for ever; fuzzing per target in CI) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
+> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-29 · **Change:** minor (`bcw` reads in a second process and says a crash in plain words; names that `export` changes; the path of a subvolume is found by steps of our own; `bcw check` has no output limit; a repaired superblock; details of findings in the engine are kept outside until they are reported; panics only Windows has; an export's checks of a damaged file; `list` and `export` go on past what cannot be read; damage that `fs/` reads past ends with an error; the hostile run compares answers; a damaged btree root is an error or a recorded loss; a pointer to another btree node no longer loops for ever; fuzzing per target in CI) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
 
 An image from the internet, a failing USB stick and a deliberately corrupted file are all
 untrusted input to a program that reads them as a filesystem. Parser
@@ -9,7 +9,8 @@ output expansion and the number of objects it creates.
 
 Upstream's `fs/` is written for a kernel where a damaged filesystem is something fsck repairs, and
 the userspace build is built with `panic = "abort"` (`bcachefs-tools/Cargo.toml`), so a panic ends
-the process. Both facts make this a safety property to establish with tests, not to assume.
+the process. `bcw` reads in a second process of its own, so that the first one can say so in plain words and end with
+exit 6 ([G7](gaps.md#g7-hostile-images)); that makes a crash readable, not harmless. Both facts make this a safety property to establish with tests, not to assume.
 
 **Status (2026-12-06):** the hostile corpus, the refusal rows, the review below and the fuzz targets
 exist; what each proves is in the scorecard rows SAFE-1…SAFE-7 ([scorecard.md](scorecard.md)), and
@@ -205,7 +206,7 @@ backend, name mapping) is held to the checklist and to the lint set in the works
 
 - **Hostile corpus.** Truncated, bit-flipped, oversized-count and future-version variants of the
   normal corpus images ([test-images](contracts/test-images.md)). Every one must end in a clean
-  error, within a time and memory limit, with one of bcw's exit codes and no panic (SAFE-2). An exit 0
+  error, within a time and memory limit, with one of bcw's exit codes and no panic (SAFE-2); a crash of the second process counts, by what bcw says of it. An exit 0
   must come with the undamaged image's answer; another is a wrong answer, counted apart from crashes and hangs.
 - **Damaged btrees.** `corpus.py check` damages one btree of a copy of the `snapshots` image at a time: a loss that can
   change the answer must end with exit 6 and name the btree, one that cannot must stay exit 0

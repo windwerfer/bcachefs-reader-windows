@@ -440,6 +440,8 @@ class Processes(unittest.TestCase):
 
     def test_a_crash_and_a_hang(self):
         self.assertEqual(self.ask("import os; os.abort()")[1][0], "crash")
+        said = "import sys; sys.stderr.write(%r); sys.exit(6)" % (corpus.CRASHED_LINE.decode() + "The disk may be damaged.")
+        self.assertEqual(self.ask(said)[1][0], "crash")
         with mock.patch.object(corpus, "ON_WINDOWS", True):  # no wineserver there
             answer_, (kind, said) = self.ask(STEPS, timeout=3)
         self.assertEqual((answer_, kind), (None, "hang"))
@@ -453,8 +455,21 @@ class Processes(unittest.TestCase):
                     self.assertRaisesRegex(corpus.NotStarted, "DLL"):
                 corpus.run(["bcw.exe"])
 
+    @unittest.skipIf(os.name == "nt", "a process is asked for by its number")
+    def test_a_program_that_hangs_leaves_no_process_behind(self):
+        child = ("import subprocess, sys; p = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)']); "
+                 "print(p.pid, file=sys.stderr, flush=True); p.wait()")
+        with self.assertRaises(subprocess.TimeoutExpired) as e:
+            corpus.run_limited([sys.executable, "-I", "-c", child], 3, b"")
+        self.assertNotIn(b"left behind", e.exception.stderr)
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(500):  # until its new parent has seen its end
+                os.kill(int(e.exception.stderr), 0)
+                time.sleep(0.02)
+
     def test_output_held_open_by_a_child_does_not_block(self):
-        child = "import subprocess, sys; subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(30)']); " + STEPS
+        child = ("import subprocess, sys; subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(30)'], "
+                 "start_new_session=True); ") + STEPS
         began = time.monotonic()
         with mock.patch.object(corpus, "LEFT_OVER", 1), mock.patch.object(corpus, "ON_WINDOWS", True), \
                 warnings.catch_warnings(action="ignore"):

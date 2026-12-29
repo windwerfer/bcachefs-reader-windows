@@ -155,12 +155,18 @@ case_refused() {
 }
 
 case_crash() {
-  step "a program that crashes"
-  x86_64-w64-mingw32-gcc -o "$work/crash.exe" "$H/fake.c"
-  bad=$(copy crash)
+  crash crash
+  crash said -DSAID
+}
+
+# crash NAME [OPTION]
+crash() {
+  step "a program that crashes: $1"
+  x86_64-w64-mingw32-gcc "${@:2}" -o "$work/crash.exe" "$H/fake.c"
+  bad=$(copy "$1")
   python3 -I "$H/part.py" program "$bad" "$work/crash.exe"
-  run "$bad" "$work/9-crash.log"
-  ! grep -q 'a hang' "$work/9-crash.log" || fail "a crash was taken for a hang"
+  run "$bad" "$work/9-$1.log"
+  ! grep -q 'a hang' "$work/9-$1.log" || fail "a crash was taken for a hang"
   want "$(result "$bad")" 'BAD: v1.0-empty/undamaged list -R: exit [0-9]+' 'BAD: snapshots/undamaged' 'SECOND RUN: BAD: ' 'hostile_crash: 2, expected 0' 'FAIL: stopped after 3 crashes or hangs in a row, the last: .* exit [0-9]+'
   last "$bad" "RESULT: FAIL (step 2, step 3, step 4)"
 

@@ -390,3 +390,8 @@ Entry shape:
   the export as before. This number depends on the disk, not on the image alone. `--strict-names` gives none: there it still ends the export. `--rescue` alone takes a folder of an earlier export only
   by its real name, else the numbered one beside it.
 - 2026-12-28, session names: `bcw check` says how many names an export would change, those of folders and whole files; numbers that only the disk makes necessary are not in it.
+- 2026-12-29, session speak: the second process of `bcw` is told that it is the second by its first argument (`--engine-part`), not by a variable: the environment is the user's and can hold anything, so
+  only so is it sure that the second starts no third. It is not in the help. If it cannot be started, `bcw` reads in one process as before: an answer is worth more than the plain words for a crash.
+- 2026-12-29, session speak: a panic ends the second process with exit 101, not with an abort, so that it can be told from an allocation that failed, of which nothing is said of damage.
+- 2026-12-29, session speak: the checks take a crash from what `bcw` says ("has stopped unexpectedly") since its exit code is 6 then; a hang is ended with all its processes. Reason: else the hostile runs would
+  count a crash as a clean error.

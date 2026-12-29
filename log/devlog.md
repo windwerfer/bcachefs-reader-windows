@@ -204,3 +204,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-28 wine-idle: only the CI job with Wine 9 keeps its wineserver; with it for all jobs, the first program of `port-corpus` (Wine 10) hung once for 600 s (8fa3496 red).
 - 2026-12-28 rename: the program is "bcachefs reader", the repository `bcachefs-reader-windows`; links, kit, `bcw version` and README changed, with a note that the project is not an official part of bcachefs.
 - 2026-12-28 kit a850787: PASS on the second PC (35 of 35, 710 of 710, 640 of 640), and 61 files with difficult names on real NTFS, short names among them.
+- 2026-12-29 speak: `bcw` reads in a second process; a crash of the engine is said in plain words, with exit 6. Tried by hand on an image that crashes the engine.

@@ -37,6 +37,8 @@ else
   PYTHON=python3
   # `wine`, not `wine64`: Debian and Ubuntu ship no /usr/bin/wine64.
   export WINEDEBUG=${WINEDEBUG:--all} CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER:-wine}
+  # winedbg: a test that crashes on purpose would wait for that debugger, some for ever
+  export WINEDLLOVERRIDES=${WINEDLLOVERRIDES:-winedbg.exe=d}
 fi
 
 usage() { sed -n 's/^# usage: /usage: /p; s/^#       /      /p' "$0" >&2; exit 2; }

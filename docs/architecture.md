@@ -1,6 +1,6 @@
 # Architecture
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-18 · **Change:** minor (Target: pin 66f0d49) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-29 · **Change:** minor (`bcw` is two processes; Target: pin 66f0d49) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
 
 How winbcachefs is put together and which boundaries must hold. Where this document and the code
 disagree, the "Current state" section wins over the plan, and the disagreement is a bug report on
@@ -66,7 +66,7 @@ assumption is hard to take out.
 | **Stubs are loud** | An unimplemented OS module returns an error naming itself. A silent success is a corruption bug in waiting. | `os/windows_user` |
 | **Small upstream diff** | Outside `os/windows_user`, only the port hook and target-specific dependency tables. A reviewer must be able to read the whole diff against upstream in one sitting. | layout |
 | **Secrets stay out** | Passphrases and keys live in zeroizing memory, never in logs, argv, the repository or test output. | encryption |
-| **Failures are errors, not panics** | Input-driven failure returns `Result`; `panic = "abort"` upstream makes a panic a dead process. See [hardening](hardening.md). | all |
+| **Failures are errors, not panics** | Input-driven failure returns `Result`; `panic = "abort"` upstream makes a panic a dead process: `bcw` reads in a second one, so that the first can say it. See [hardening](hardening.md). | all |
 
 The test of these rules: adding a new format version or a new OS module should
 touch a leaf, not the foundation.
