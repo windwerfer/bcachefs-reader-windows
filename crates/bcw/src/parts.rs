@@ -216,7 +216,10 @@ fn left_behind(command: &Command) -> String {
         Command::Check {
             list: Some(list), ..
         } if list.exists() => format!(" The list {} is not complete.", host_shown(list)),
-        Command::Mount { letter, .. } => format!(" The drive {letter}: is gone."),
+        // whether it was there already only the second process knew
+        Command::Mount { letter, .. } => {
+            format!(" If the drive {letter}: was there already, it is gone now.")
+        }
         _ => String::new(),
     }
 }
