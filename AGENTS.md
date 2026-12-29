@@ -57,8 +57,9 @@ if it is there: `windows-setup/README.md`. Without it, everything here still hol
    obfuscated command. **Nothing encoded or encrypted is passed on or committed, base64 included:** only what a person
    can read ([decision](docs/agents/decisions.md), 2026-12-22). Checksums are fine. The one exception, as a last resort:
    data a test cannot do without, with the reason and its origin explained beside it.
-9. **Our own Rust is `unsafe`-free** (`#![forbid(unsafe_code)]`). In the Windows port `unsafe` is allowed only
-   where FFI needs it; every site has a safety comment and shows up in the `Unsafe` CI report.
+9. **Our own Rust is `unsafe`-free** (`#![forbid(unsafe_code)]`), but for one crate, `crates/winfsp`, which holds all our
+   own calls to WinFsp and Windows ([decision](docs/agents/decisions.md), 2026-12-29). There and in the Windows port `unsafe` is allowed only
+   where FFI needs it; every site has a safety comment and shows up in the `Unsafe` CI report and in [docs/unsafe.md](docs/unsafe.md).
 10. **Where we write.** This repository, its worktrees and scratch files in `/var/tmp/NAME`, `../bcachefs-test-images` and,
     if it is there, `../bcachefs-shared` (the last two have their own `AGENTS.md`, which applies there). The dev
     container (`../.devcontainer`) may be changed if the owner is told of every change. Nothing else in the parent

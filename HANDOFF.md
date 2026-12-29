@@ -24,14 +24,13 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 (`../bcachefs-shared/file-exchange.md`, B).
 
 ## Exact next step
-1. Backlog 0d: shorter messages and no output limit, as the owner approved.
+1. Backlog 0d: shorter messages and no output limit, as the owner approved. In work: branch `short`, `/var/tmp/short/wt`; a review found two faults, which a worker fixes. Then the long test and the merge.
 2. The drive, part 2 of [plan-mount](docs/agents/plan-mount.md), only after the owner's word.
 3. The patch series on upstream's newest code (backlog, section 0).
 
 ## Open questions to the owner
 1. Does the drive go on, with the engine in its own process and then real disks?
-2. May AGENTS.md 1.9 name `crates/winfsp` too as a place for `unsafe` where FFI needs it?
-3. Not urgent: which drive replaces the retired first test drive as the correctness drive?
+2. Not urgent: which drive replaces the retired first test drive as the correctness drive?
 
 ## Uncommitted work
 None. The merged branches and worktrees are cleaned up; old scratch folders under `/var/tmp` remain.

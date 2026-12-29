@@ -30,7 +30,7 @@ What is left out on purpose: the engine in a process of its own, names that Wind
 
 **Stop after it and show the owner,** with the numbers and a new estimate.
 
-**Result, 2026-12-29:** all five points hold, in the VM (`scripts/winvm/mount.sh`, 36 PASS); speeds and what is left out are in [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence). A review found eleven faults, all fixed but for a line in AGENTS.md that waits for the owner.
+**Result, 2026-12-29:** all five points hold, in the VM (`scripts/winvm/mount.sh`, 36 PASS); speeds and what is left out are in [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence). A review found eleven faults, all fixed.
 Not tried: a real PC, log-off and shutdown, WinFsp removed while the drive is there, an engine that hangs.
 
 ## Part 2, the finished drive

@@ -833,3 +833,10 @@ Of the list of all that `bcw` says beyond Linux the owner approved, as proposed,
 - A disk that was only opened again after its last shutdown: nothing is said on the screen.
 
 The output limit of 64 GiB goes (supersedes 2026-12-06, "an output limit for cat and export"): a sound big disk meets it first. `export` stops when the target is full.
+
+## 2026-12-29 (the owner): `unsafe` in one place of our own, and files with holes on NTFS
+
+AGENTS.md 1.9 names `crates/winfsp` as the one crate of ours with `unsafe`, only for calls to WinFsp and Windows. The owner wants such code where it is easily seen: one crate, and the list in `docs/unsafe.md`.
+
+`export` may tell Windows that the empty stretches of a file take no room (`FSCTL_SET_SPARSE`), the one call that the entry of 2026-12-06, "an output limit for cat and export, sparse export", left to the owner. NTFS can do
+it; exFAT and FAT have no such files.
