@@ -212,10 +212,10 @@ function TestMixed {
     foreach ($what in $tries.Keys) {
         try { & $tries[$what]; Check "3 refused: $what" $false 'no error' }
         catch {
-            # 5: access denied, 19: the medium is write protected
+            # 5: access denied, 19: the medium is write protected; Directory.Delete says it in words only
             $why = $_.Exception.InnerException
             $code = $why.HResult -band 0xFFFF
-            Check "3 refused: $what" ($code -in 5, 19) "error ${code}: $($why.Message.Trim())"
+            Check "3 refused: $what" ($code -in 5, 19 -or $why.Message -match "is denied\.$") "error ${code}: $($why.Message.Trim())"
         }
     }
     $diff = @(Differ $got @(DirListing))
@@ -265,7 +265,8 @@ function TestLetterInUse {
 }
 
 # robocopy /B asks as a backup program does, so that no permission is looked at: what refuses then is bcw itself,
-# which says that the medium is write protected (19) and not that access is denied (5).
+# which says that the medium is write protected (19) and not that access is denied (5). robocopy begins with the
+# attributes of the folder, and then ends, with 0.
 function TestAdmin {
     $p = StartMount 'mixed.img'
     [void](New-Item -ItemType Directory "$Dir\new")
@@ -273,7 +274,7 @@ function TestAdmin {
     robocopy.exe "$Dir\new" "$Drive\" /B /R:0 /W:0 /NP /NJH /NJS > "$Dir\robocopy-b.txt"
     $code = $LASTEXITCODE
     $said = (Select-String -LiteralPath "$Dir\robocopy-b.txt" -Pattern 'ERROR \d+').Line -join '; '
-    Check '3 refused by bcw itself, to an administrator' (($code -band 8) -ne 0 -and $said -match 'ERROR 19 ') "exit $code; $said"
+    Check '3 refused by bcw itself, to an administrator' ($said -match 'ERROR 19 ') "exit $code; $said"
     Check '3 nothing new is there' (-not (Test-Path "$Drive\new.txt"))
     Stop-Process -Id $p.Id -Force
     [void](WaitGone)
