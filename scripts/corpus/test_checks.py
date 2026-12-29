@@ -1447,11 +1447,13 @@ class Unfinished(unittest.TestCase):
 
 class Repaired(unittest.TestCase):
     """The copy whose superblock has a partial entry."""
-    def check(self, found=2, **other):
-        whole = {"code": 0, "out": b"text\n", "err": b"a.img: " + corpus.DROPPED + b"\n", "files": {b"a": "1"}}
+    def check(self, found=2, log=corpus.DROPPED, **other):
+        whole = {"code": 0, "out": b"text\n", "err": b"", "files": {b"a": "1"}}
         t = corpus.Tally()
 
         def read(args, imgs, key=b"", timeout=600, **places):
+            if "BCW_ENGINE_LOG" in os.environ:
+                return answer(0, err=b"a.img: " + log + b"\n")
             return answer(**(whole if imgs[0].endswith("a.img") else {**whole, **other}))
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
                 mock.patch.object(corpus.damage, "lengthen_field", lambda *a: found):
@@ -1459,14 +1461,16 @@ class Repaired(unittest.TestCase):
             with open(img, "wb") as f:
                 f.write(b"x")
             good = corpus.check_repaired(t, img, corpus.Programs(None, read, read, False), d)
-        self.assertEqual((t.checks, good), (6, not t.failures))
+        self.assertEqual((t.checks, good), (8, not t.failures))
         return len(t.failures)
 
-    def test_the_answers_are_the_undamaged_image_s_and_it_is_said(self):
+    def test_the_answers_are_the_undamaged_image_s_and_only_the_log_says_it(self):
         self.assertEqual(self.check(), 0)
         self.assertEqual(self.check(out=b"text\r\n"), 0, "bcw.exe")
-        for flaw in ({"found": 0}, {"code": 4}, {"out": b"other\n"}, {"err": b"log\n"}, {"files": {}}):
+        for flaw in ({"found": 0}, {"code": 4}, {"out": b"other\n"}, {"files": {}},
+                     {"err": b"a.img: " + corpus.DROPPED + b"\n"}):
             self.assertEqual(self.check(**flaw), 6, flaw)
+        self.assertEqual(self.check(log=b"other"), 2)
 
 
 class Above(unittest.TestCase):

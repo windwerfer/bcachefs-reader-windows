@@ -129,6 +129,27 @@ fn the_second_process_has_the_exit_code_and_the_words_of_one() {
 }
 
 #[test]
+fn the_engine_s_log_is_shown_only_if_something_is_lost() {
+    const LOG: &str = "a line of the log\n";
+    let to = Scratch::new("log");
+    let img = to.0.join("empty.img");
+    std::fs::write(&img, vec![0; 1 << 20]).unwrap();
+    // nothing of a disk was read, and the image is refused
+    for (img, code, shown) in [("no.img", 3, false), (img.to_str().unwrap(), 4, true)] {
+        let args = ["list", img];
+        let (got, said) = ended("log", &args);
+        assert_eq!((got, said.contains(LOG)), (Some(code), shown), "{said}");
+        assert!(said.lines().last().unwrap().starts_with("bcw: "), "{said}");
+        assert!(!said.contains('\u{1e}'), "{said}");
+        let all = bcw("log", &args)
+            .env("BCW_ENGINE_LOG", "1")
+            .output()
+            .unwrap();
+        assert!(self::said(&all).starts_with(LOG));
+    }
+}
+
+#[test]
 fn what_reads_no_image_needs_no_second_process() {
     for (args, code) in [
         (&["help"][..], 0),

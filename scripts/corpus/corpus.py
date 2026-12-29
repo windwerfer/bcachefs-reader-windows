@@ -395,6 +395,16 @@ def run_limited(cmd, timeout, secret):
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
+@contextlib.contextmanager
+def engine_log():
+    """bcw shows all of the engine's log, which it else keeps back where nothing is lost."""
+    os.environ["BCW_ENGINE_LOG"] = "1"
+    try:
+        yield
+    finally:
+        del os.environ["BCW_ENGINE_LOG"]
+
+
 def end_all(p):
     """The program @p of run_limited() ended by force, and the second process that bcw is: with the first one alone gone it
     would read on, or hang for ever."""
@@ -816,7 +826,8 @@ def check_row(t, row, imgs, m, p, work):
     res["super"] = check_super(t, row, imgs, p)
     res["hash"], res["refused"] = check_data(t, row, imgs, m, listing, p, work)
     if spec["unclean"]:
-        r = p.native(["list", IMGS], imgs)
+        with engine_log():
+            r = p.native(["list", IMGS], imgs)
         res["extra"] &= t.check(b"recovering from unclean shutdown" in r.stderr
                                 and re.search(rb"Journal keys: [1-9]", r.stderr) is not None,
                                 "%s: not opened as unclean with journal keys to overlay" % row)
@@ -1844,7 +1855,7 @@ DROPPED = b"Superblock section journal_v2: 8 bytes past its last whole entry, dr
 
 def check_repaired(t, img, p, scratch):
     """A copy of the image @img whose superblock has a section with a partial entry at its end, which holds nothing: the open
-    drops it and says so, and every answer is the undamaged image's."""
+    drops it, which only the engine's log says, and every answer is the undamaged image's."""
     with open(img, "rb") as f:
         data = bytearray(f.read())
     changed, good, copy = damage.lengthen_field(data, damage.FIELD_JOURNAL_V2), True, os.path.join(scratch, "repaired.img")
@@ -1854,9 +1865,12 @@ def check_repaired(t, img, p, scratch):
         base = p.native(args, [img], out=copy + ".base")
         for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
             same = (a.stdout.splitlines(), a.files) == (base.stdout.splitlines(), base.files)
-            good &= t.check(changed > 0 and a.returncode == 0 == base.returncode and same and DROPPED in a.stderr,
+            good &= t.check(changed > 0 and a.returncode == 0 == base.returncode and same and DROPPED not in a.stderr,
                             "repaired superblock: %s: %s: exit %d, want 0; %d copies changed; %s answer: %s"
                             % (asked(args), who, a.returncode, changed, "the same" if same else "another", a.stderr[-300:]))
+    with engine_log():
+        for who, a in zip(("bcw.exe", "native"), run_both(LIST, [copy], copy, p)):
+            good &= t.check(DROPPED in a.stderr, "repaired superblock: %s: not in the engine's log: %s" % (who, a.stderr[-300:]))
     print("%-14s %s" % ("repaired-super", ok(good)))
     return good
 

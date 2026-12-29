@@ -425,3 +425,6 @@ Entry shape:
 - 2026-12-29, session short: a file whose data does not fit what its inode counts is "damaged: part of its data is missing"; only if more was found than counted, and so nothing is missing, "more data was found than belongs to it".
   `check` without `--list`, `list`, `cat`, `subvolumes` and `mount` have no list, so there nobody is told which btree is damaged; the engine's own lines on stderr still say it.
 - 2026-12-29, session short: an export that left out only symlinks or special files writes `bcw-skipped.txt` too, with exit 0, as the screen no longer names them; if it cannot be written the first 100 are named on the screen. `mount`, without a list, names what it leaves out as before.
+- 2026-12-29, session short: the engine's log is sorted out by the first process, with a byte before each line of `bcw`'s own, and by no patch of `fs/`: there it would touch each place that logs, and a line that seemed harmless
+  when it came can explain what is found lost later, so it must be kept, not dropped. Such a byte in the engine's log (a name in a hostile image) shows a line of the log, no more. That the lines are marked is told by the argument `--engine-part-sieved`; the
+  variable `BCW_ENGINE_LOG` is for a report of a fault and for tests, and in no help text.

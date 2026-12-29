@@ -1,6 +1,6 @@
 # Architecture
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-29 · **Change:** minor (`bcw mount`, a trial: `crates/winfsp`; `bcw` is two processes; Target: pin 66f0d49) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-29 · **Change:** minor (`bcw` is two processes, the first a sieve for the engine's log; `bcw mount`, a trial: `crates/winfsp`; Target: pin 66f0d49) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
 
 How winbcachefs is put together and which boundaries must hold. Where this document and the code
 disagree, the "Current state" section wins over the plan, and the disagreement is a bug report on
@@ -28,7 +28,7 @@ What exists on `main` today.
 - **Mounted drive (2026-12-29, a trial, G9):** `bcw mount IMAGE X:`. WinFsp's threads ask through the trait
   `Answers` of `crates/winfsp`; `crates/bcw/src/mount.rs` passes each question over a channel to the thread that has
   the engine, and `drive.rs` answers it from the same `Tree` as `list` and `export`, one question at a time. A pipe to
-  another process can take the channel's place. The first of `bcw`'s two processes only waits, tied to the second by
+  another process can take the channel's place. The first of `bcw`'s two processes only waits and passes on what the second says, tied to it by
   a job object, so that neither outlives the other.
 
 ## Parts

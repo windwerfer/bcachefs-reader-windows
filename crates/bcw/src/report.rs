@@ -6,6 +6,7 @@ use crate::damage::{Damage, MARKED};
 use crate::doubt::Verdict;
 use crate::ending::{Ending, Good};
 use crate::left::CUT_OFF;
+use crate::sieve;
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::Place;
 use bcw_core::names::{escape, shorten};
@@ -184,6 +185,7 @@ impl<'a> Report<'a> {
 
     /// @path of the image cannot be read, or not whole.
     pub fn unread(&mut self, path: &str, why: impl Display) {
+        sieve::lost();
         self.unread += 1;
         self.name("not read", self.unread, path, why, LOST);
     }
@@ -198,6 +200,7 @@ impl<'a> Report<'a> {
                 self.unread(path, why);
             }
             Verdict::Unfinished => {
+                sieve::lost();
                 self.unfinished_parts += u64::from(kept);
                 self.unfinished += 1;
                 self.name("not finished", self.unfinished, path, why, LOST);
@@ -209,6 +212,7 @@ impl<'a> Report<'a> {
     /// broken place in the index can stand for any number of them: only the list names them,
     /// or if it cannot be written, name_unlisted().
     pub fn unchecked(&mut self, path: &str, why: String) {
+        sieve::lost();
         self.unverified += 1;
         if let Some(kept) = &mut self.kept {
             let named = Named {
@@ -242,6 +246,7 @@ impl<'a> Report<'a> {
             }
         };
         self.unreached += 1;
+        sieve::lost();
         self.name("not reached", self.unreached, &which, why, LOST);
     }
 
@@ -447,13 +452,17 @@ impl<'a> Report<'a> {
     /// error; its class is that of @done, else
     /// of what was not written, else of what was not read.
     pub fn end(&mut self, done: Result<()>, damage: Option<Damage>, cut_off: bool) -> Result<()> {
+        let marked = damage.as_ref().is_some_and(Damage::is_marked);
+        let damage = damage.filter(Damage::is_error);
+        if cut_off || damage.is_some() {
+            sieve::lost();
+        }
         if cut_off {
             self.say(CUT_OFF);
         }
-        if damage.as_ref().is_some_and(Damage::is_marked) {
+        if marked {
             self.say(MARKED);
         }
-        let damage = damage.filter(Damage::is_error);
         let class = match &done {
             Err(e) => Some(e.class),
             Ok(()) if self.unwritten != 0 => Some(Class::HostIo),

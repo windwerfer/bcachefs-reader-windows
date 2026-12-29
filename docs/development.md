@@ -53,6 +53,9 @@ Faster loop while iterating: `cargo test -p xtask --test scorecard` runs one tes
 `cargo clippy -p xtask --all-targets -- -D warnings` is the lint half of the gate. Run the whole
 gate before committing.
 
+`bcw` shows the engine's own log only from the moment something of the disk is lost or refused. `BCW_ENGINE_LOG=1 bcw ...`
+shows all of it, as it comes: how the disk was opened, how much of the journal was replayed.
+
 ## The patch series and the Windows build
 
 ```sh

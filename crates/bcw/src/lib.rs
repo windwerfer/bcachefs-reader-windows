@@ -29,6 +29,7 @@ mod renamed;
 mod report;
 mod rescue;
 mod search;
+mod sieve;
 #[cfg(test)]
 mod test_tree;
 mod unfinished;
@@ -94,6 +95,9 @@ fn exit_code(r: Result<()>, err: &mut dyn Write) -> i32 {
     match r {
         Ok(()) => 0,
         Err(e) => {
+            if matches!(e.class, Class::Open | Class::Read) {
+                sieve::lost();
+            }
             Report::new(err).say(&e);
             e.class.exit_code()
         }

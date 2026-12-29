@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0
 //! bcw as two processes: the first starts the second, which has the engine in it and does
-//! the work, and says in plain words if that one crashed. Nothing is passed between them:
-//! the second has the first one's stdin, stdout and stderr, and its exit code is given on.
+//! the work, and says in plain words if that one crashed. The second has the first one's
+//! stdin and stdout, its exit code is given on, and its stderr goes through a Sieve.
 
 #[cfg(windows)]
 use crate::host;
 use crate::walk::host_shown;
-use crate::{engine, exit_code, run};
+use crate::{engine, exit_code, run, sieve};
 use bcw_core::cli::{self, Command};
 use bcw_core::error::{Class, Error, Result};
 use std::ffi::OsString;
-use std::io::{self, stderr, stdout};
+use std::io::{self, Write, stderr, stdout};
 use std::panic;
 use std::path::Path;
-use std::process::{self, Child, ExitStatus};
+use std::process::{self, Child, ExitStatus, Stdio};
 use std::sync::Once;
 
 // Without a flush, which would wait for the lock that engine_part() holds on stdout; Windows:
@@ -28,6 +28,11 @@ use winfsp::process::{Tie, on_stop, tie};
 /// The first argument of the second process. An argument and no variable, as the
 /// environment can hold anything: so the second never starts a third.
 const ENGINE: &str = "--engine-part";
+/// The same, if the first one has a Sieve.
+const SIEVED: &str = "--engine-part-sieved";
+
+/// If this variable is set, the engine's log is shown from the beginning, whatever is lost.
+const LOG: &str = "BCW_ENGINE_LOG";
 
 /// The exit code after a panic, as Rust has it for one that ends the main thread.
 const PANICKED: i32 = 101;
@@ -35,32 +40,46 @@ const PANICKED: i32 = 101;
 /// Runs @args (without the program name) in a second process, or here if they need no
 /// engine; the exit code.
 pub fn start(args: &[OsString]) -> i32 {
-    if let Some((first, rest)) = args.split_first()
-        && first == ENGINE
-    {
-        return engine_part(rest);
+    match args.split_first() {
+        Some((first, rest)) if first == ENGINE => return engine_part(rest, &mut stderr()),
+        Some((first, rest)) if first == SIEVED => return engine_part(rest, &mut sieve::Own::new()),
+        _ => {}
     }
     match cli::parse(args) {
         // without a second process it still reads
         Ok(command) if command.reads_image() => match second(args) {
             Ok(mut second) => match end_together(&command, &mut second) {
-                Ok(_tie) => match second.wait() {
-                    Ok(status) => passed_on(status, &command),
-                    Err(why) => exit_code(Err(unknown_end(&why)), &mut stderr()),
-                },
+                Ok(_tie) => ended(&command, &mut second),
                 Err(why) => exit_code(Err(why), &mut stderr()),
             },
-            Err(_) => engine_part(args),
+            Err(_) => engine_part(args, &mut stderr()),
         },
         _ => run(args, &mut stdout().lock(), &mut stderr()),
     }
 }
 
 fn second(args: &[OsString]) -> io::Result<Child> {
-    process::Command::new(std::env::current_exe()?)
-        .arg(ENGINE)
-        .args(args)
-        .spawn()
+    let mut second = process::Command::new(std::env::current_exe()?);
+    if std::env::var_os(LOG).is_some_and(|v| !v.is_empty()) {
+        second.arg(ENGINE);
+    } else {
+        second.arg(SIEVED).stderr(Stdio::piped());
+    }
+    second.args(args).spawn()
+}
+
+/// Passes on what @second, which does @command, says until its end; the exit code.
+fn ended(command: &Command, second: &mut Child) -> i32 {
+    let mut sieve = sieve::to_stderr();
+    if let Some(said) = second.stderr.take() {
+        sieve.pass(said);
+    }
+    let end = second.wait().map(End::of);
+    sieve.end(!matches!(end, Ok(End::Ours(_) | End::Stopped(_))));
+    match end {
+        Ok(end) => passed_on(&end, command),
+        Err(why) => exit_code(Err(unknown_end(&why)), &mut stderr()),
+    }
 }
 
 /// For a drive, which the second process has: Ctrl+C is that one's to answer, so that this
@@ -93,11 +112,12 @@ fn unknown_end(why: &io::Error) -> Error {
     Error::new(Class::HostIo, msg)
 }
 
-fn engine_part(args: &[OsString]) -> i32 {
+/// The work itself; @err is for bcw's own words.
+fn engine_part(args: &[OsString], err: &mut dyn Write) -> i32 {
     end_on_panic();
     #[cfg(debug_assertions)]
     crash::if_asked();
-    let code = run(args, &mut stdout().lock(), &mut stderr());
+    let code = run(args, &mut stdout().lock(), err);
     engine::settle();
     code
 }
@@ -109,6 +129,7 @@ fn end_on_panic() {
     let say = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         // the engine's log can have begun a line
+        sieve::lost();
         HEADING.call_once(|| eprintln!("\nbcw: The next lines are for a report of the fault:"));
         say(info);
         exit_now(PANICKED);
@@ -175,17 +196,17 @@ impl End {
     }
 }
 
-/// The exit code for @command, whose process ended with @status; a crash is said.
-fn passed_on(status: ExitStatus, command: &Command) -> i32 {
-    let why = match End::of(status) {
-        End::Ours(code) => return code,
+/// The exit code for @command, whose process ended with @end; a crash is said.
+fn passed_on(end: &End, command: &Command) -> i32 {
+    match end {
+        End::Ours(code) => return *code,
         End::Stopped(code) => {
             eprintln!("bcw: stopped");
-            return code;
+            return *code;
         }
-        crash => crash,
-    };
-    let crashed = Error::new(Class::Read, crashed(&why, command));
+        _ => {}
+    }
+    let crashed = Error::new(Class::Read, crashed(end, command));
     exit_code(Err(crashed), &mut stderr())
 }
 
@@ -248,7 +269,9 @@ pub mod crash {
             }
             Ok("memory") => drop(std::hint::black_box(vec![0u8; isize::MAX as usize])),
             Ok("stack") => drop(std::hint::black_box(deep(0))),
+            Ok("log") => eprintln!("a line of the log"),
             Ok("wait") => {
+                crate::sieve::lost();
                 eprintln!("waiting: {}", std::process::id());
                 std::thread::sleep(std::time::Duration::from_secs(60));
             }

@@ -75,11 +75,13 @@ function Quote-Arg([string]$a) {
 
 # bcw.exe with @args: exit code, stdout (bytes, or its sha256 with -Hash), stderr. stdin is a pipe with the
 # passphrase on it, or empty, so a locked filesystem is refused at once instead of waiting.
-function Invoke-Bcw([string[]]$Arguments, [switch]$Hash) {
+# -Log: with all that the engine logs, which bcw else shows only where something is lost.
+function Invoke-Bcw([string[]]$Arguments, [switch]$Hash, [switch]$Log) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Bcw
     $psi.Arguments = ($Arguments | ForEach-Object { Quote-Arg $_ }) -join ' '
     $psi.UseShellExecute = $false
+    if ($Log) { $psi.EnvironmentVariables['BCW_ENGINE_LOG'] = '1' }
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -416,7 +418,7 @@ function Test-Source([string]$name, [string]$source, [string]$want, [string]$kee
             Say "This filesystem has $members members, $given given: give all of them (-Partition 2,3 or -Image a.img,b.img); with one missing it reads degraded or not at all."
         }
     }
-    $r = Invoke-Bcw @('list', $source)
+    $r = Invoke-Bcw @('list', $source) -Log
     Record 'list' ($r.Code -eq 0) "exit $($r.Code), $(@($Utf8.GetString($r.Out) -split "`n" | Where-Object { $_ }).Count) entries at the top $(Fail-Text $r)"
     $wasUnclean = $r.Err -match 'recovering from unclean shutdown'
     if ($unclean) {

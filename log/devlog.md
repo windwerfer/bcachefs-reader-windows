@@ -212,3 +212,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-29 audit: tiny_http 0.12.2 in lock patch 0025 (RUSTSEC-2026-0729, -0730, published after the last green run); upstream's CLI only, `bcw` does not have it.
 - 2026-12-29 short: no output limit (exit 8, `--max-output` and `--no-limit` are gone), holes sparse on NTFS too; a pointer to an older use of its bucket is the damage of its file alone.
 - 2026-12-29 short: shorter messages: "finished with errors", the advice only for a damaged index, btrees and symlinks named in the list alone; a mark of data lost earlier is one line and exit 0.
+- 2026-12-29 short: the engine's own log is kept back until something is lost (`sieve.rs`); all of it with `BCW_ENGINE_LOG=1`.
