@@ -124,10 +124,15 @@ pub struct Watch {
 impl Watch {
     /// Of @fs, just opened from @devs: before a read can add a repair of its own.
     pub fn new(fs: &Fs, devs: &[CString], opts: &OptsGiven) -> Self {
-        // each btree that lost data is judged by itself, but a journal read
-        // may have lost entries besides; a clean filesystem's isn't read
-        let explained = fs.flags.get(FsFlag::clean_recovery)
-            && (0..BTREES).any(|b| fs.btree_lost_data(Btree(b)));
+        // each btree that lost data now is judged by itself, but a journal read
+        // may have lost entries besides; a clean filesystem's isn't read. A mark
+        // on disk is of an earlier loss, and explains no repair of today
+        let earlier = marked(devs, opts);
+        let now = |b: Btree| {
+            fs.btree_lost_data(b)
+                && (earlier & bit(b) == 0 || fs.btree.cache.roots.error(b.0).is_some())
+        };
+        let explained = fs.flags.get(FsFlag::clean_recovery) && (0..BTREES).map(Btree).any(now);
         let watch = Watch {
             repaired: fs.flags.get(FsFlag::errors_fixed)
                 && !explained
