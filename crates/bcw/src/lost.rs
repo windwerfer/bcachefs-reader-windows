@@ -30,8 +30,15 @@ impl Lost {
         }
     }
 
-    pub fn any(&self) -> bool {
-        self.verdict().is_some()
+    /// Whether the file is not to be had under its own name: one that only cannot be
+    /// verified is.
+    pub fn is_bad(&self) -> bool {
+        self.verdict().is_some_and(|v| v != Verdict::Unverified)
+    }
+
+    /// Why nobody can tell whether the file is right, if that is all there is against it.
+    pub fn unchecked(&self) -> Option<String> {
+        (self.verdict() == Some(Verdict::Unverified)).then(|| self.reasons())
     }
 
     fn damaged(&self) -> &'static str {
@@ -81,7 +88,6 @@ impl Lost {
             n => format!("up to {n} of its {size} bytes are missing, nobody can say where; "),
         };
         let may = match self.verdict() {
-            Some(Verdict::Unverified) => "it is probably fine",
             Some(Verdict::Unfinished) => "it is neither the old file nor the new one",
             _ => "some of it may be wrong or at a wrong place",
         };
@@ -89,35 +95,25 @@ impl Lost {
     }
 }
 
-/// The name of a file called @name that is saved though it is not known to be
-/// good; the @n-th to be tried. What cannot be verified still opens by its last
-/// ending: `photo.unverified.jpg`, but `.bashrc.unverified`. One that would be too
-/// long for this host is shortened before its ending.
-pub fn saved_name(name: &str, verdict: Verdict, n: u32) -> String {
+/// The name of what is saved of a damaged file called @name; the @n-th to be tried. One
+/// that would be too long for this host is shortened before its ending.
+pub fn part_name(name: &str, n: u32) -> String {
     let width: fn(char) -> usize = if cfg!(windows) {
         char::len_utf16
     } else {
         char::len_utf8
     };
-    name_within(name, verdict, n, width)
+    name_within(name, n, width)
 }
 
-/// saved_name() on a host where a character takes @width of MAX_NAME.
-fn name_within(name: &str, verdict: Verdict, n: u32, width: fn(char) -> usize) -> String {
-    let nth = if n == 1 {
-        String::new()
-    } else {
-        format!("-{n}")
-    };
-    let add = match verdict {
-        Verdict::Damaged | Verdict::Unfinished => format!(".incomplete{nth}"),
-        Verdict::Unverified => format!(".unverified{nth}"),
+/// part_name() on a host where a character takes @width of MAX_NAME.
+fn name_within(name: &str, n: u32, width: fn(char) -> usize) -> String {
+    let add = match n {
+        1 => ".incomplete".to_owned(),
+        _ => format!(".incomplete-{n}"),
     };
     let (stem, ending) = split_to_fit(name, &add, width);
-    match verdict {
-        Verdict::Damaged | Verdict::Unfinished => format!("{stem}{ending}{add}"),
-        Verdict::Unverified => format!("{stem}{add}{ending}"),
-    }
+    format!("{stem}{ending}{add}")
 }
 
 #[cfg(test)]
@@ -126,30 +122,20 @@ mod tests {
     use crate::unfinished::MOVED;
 
     #[test]
-    fn what_cannot_be_verified_keeps_its_ending() {
-        for (name, first, second) in [
-            (
-                "photo.jpg",
-                "photo.unverified.jpg",
-                "photo.unverified-2.jpg",
-            ),
-            ("README", "README.unverified", "README.unverified-2"),
-            (".bashrc", ".bashrc.unverified", ".bashrc.unverified-2"),
-            (".a.b", ".a.unverified.b", ".a.unverified-2.b"),
-            ("..x", "..x.unverified", "..x.unverified-2"),
-            ("a.tar.gz", "a.tar.unverified.gz", "a.tar.unverified-2.gz"),
-            ("a.", "a..unverified", "a..unverified-2"),
-            (
-                "\u{e9}.\u{fc}",
-                "\u{e9}.unverified.\u{fc}",
-                "\u{e9}.unverified-2.\u{fc}",
-            ),
-        ] {
-            assert_eq!(saved_name(name, Verdict::Unverified, 1), first);
-            assert_eq!(saved_name(name, Verdict::Unverified, 2), second);
-        }
-        assert_eq!(saved_name("a.b", Verdict::Damaged, 1), "a.b.incomplete");
-        assert_eq!(saved_name("a.b", Verdict::Damaged, 2), "a.b.incomplete-2");
+    fn a_part_is_called_one_after_its_ending() {
+        assert_eq!(part_name("a.b", 1), "a.b.incomplete");
+        assert_eq!(part_name("a.b", 2), "a.b.incomplete-2");
+    }
+
+    #[test]
+    fn a_file_that_only_cannot_be_verified_is_not_bad() {
+        let mut lost = Lost::default();
+        assert!(!lost.is_bad() && lost.unchecked().is_none());
+        lost.evidence.index = Some("inodes".into());
+        assert!(!lost.is_bad());
+        assert!(lost.unchecked().unwrap().ends_with(" damaged (inodes)"));
+        lost.evidence.unfinished = Some(MOVED);
+        assert!(lost.is_bad() && lost.unchecked().is_none());
     }
 
     #[test]
@@ -171,20 +157,18 @@ mod tests {
 
     #[test]
     fn a_name_too_long_with_what_is_added_is_cut_before_its_ending() {
-        let bytes = |name: &str, n| name_within(name, Verdict::Unverified, n, char::len_utf8);
-        let part = |name: &str, n| name_within(name, Verdict::Damaged, n, char::len_utf8);
+        let part = |name: &str, n| name_within(name, n, char::len_utf8);
         let name = format!("{}.jpg", "x".repeat(251));
         let x = |n| "x".repeat(n);
         assert_eq!(part(&name, 1), format!("{}.jpg.incomplete", x(240)));
         assert_eq!(part(&name, 2), format!("{}.jpg.incomplete-2", x(238)));
-        assert_eq!(bytes(&name, 1), format!("{}.unverified.jpg", x(240)));
-        assert_eq!(bytes(&name, 100), format!("{}.unverified-100.jpg", x(236)));
+        assert_eq!(part(&name, 100), format!("{}.jpg.incomplete-100", x(236)));
         // the longest that needs no cut, and what has no ending
         let whole = x(244);
         assert_eq!(part(&whole, 1), format!("{whole}.incomplete"));
         assert_eq!(part(&x(245), 1), format!("{whole}.incomplete"));
         let sentence = format!("Mr. {}", x(251));
-        assert_eq!(bytes(&sentence, 1), format!("Mr. {}.unverified", x(240)));
+        assert_eq!(part(&sentence, 1), format!("Mr. {}.incomplete", x(240)));
     }
 
     #[test]
@@ -198,11 +182,11 @@ mod tests {
                 (char::len_utf8 as fn(char) -> usize, by_bytes),
                 (char::len_utf16, by_units),
             ] {
-                assert_eq!(name_within(&name, Verdict::Damaged, 1, width), cut(want));
+                assert_eq!(name_within(&name, 1, width), cut(want));
             }
         }
         let units = "\u{1f600}".repeat(127);
-        let got = name_within(&units, Verdict::Damaged, 1, char::len_utf16);
+        let got = name_within(&units, 1, char::len_utf16);
         assert_eq!(got, format!("{}.incomplete", "\u{1f600}".repeat(122)));
     }
 }

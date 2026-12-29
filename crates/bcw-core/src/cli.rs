@@ -41,14 +41,15 @@ stderr (the first 100) and exit with 6. Export ends with how many files it copie
 and how many it skipped, and lists those in bcw-skipped.txt in dir (at most
 16 MiB; bcw-skipped-2.txt and so on if the image or dir has that name). If it
 stopped early (a full disk), it says where: what comes after that is not listed.
-It skips two kinds. A damaged file: its data cannot all be read, or is known not
-to be all. And a file that cannot be verified: it reads well, but the index that
-leads to it is damaged, so nobody can tell whether it is right; probably it is.
+It skips a damaged file: its data cannot all be read, or is known not to be all.
 --rescue saves those, and only those: export without it first, then with it into
-the same dir; or both at once with --rescue --all. They never get their own
-names: a damaged file is NAME.incomplete, each part at its place, zeroes for what
-could not be read; one that cannot be verified is photo.unverified.jpg. The exit
-code stays 6. bcw repairs nothing: copy a dying disk with ddrescue first, then
+the same dir; or both at once with --rescue --all. A damaged file never gets its own
+name: it is NAME.incomplete, each part at its place, zeroes for what could not be
+read. The exit code stays 6.
+A file that reads well is copied under its own name also if the part of the disk's
+index that leads to it is damaged, so that nobody can tell whether it is right:
+probably it is. How many there are is said at the end, the list names them in a part
+of its own, and the exit code is 6. bcw repairs nothing: copy a dying disk with ddrescue first, then
 give bcw the copy.
 A file that export was writing when it was killed is NAME.incomplete too.
 
@@ -67,8 +68,9 @@ one, nothing is written and the exit code is 7.
 
 check tells what export would skip and copies nothing: it reads each file, and the
 part of the index that leads to it, and ends with how many are whole, damaged, or
-cannot be verified, and with how many names an export would change. It names those that are not whole as export does; --list FILE
-makes a new file with all of them (empty if there are none). All subvolumes and
+could not be checked, and with how many names an export would change. It names the
+damaged ones as export does; --list FILE makes a new file with all that are not whole
+(empty if there are none). All subvolumes and
 snapshots are read: a file that is in several counts, and is read, once in each. One
 that no folder leads to is named, but cannot be read. It does not check free space,
 second copies, what no file leads to, or whether what a symlink points to is there. It
@@ -82,8 +84,8 @@ line from a pipe or file on stdin; --passphrase-file reads it from FILE.
 An image on several files is given as a list, separated as in PATH (`;` on
 Windows, `:` elsewhere). Paths inside the image are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
-or the image is damaged or a disk of it was not given, and files may be missing or wrong
-in what was read (stderr says so), or bcw stopped unexpectedly, 7 a name Windows cannot hold (export --strict-names), 8 over the output limit: nothing written.
+or the image is damaged or a disk of it was not given (stderr says what that means for
+what was read), or bcw stopped unexpectedly, 7 a name Windows cannot hold (export --strict-names), 8 over the output limit: nothing written.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6.";
 
@@ -209,7 +211,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
     }
     if all && !rescue {
         return Err(usage(
-            "--all needs --rescue: export without --rescue copies all good files anyway",
+            "--all needs --rescue: export without --rescue copies all other files anyway",
         ));
     }
     let n = rest.len();

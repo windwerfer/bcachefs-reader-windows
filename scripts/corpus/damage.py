@@ -245,13 +245,6 @@ def initialized(image):
     return bool(struct.unpack_from("<Q", image, SB_OFFSET + superblock.SB_FLAGS0)[0] & 1)
 
 
-def last_mount(image):
-    """When the filesystem of @image was last mounted, by its first superblock: seconds since 1970, 0 if never."""
-    o = superblock.offsets(image)[0]
-    return max((struct.unpack_from("<Q", image, m + LAST_MOUNT)[0] for at, kind in fields(image, o) if kind == FIELD_MEMBERS
-                for m in members(image, at, at + 8 * struct.unpack_from("<I", image, at)[0])), default=0)
-
-
 def forget_last_mount(image):
     """The time of the last mount in every superblock of @image, a bytearray, made 0; in how many places."""
     def change(at, end):

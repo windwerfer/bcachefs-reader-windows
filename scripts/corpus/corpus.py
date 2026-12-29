@@ -62,7 +62,6 @@ import collections
 import concurrent.futures
 import contextlib
 import dataclasses
-import datetime
 import enum
 import functools
 import gzip
@@ -253,28 +252,17 @@ LOST = [
     *(("accounting", 20, CHECKSUM, args, 0) for args in (LIST, EXPORT, SUBVOLUMES)),
 ]
 ADVICE = b"Rescue your files first, before you use or repair the disk on a Linux computer. Repair only a copy."
-# The advice is the next line, or in the end of an export, which is what follows then
-LOST_LINE = (rb"(?m)^bcw: the image is damaged: files may be missing or wrong\. .* \(Damaged: %s\)\r?\n"
-             rb"bcw: (?:Export .*\n(?:  .*\n)*)?" + re.escape(ADVICE) + rb"\r?$")
-MARKED_LINE = LOST_LINE.replace(rb"damaged: files", rb"marked as having lost data earlier: files").replace(
-    rb"wrong\. .*", rb"wrong\. .* The mark stays until a repair\.")
-# An image not shut down: said, and no error. With the time of the last mount; without it, damage.forget_last_mount(), it is also
-# said whether the newest flush is known to be cut off. With damage nothing is called fine
+# That the index is damaged, of what, and the advice on the next line: said by itself, or in the end of an export or a check
+INDEX_DAMAGED = rb"Part of the disk's index is damaged"
+LOST_LINE = (rb"(?m)^(?:bcw: )?" + INDEX_DAMAGED + rb"(?:\. \d+ files? [^,.\n]*)?(?:, and files may be missing)?\. \(Damaged: %s\)"
+             rb"(?: --list FILE names them\.)?\r?\n(?:bcw: )?" + re.escape(ADVICE) + rb"\r?$")
+MISSING = rb"(?m)^(?:bcw: )?" + INDEX_DAMAGED + rb".*, and files may be missing\."  # files that nobody can name
+MARKED_LINE = (rb"(?m)^bcw: the image is marked as having lost data earlier: files may be missing or wrong\. .* "
+               rb"The mark stays until a repair\. \(Damaged: %s\)\r?\n"
+               rb"bcw: (?:Export .*\n(?:  .*\n)*)?" + re.escape(ADVICE) + rb"\r?$")
+# An image not shut down: said only if something is known to be lost, and no error
 NOT_SAFELY = rb"(?m)^bcw: note: This disk was not removed safely\."
-IN_USE_LINE = NOT_SAFELY + rb" The last changes may be lost; what was saved before them is not affected\.\r?\n"
-TORN_LINE = NOT_SAFELY + rb" The last changes were cut off and are lost; what was saved before them is not affected\.\r?\n"
-MOUNTED_LINE = NOT_SAFELY + (rb" Everything that was on it at %s, when it was last plugged in, and was not changed since is fine\. "
-                             rb"Newer or changed files may be missing, empty or cut off\.\r?\n")
-DAMAGED_NOTE = NOT_SAFELY + rb"\r?\n"
-
-
-def note_line(image):
-    """The line wanted of the undamaged @image, which was not shut down."""
-    mounted = damage.last_mount(image)
-    if not mounted:
-        return IN_USE_LINE
-    then = datetime.datetime.fromtimestamp(mounted, datetime.timezone.utc)
-    return MOUNTED_LINE % then.strftime("%H:%M UTC(?: on %Y-%m-%d)?").encode()
+TORN_LINE = NOT_SAFELY + rb" The last changes were cut off and are lost\.\r?\n"
 
 
 def asked(args):
@@ -515,7 +503,8 @@ class Recorder:
         stdout = None if args[0] == "cat" and a.returncode == 0 else a.stdout.decode("latin-1")
         self.answers[question(self.name, args, imgs, key)] = {
             "returncode": a.returncode, "stdout": stdout, "stderr": a.stderr.decode("latin-1"), "sha": a.sha,
-            "files": {esc(f): s for f, s in a.files.items()}}
+            "files": {esc(f): s for f, s in a.files.items()},
+            "listed": a.listed.decode("latin-1"), "renames": a.renames.decode("latin-1")}
         return a
 
 
@@ -560,7 +549,8 @@ class Recorded:
             raise RuntimeError("no recorded answer to %s" % q)
         a = self.answers[q]
         return Answer(a["returncode"], None if a["stdout"] is None else a["stdout"].encode("latin-1"),
-                      a["stderr"].encode("latin-1"), a["sha"], {unesc(f): s for f, s in a["files"].items()})
+                      a["stderr"].encode("latin-1"), a["sha"], {unesc(f): s for f, s in a["files"].items()},
+                      a.get("listed", "").encode("latin-1"), a.get("renames", "").encode("latin-1"))
 
 
 class Programs(typing.NamedTuple):
@@ -600,26 +590,32 @@ def windows(exe):
 # What is counted at the end of an export, and how a check says it
 COUNTED = [
     (rb"damaged files? skipped", rb"damaged files?"),
-    (rb"files? skipped that cannot be verified: .*", rb"files? that cannot be verified: .*"),
-    (rb"files? skipped that cannot be read, or not be verified", rb"files? that cannot be read, or not be verified"),
+    (rb"files? skipped that cannot be read", rb"files? that cannot be read"),
     (rb"files? skipped: (?:its|their) last changes? w.*", rb"files? whose last change was not finished .*"),
     (rb"folders? that may hold more files than were found",) * 2,
     (rb"subvolumes? or snapshots? that (?:was|were) not reached: .*",) * 2,
     (rb"folders? (?:was|were) not read: .*",) * 2,
-    (rb"files? ha(?:s|ve) no checksums?, .*",) * 2,
     (rb"symlinks? or special files? left out: .*", rb"symlinks? or special files?, not counted as (?:a file|files)"),
     (rb"names? changed, as Windows cannot hold (?:it|them) .*", rb"names? that Windows cannot hold: export changes (?:it|them)"),
 ]
 WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in (\d+) files?\.)\r?$"
-JUDGED = rb"(?m)^bcw: (?:not read|not verified|not finished|not reached|note: the last|the image is) ?.*$"  # what both say in the same words
+# How many files could not be checked: on a line of its own if a disk is missing, else with the damaged index
+UNCHECKED = rb"(?m)^(?:  |(?:bcw: )?" + INDEX_DAMAGED + rb"\. )(\d+) files? (?:copied that |(?:was|were) copied that |that )?could not be checked"
+JUDGED = rb"(?m)^bcw: (?:not read|not finished|not reached|note: the last|the image is) ?.*$"  # what both say in the same words
 PAST_LIMIT = rb"(?m)^bcw: too large: (.*): \d+ bytes, more than "
-MORE = re.compile(rb"bcw: not (?:read|verified|finished|reached): more, only counted from here on\r?$")
+MORE = re.compile(rb"bcw: not (?:read|finished|reached): more, only counted from here on\r?$")
 
 
 def whole_files(a):
     """How many files the check @a calls whole; 0 if it says nothing of that."""
     m = re.search(WHOLE, a.stderr)
     return int(m[1] or m[2]) if m else 0
+
+
+def unchecked_files(a):
+    """How many files the export or check @a says could not be checked."""
+    m = re.search(UNCHECKED, a.stderr)
+    return int(m[1]) if m else 0
 
 
 def disagreement(export, check):
@@ -638,14 +634,15 @@ def disagreement(export, check):
     def number(a, words):
         m = re.search(rb"(?m)^  (\d+) %s\r?$" % words, a.stderr)
         return int(m[1]) if m else 0
-    want = [sum(not is_list(export, f) for f in export.files), *(number(export, words) for words, _ in COUNTED)]
-    got = [whole_files(check), *(number(check, words) for _, words in COUNTED)]
-    said, says = (re.findall(JUDGED, a.stderr) for a in (export, check))
+    unchecked = unchecked_files(export)  # they are among the copied ones
+    want = [sum(not is_list(export, f) for f in export.files) - unchecked, unchecked, *(number(export, words) for words, _ in COUNTED)]
+    got = [whole_files(check), unchecked_files(check), *(number(check, words) for _, words in COUNTED)]
+    said, says = (re.findall(JUDGED, a.stderr) + [INDEX_DAMAGED] * (re.search(MISSING, a.stderr) is not None) for a in (export, check))
     large = number(export, rb"files? left out because of the output limit")
     if large:  # the check has read them: they are of any kind, and named if they are not whole
         want, got = [sum(want[:5]) + large], [sum(got[:5])]
         left_out = tuple(b"bcw: not %s: %s: " % (kind, path) for path in re.findall(PAST_LIMIT, export.stderr)
-                         for kind in (b"read", b"verified", b"finished", b"reached"))
+                         for kind in (b"read", b"finished", b"reached"))
         says = [line for line in says if not line.startswith(left_out)]
         if any(map(MORE.match, said + says)):  # with them it comes to the most lines sooner
             says = said
@@ -1035,6 +1032,9 @@ def answered(a):
     return mask_fresh(a.stdout), a.files
 
 
+LEADING = ("dirents", "subvolumes", "snapshots")  # the btrees without which a file is not found at all
+
+
 def lost_wanted(a, base, btree, what, code, roots=()):
     """Whether @a, an answer read from a LOST copy, is what it must be, @base being the undamaged image's, which has
     subvolumes at @roots."""
@@ -1043,10 +1043,14 @@ def lost_wanted(a, base, btree, what, code, roots=()):
     got, whole = answered(a), answered(base)
     if a.returncode != code or said != (code != 0) or a.stderr.count(ADVICE) != said:
         return False
-    if what == CHECKSUM and code and set(a.files) & set(base.files):
+    if what == CHECKSUM and code and set(a.files) & set(base.files) - unchecked_paths(a):
         return False  # each btree is one node here: nothing is to be trusted
+    if btree in LEADING and what != MARK and code and re.search(MISSING, a.stderr) is None:
+        return False  # nobody can name what is missing
+    if btree in ("extents", "inodes") and what == CHECKSUM and re.search(MISSING, a.stderr):
+        return False  # all names are there
     if base.files and what != MARK and code:
-        return not untrue(a, base) and (not a.files or any(named(a, p) for p in (b"", *base.files)))
+        return not untrue(a, base) and (not a.files or bool(unchecked_paths(a)) or any(named(a, p) for p in (b"", *base.files)))
     if what in (CHECKSUM, MARK):
         return got == whole
     if what == ROOT:
@@ -1128,11 +1132,11 @@ def check_lost(t, img, p, scratch):
 
 def journal_copies(whole):
     """Copies of @whole, the bytes of an unclean image, that replay several journal entries: (what is wrong,
-    its bytes, the code wanted, the line wanted on stderr, whether the answer is the undamaged one's; else it is that of
+    its bytes, the code wanted, the line wanted on stderr if any, whether the answer is the undamaged one's; else it is that of
     the state before damage.left_out())."""
     base = bytearray(whole)
     middle, newest = damage.replaying_several(base)
-    yield "nothing", base, 0, IN_USE_LINE, True
+    yield "nothing", base, 0, None, True
     # replayed as it is: what it says is right here, but nothing vouches for it
     bad = bytearray(base)
     damage.break_checksum(bad, middle)
@@ -1144,7 +1148,7 @@ def journal_copies(whole):
     # not replayed: all it held is in the btrees since
     bad = bytearray(whole)
     damage.break_checksum(bad, damage.not_replayed(bad))
-    yield "an entry not replayed", bad, 0, IN_USE_LINE, True
+    yield "an entry not replayed", bad, 0, None, True
     # as a power cut leaves a write: the state before it
     bad = bytearray(base)
     damage.break_checksum(bad, newest)
@@ -1196,18 +1200,21 @@ def check_journal(t, img, p, scratch):
     damage.forget_last_mount(whole)
     good, copy = True, os.path.join(scratch, "journal.img")
     base, left_out = p.native(LIST, [img]), damage.left_out(whole)
+    exported = p.native(EXPORT, [img], out=copy + ".base")
     for what, data, code, line, same in journal_copies(whole):
         with open(copy, "wb") as f:
             f.write(data)
         w, n, _ = run_both(LIST, [copy], copy, p)
         if code:  # what was replayed can be anywhere
             for who, a in zip(("bcw.exe", "native"), run_both(EXPORT, [copy], copy, p)):
-                good &= t.check(a.returncode == code and list(a.files) == [SKIPPED],
-                                "journal: %s wrong: export: %s: exit %d, want %d and no file: %s"
-                                % (what, who, a.returncode, code, sorted(a.files)[:3]))
+                wrong = untrue(a, exported) or trusted(a)
+                good &= t.check(a.returncode == code and SKIPPED in a.files and not wrong and re.search(MISSING, a.stderr) is not None,
+                                "journal: %s wrong: export: %s: exit %d, want %d and every file named: %s"
+                                % (what, who, a.returncode, code, wrong[:3]))
         for who, a in (("bcw.exe", w), ("native", n)):
-            said = [x for x in (LOST_LINE % rb".*", DAMAGED_NOTE, TORN_LINE, IN_USE_LINE) if re.search(x, a.stderr)]
-            wanted = said == ([LOST_LINE % rb".*", DAMAGED_NOTE] if code else [line]) and re.search(line, a.stderr) is not None
+            said = [x for x in (LOST_LINE % rb".*", NOT_SAFELY) if re.search(x, a.stderr)]
+            wanted = said == ([LOST_LINE % rb".*"] if code else [NOT_SAFELY] if line else [])
+            wanted &= line is None or re.search(line, a.stderr) is not None
             undamaged, before = answered(a) == answered(base), state_before(a, base, *left_out)
             good &= t.check(a.returncode == code and wanted and (undamaged if same else before),
                             "journal: %s wrong: %s: exit %d, want %d; answer %s: %s" % (
@@ -1250,16 +1257,12 @@ JOURNAL_END = 4 << 20  # past the first journal entries of a new 64 MiB image
 
 
 def check_early(t, p, scratch, images=5):
-    """Undamaged @images whose format was killed before their btrees were written: read, and nothing said but
-    that they were not shut down."""
+    """Undamaged @images whose format was killed before their btrees were written: read, and nothing said."""
     good, img = True, os.path.join(scratch, "early.img")
     for _ in range(images):
         early = format_early(p.oracle, img)
-        with open(img, "rb") as f:
-            note = note_line(f.read())
         w, n, _ = run_both(LIST, [img], img, p)
-        good &= t.check(all(a.returncode == 0 and re.search(note, a.stderr)
-                            and b"\nbcw: " not in re.sub(note, b"", a.stderr) for a in (w, n)),
+        good &= t.check(all(a.returncode == 0 and b"\nbcw: " not in b"\n" + a.stderr for a in (w, n)),
                         "killed early, %s in the journal alone: exit %d (native %d), want 0: %s"
                         % (", ".join(early), w.returncode, n.returncode, w.stderr[-300:]))
     print("%-14s %s" % ("killed-early", ok(good)))
@@ -1267,14 +1270,11 @@ def check_early(t, p, scratch, images=5):
 
 
 PART = re.compile(rb"\.incomplete(-\d+)?$")  # what bcw puts after the name of a file it read a part of
-UNVERIFIED = re.compile(rb"\.unverified(-\d+)?(\.[^./]+)?$")  # and before the last ending of one that it cannot verify
 
 
 def saved_from(path):
     """The file of the image that bcw saved as @path under --rescue; @path itself if its name says nothing of that."""
-    if PART.search(path):
-        return PART.sub(b"", path)
-    return UNVERIFIED.sub(lambda m: m[2] or b"", path)
+    return PART.sub(b"", path)
 
 
 MAX_NAME = 255  # the longest name, in bytes on Linux and in UTF-16 units on Windows: the same for ASCII
@@ -1332,12 +1332,22 @@ def originals(a):
     return {original(f, renamed): s for f, s in a.files.items() if not (f.startswith(b"bcw-renamed") and is_list(a, f))}
 
 
+UNCHECKED_PART = b"These files were copied, but could not be checked:\n"  # what the list has them after
+
+
+def unchecked_part(a):
+    """The end of the list of bcw's export @a that names the files which could not be checked, its heading first; or nothing.
+    Only the list names them."""
+    return a.listed[a.listed.index(UNCHECKED_PART):] if UNCHECKED_PART in a.listed else b""
+
+
 def list_of(a):
     """The sha256 of the list that bcw's answer @a must have written: every line that names an unread entry or one that was being
-    changed, then those that cannot be verified, those past the output limit, then the symlinks and special files. For at
+    changed, then those past the output limit, then the symlinks and special files, last those that could not be checked. For at
     most 100 of each, as past that stderr names no more."""
-    return sha(b"".join(line + b"\n" for kind in (rb"not (?:read|finished|reached)", rb"not verified", rb"too large", rb"not supported")
-                        for line in re.findall(rb"(?m)^bcw: (%s: .*?)\r?$" % kind, a.stderr)))
+    lines = (line + b"\n" for kind in (rb"not (?:read|finished|reached)", rb"too large", rb"not supported")
+             for line in re.findall(rb"(?m)^bcw: (%s: .*?)\r?$" % kind, a.stderr))
+    return sha(b"".join(lines) + unchecked_part(a))
 
 
 def unsupported(a):
@@ -1347,14 +1357,14 @@ def unsupported(a):
 
 def ending(copied, damaged, rescue=False, left_out=0, others=0):
     """The end of an export of an image not known to be damaged, with @copied files, and @damaged ones that were skipped,
-    or saved in part (@rescue), @left_out good ones, and @others that are symlinks or special files."""
+    or saved in part (@rescue), @left_out that are not damaged, and @others that are symlinks or special files."""
     def count(n, what):
-        return b"\n  %d %s" % (n, what if n != 1 else what.replace(b"files", b"file").replace(b"symlinks", b"symlink").replace(b"they", b"it").replace(b"them", b"it"))
+        return b"\n  %d %s" % (n, what if n != 1 else what.replace(b"files", b"file").replace(b"symlinks", b"symlink").replace(b" are ", b" is ").replace(b"they", b"it").replace(b"them", b"it"))
     text = b"\nbcw: Export finished with errors."
     text += count(copied, b"files copied") if copied else b""
     text += count(damaged, b"damaged files saved as NAME.incomplete, as far as they can be read" if rescue else b"damaged files skipped")
     if left_out:
-        text += count(left_out, b"good files left out: --rescue --all copies them too")
+        text += count(left_out, b"other files left out: --rescue --all copies them too")
     text += count(others, b"symlinks or special files left out: not supported yet") if others else b""
     text += b"\n  (list: %s)\n%s\n" % (SKIPPED, ADVICE)
     again = b"To save what can be read of the skipped %s, run it again with --rescue.\n"
@@ -1362,10 +1372,10 @@ def ending(copied, damaged, rescue=False, left_out=0, others=0):
 
 
 @functools.lru_cache(maxsize=8)
-def unread_paths(text, before=b""):
-    """The paths that the lines of bcw's @text that start with @before name as not there or not verified, their bytes: bcw
+def unread_paths(text, before=b"", kinds=b"not read|not finished|too large"):
+    """The paths that the lines of bcw's @text that start with @before name as not there, or by @kinds, their bytes: bcw
     writes only what cannot be printed as \\xHH. No name on Windows has a colon."""
-    shown = re.findall(rb"(?m)^%s(?:not read|not verified|not finished|too large): /(.*?): " % before, text)
+    shown = re.findall(rb"(?m)^%s(?:%s): /(.*?): " % (before, kinds), text)
     return {re.sub(rb"\\(?:x([0-9a-f]{2})|\\)", lambda m: bytes([int(m[1], 16)]) if m[1] else b"\\", p) for p in shown}
 
 
@@ -1378,6 +1388,28 @@ def listed_paths(a):
     return unread_paths(a.listed)
 
 
+def unchecked_paths(a):
+    """The paths in the image of the files that bcw's export @a copied and says could not be checked."""
+    return unread_paths(unchecked_part(a), kinds=b"not verified")
+
+
+def trusted(a):
+    """The files that bcw's export @a wrote and does not say could not be checked."""
+    return sorted(f for f in set(originals(a)) - unchecked_paths(a) if not is_list(a, f))
+
+
+def miscounted(a):
+    """What is wrong with the files that bcw's export @a says could not be checked: named, but not there, or not as many as the
+    number at its end; or an exit 0 with them. Never silent (decision of 2026-12-28)."""
+    named_so, files = unchecked_part(a).count(b"\nnot verified: "), originals(a)
+    wrong = [b"%s: not there" % f for f in sorted(unchecked_paths(a) - set(files))]
+    if named_so != unchecked_files(a):
+        wrong.append(b"%d files said to be unchecked, %d in the list" % (unchecked_files(a), named_so))
+    if named_so and a.returncode != Exit.READ:
+        wrong.append(b"unchecked files, but exit %d" % a.returncode)
+    return wrong
+
+
 def refused(a):
     """Whether bcw's answer @a is that nothing was exported, as the top directory could not be read: its last line says why,
     and there is no end of an export."""
@@ -1386,17 +1418,18 @@ def refused(a):
 
 def untrue(a, base):
     """The files that bcw's export @a of a damaged image wrote under their own name, though @base, the undamaged one's,
-    has none or another there; and those missing though neither they nor a directory above them is named (R1, R2):
+    has none or another there, but for those it says could not be checked; and those missing though neither they nor a directory above them is named (R1, R2):
     on stderr, or if there are more than the 100 of a kind that it names there, in its list. None if it ended before the
     export began, as the top directory is lost."""
     if refused(a):
         return []
     more = listed_paths(a) if b": more, only counted from here on" in a.stderr else set()
-    files, whole = originals(a), originals(base)
+    files, whole, unchecked = originals(a), originals(base), unchecked_paths(a)
 
     def said(path):
         return path in more or named(a, path)
-    wrong = [f for f, s in sorted(files.items()) if s != whole.get(f) and not is_list(a, f)
+    wrong = miscounted(a)
+    wrong += [f for f, s in sorted(files.items()) if s != whole.get(f) and f not in unchecked and not is_list(a, f)
              and not any(said(p) for p in saved_of(f, whole))]
     above = {f: [b"", *(f[:i] for i, c in enumerate(f) if c == ord("/")), f] for f in whole}
     return wrong + [f for f in sorted(set(whole) - set(files)) if not any(said(p) for p in above[f])]
@@ -1404,15 +1437,17 @@ def untrue(a, base):
 
 def unexplained(a, base, rescue=False):
     """What is wrong with @a, bcw's export of a damaged image, beside @base, the undamaged one's: every file must be
-    the undamaged image's, or named as unread and then not there under its own name, whatever else is said of the
-    image. A part of a file may be there if it was asked for (@rescue)."""
+    the undamaged image's, or named as unread and then not there under its own name, or as one that could not be
+    checked, whatever else is said of the image. A part of a file may be there if it was asked for (@rescue)."""
     if a.returncode not in CLEAN_CODES:
         return ["exit %d" % a.returncode]
     if a.returncode not in (0, Exit.READ):
         return ["exit %d, but files written" % a.returncode] if a.files else []
     if a.returncode and refused(a):
         return []
-    wrong = [] if a.returncode or a.files == base.files else ["exit 0, but not the undamaged image's files"]
+    unchecked = unchecked_paths(a)
+    wrong = ["%r" % w for w in miscounted(a)]
+    wrong += [] if a.returncode or a.files == base.files else ["exit 0, but not the undamaged image's files"]
     for f, data in sorted(a.files.items()):
         part_of = saved_from(f)
         if f not in base.files and is_list(a, f):
@@ -1421,7 +1456,7 @@ def unexplained(a, base, rescue=False):
             wrong.append("%r named as unread, but there" % f)
         elif part_of != f and f not in base.files and not rescue:
             wrong.append("%r is a part, which nobody asked for" % f)
-        elif data != base.files.get(f) and not (part_of != f and named(a, part_of)):
+        elif data != base.files.get(f) and f not in unchecked and not (part_of != f and named(a, part_of)):
             wrong.append("%r with other data" % f)
     for f in sorted(set(base.files) - set(a.files)):
         above = [f[:i] for i, c in enumerate(f) if c == ord("/")]
@@ -1698,7 +1733,7 @@ def check_above(t, img, p, scratch):
             f.write(data)
         for args in (EXPORT, RESCUE):
             for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
-                wrong = untrue(a, base) or sorted(set(a.files) & set(base.files))
+                wrong = untrue(a, base) or trusted(a)
                 good &= t.check(changed > 0 and a.returncode == Exit.READ and not wrong,
                                 "%s: %s: %s: %s: exit %d, want %d; %d nodes changed; %d files wrong, trusted or missing "
                                 "without a word: %s: %s" % (place, KEY if keys else CHECKSUM, asked(args), who, a.returncode,
@@ -1737,16 +1772,12 @@ def format_own(oracle, scratch, options, images, names=tuple(OWN), linked=False)
     return imgs
 
 
-UNCHECKED = (b"\nbcw: Export finished. 4 files copied.\n"
-             b"  2 files have no checksums, so damage in them cannot be noticed.\n")
-
-
 def check_unchecked(t, p, scratch):
     """A filesystem whose data has no checksums, and that with a changed byte in a file: nobody can notice it, so bcw copies
-    all and says of how many files that is so. Not of an empty one or a hole, nor of any with checksums."""
+    all, and says no more of it than Linux: whoever made the filesystem has switched them off (decision of 2026-12-28)."""
     good, sector = True, own_data("small")[:512]
-    for options, end in ((["--data_checksum=none"], UNCHECKED), (["--nocow"], UNCHECKED),
-                         ([], b"bcw: Export finished. 4 files copied.\n")):
+    end = b"bcw: Export finished. 4 files copied.\n"
+    for options in (["--data_checksum=none"], ["--nocow"], []):
         img, = format_own(p.oracle, scratch, options, ["unchecked.img"])
         base = p.native(EXPORT, [img], out=img + ".base")
         copies = [("whole", base.files)]
@@ -1974,10 +2005,8 @@ def format_unplugged(oracle, scratch, fixture):
 
 
 def same_answers(t, what, img, like, how, p):
-    """The image @img, not shut down, gives every answer that @like gives, and the note."""
+    """The image @img, not shut down, gives every answer that @like gives, and no note, as nothing is known to be lost."""
     good = True
-    with open(img, "rb") as f:
-        note = note_line(f.read())
     for args in (LIST, EXPORT, SUBVOLUMES):
         base = p.native(args, [like], out=like + ".base")
         for who, a in zip(("bcw.exe", "native"), run_both(args, [img], img, p)):
@@ -1985,7 +2014,7 @@ def same_answers(t, what, img, like, how, p):
             good &= t.check(a.returncode == 0 == base.returncode and not differ and a.files == base.files,
                             "%s: %s: %s: exit %d, want 0; not %s: %s: %s"
                             % (what, asked(args), who, a.returncode, how, sorted(differ)[:4], a.stderr[-300:]))
-            good &= t.check(re.search(note, a.stderr) is not None, "%s: %s: %s: no note, or another time: %s"
+            good &= t.check(re.search(NOT_SAFELY, a.stderr) is None, "%s: %s: %s: a note, though nothing is known to be lost: %s"
                             % (what, asked(args), who, a.stderr[-300:]))
     return good
 
@@ -2013,7 +2042,7 @@ def shut_down_again(t, pulled, p, scratch, fixture):
 def check_unplugged(t, p, scratch, fixture):
     """A filesystem that was not shut down after snapshots were taken: every answer, dates too, is that of a copy that Linux
     has recovered. And with the superblocks of before, still marked clean, as a disk is that was pulled out right after a mount:
-    the state of before, and the note; none any more once it was used again and shut down. And with a whole flush that one wrong bit
+    the state of before, as Linux gives it; also once it was used again and shut down. And with a whole flush that one wrong bit
     in the entry before it, or that one's lost first sector, hides from fs/, and with
     the two newest flushes gone: what fs/ then reads is not the state right before the newest flush, so that is damage."""
     (img, before), copy = format_unplugged(p.oracle, scratch, fixture), os.path.join(scratch, "recovered.img")
@@ -2039,9 +2068,9 @@ def check_unplugged(t, p, scratch, fixture):
         for args in (LIST, EXPORT):
             for who, a in zip(("bcw.exe", "native"), run_both(args, [older], older, p)):
                 good &= t.check(a.returncode == Exit.READ and re.search(LOST_LINE % b"journal entries: %d" % lost, a.stderr) is not None
-                                and set(a.files) <= {SKIPPED},
-                                "%s: %s: %s: exit %d, want %d, and no file: %s: %s"
-                                % (what, asked(args), who, a.returncode, Exit.READ, sorted(a.files)[:3], a.stderr[-300:]))
+                                and re.search(MISSING, a.stderr) is not None and not trusted(a) and not miscounted(a),
+                                "%s: %s: %s: exit %d, want %d, and every file named: %s: %s"
+                                % (what, asked(args), who, a.returncode, Exit.READ, trusted(a)[:3], a.stderr[-300:]))
     print("%-14s %s" % ("unplugged", ok(good)))
     return good
 
@@ -2554,8 +2583,8 @@ def hostile_base(exe, imgs, scratch, timeout, key):
 
 
 def untimed(img, scratch):
-    """A copy of the unclean image @img without the time of its last mount: only then bcw says whether something was cut
-    off, which the state before a torn write is judged by."""
+    """A copy of the unclean image @img without the time of its last mount: the state before a torn write can be older than
+    that, which bcw takes for a loss."""
     copy = os.path.join(scratch, "unclean.untimed.img")
     with open(img, "rb") as f:
         data = bytearray(f.read())
@@ -2691,8 +2720,9 @@ def shard_key(row, imgs, exe):
     """A shard's result stands only for the same images and the same bcw.exe; and for this way of judging
     (answers: exit 0 is compared with the undamaged image's answer; rescue: that command is asked too; strict: the
     files of exit 6 are compared as well; all: --rescue with --all; listed: a file missing after the first 100 too;
+    unchecked: a file that could not be checked is copied, and must be in the list;
     check: `bcw check` must judge as the export did; torn, of an unclean row alone: exit 0 may have torn_base()'s answer)."""
-    return "%s %s %s answers rescue strict all listed check%s" % (
+    return "%s %s %s answers rescue strict all listed unchecked check%s" % (
         row, sha(b"".join(file_sha(i).encode() for i in imgs))[:16], file_sha(exe)[:16], " torn" if SPECS[row]["unclean"] else "")
 
 

@@ -2,7 +2,7 @@
 //! What the journal of an open filesystem says of how it was left.
 
 use crate::damage::devices_given;
-use crate::left::{Left, is_before, last_mount};
+use crate::left::{is_before, last_mount};
 use crate::search::{Known, Newer, Ring, Search};
 use bcachefs_kernel::c;
 use bcachefs_kernel::errcode::BchError;
@@ -24,10 +24,8 @@ pub struct Journal {
     /// Entries replayed whose checksum is wrong: their keys may be too. And the
     /// flushes that are lost, if that is more than the newest one, cut off.
     pub unverified: usize,
-    pub left: Left,
-    /// When the newest entry replayed was written, on a disk that was not shut down; 0 if
-    /// that is not known.
-    pub state: u64,
+    /// The newest flush is not whole, and the state right before it is what is read.
+    pub cut_off: bool,
 }
 
 impl Journal {
@@ -37,7 +35,6 @@ impl Journal {
     /// them may have a whole copy.
     fn new(
         entries: &[(u64, bool, bool)],
-        state: u64,
         devices: (usize, usize),
         newer: impl FnOnce(u64) -> Newer,
     ) -> Self {
@@ -56,26 +53,17 @@ impl Journal {
         };
         Journal {
             unverified: unverified + lost,
-            left: if lost == 0 && !newer.cut_off.is_empty() {
-                Left::CutOff
-            } else {
-                Left::InUse
-            },
-            state,
+            cut_off: lost == 0 && !newer.cut_off.is_empty(),
         }
     }
 
     /// Of a filesystem marked clean, whether it was @used since; None if nobody
-    /// can tell, as with a journal that can't be read after a replay.
+    /// can tell, as with a journal that can't be read after a replay. That it was used does
+    /// not say that anything was changed, and the state read is the one Linux gives too.
     fn of_clean(used: Option<bool>) -> Self {
         Journal {
             unverified: usize::from(used.is_none()),
-            left: if used == Some(true) {
-                Left::InUse
-            } else {
-                Left::ShutDown
-            },
-            state: 0,
+            cut_off: false,
         }
     }
 }
@@ -92,11 +80,12 @@ pub fn journal(fs: &Fs, devs: &[CString], opts: &OptsGiven) -> Journal {
     let entries: Vec<_> = replays()
         .map(|(i, j)| (j.seq.get(), !i.ignored(), i.csum_good))
         .collect();
+    // when the newest entry replayed was written; 0 if that is not known
     let state = replays()
         .filter(|(i, _)| !i.ignored())
         .max_by_key(|(_, j)| j.seq.get())
         .map_or(0, |(i, _)| i.datetime());
-    Journal::new(&entries, state, devices_given(fs), |newest| {
+    Journal::new(&entries, devices_given(fs), |newest| {
         let mounted = last_mount(devs, opts).unwrap_or(0);
         let known = Known {
             newest,
@@ -284,16 +273,16 @@ mod tests {
             (vec![(14, true, good), (15, false, good)], 0, 14),
             (vec![(14, true, good), (15, false, bad)], 0, 14),
         ] {
-            for (newer, more, left) in [
-                ((vec![], false), 0, Left::InUse),
-                ((vec![16], false), 0, Left::CutOff),
-                ((vec![], true), 1, Left::InUse),
-                ((vec![16], true), 1, Left::InUse),
+            for (newer, more, cut_off) in [
+                ((vec![], false), 0, false),
+                ((vec![16], false), 0, true),
+                ((vec![], true), 1, false),
+                ((vec![16], true), 1, false),
                 // the state before it is not the one right before the newest flush
-                ((vec![16, 17], false), 2, Left::InUse),
-                ((vec![16, 17], true), 3, Left::InUse),
+                ((vec![16, 17], false), 2, false),
+                ((vec![16, 17], true), 3, false),
             ] {
-                let j = Journal::new(&entries, 7, (1, 1), |n| {
+                let j = Journal::new(&entries, (1, 1), |n| {
                     assert_eq!(n, newest, "{entries:?}");
                     Newer {
                         cut_off: newer.0.into_iter().collect(),
@@ -303,8 +292,7 @@ mod tests {
                 let unverified = unverified + more;
                 let want = Journal {
                     unverified,
-                    left,
-                    state: 7,
+                    cut_off,
                 };
                 assert_eq!(j, want, "{entries:?}");
             }
@@ -314,21 +302,16 @@ mod tests {
     #[test]
     fn without_all_devices_nothing_is_said_of_newer_flushes() {
         let entries = [(14, true, true)];
-        let j = Journal::new(&entries, 7, (1, 2), |_| panic!("one may have a whole copy"));
-        assert_eq!((j.unverified, j.left), (0, Left::InUse));
+        let j = Journal::new(&entries, (1, 2), |_| panic!("one may have a whole copy"));
+        assert_eq!((j.unverified, j.cut_off), (0, false));
     }
 
     #[test]
     fn of_a_clean_filesystem_only_what_cannot_be_told_is_damage() {
-        for (used, unverified, left) in [
-            (Some(false), 0, Left::ShutDown),
-            (Some(true), 0, Left::InUse),
-            (None, 1, Left::ShutDown),
-        ] {
+        for (used, unverified) in [(Some(false), 0), (Some(true), 0), (None, 1)] {
             let want = Journal {
                 unverified,
-                left,
-                state: 0,
+                cut_off: false,
             };
             assert_eq!(Journal::of_clean(used), want);
         }

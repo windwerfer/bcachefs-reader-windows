@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 //! Which files of an image are good: `export` copies by it, and `check` counts.
 
-use crate::doubt::{Doubt, Verdict};
+use crate::doubt::{Doubt, Evidence, Verdict};
 use crate::lost::Lost;
 use crate::report::Report;
-use crate::walk::{Entry, Tree, below, kind, of, resolve, shown, walk};
+use crate::walk::{Entry, File, Tree, below, kind, of, resolve, shown, walk};
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::Kind;
 use bcw_core::names::escape;
@@ -56,6 +56,21 @@ pub fn parent(path: &[u8]) -> &[u8] {
     &path[..end.unwrap_or(0)]
 }
 
+/// Whether the names in directory @at, or in one that it is in, cannot be trusted.
+fn doubtful(img: &dyn Tree, at: &[Vec<u8>]) -> bool {
+    let bad = |n: usize| resolve(img, &at[..n]).is_ok_and(|(dir, _)| img.doubtful_names(dir));
+    (0..=at.len()).any(bad)
+}
+
+/// evidence() of the file @file, and what is known of the names in @path, which led to it.
+pub fn evidence_at(img: &dyn Tree, path: &[Vec<u8>], file: File<'_>) -> Evidence {
+    let mut evidence = img.evidence(file);
+    if path.split_last().is_some_and(|(_, dir)| doubtful(img, dir)) {
+        evidence.index.get_or_insert("names".into());
+    }
+    evidence
+}
+
 /// It is asked about the entries in the order they were found.
 pub struct Judge<'a> {
     pub img: &'a dyn Tree,
@@ -69,23 +84,21 @@ impl<'a> Judge<'a> {
     /// For what is below the directory @at. If the image cannot be trusted on
     /// where that is or what it holds, @report notes it.
     pub fn new(img: &'a dyn Tree, at: &'a [Vec<u8>], report: &mut Report<'_>) -> Self {
-        let bad = |n: usize| resolve(img, &at[..n]).is_ok_and(|(dir, _)| img.doubtful_names(dir));
         let mut doubted = HashSet::new();
-        if (0..=at.len()).any(bad) {
+        if doubtful(img, at) {
             report.unread_folder(&shown(at), DOUBTFUL_NAMES);
             doubted.insert(Vec::new());
         }
         Judge { img, at, doubted }
     }
 
-    /// Whether the names in directory @e can be trusted, for what is below it: not if
-    /// it may be none.
+    /// Whether the names in directory @e can be trusted, for what is below it.
     pub fn names_of(&mut self, e: &Entry, report: &mut Report<'_>) {
         let above = self.doubted.contains(parent(&e.path));
-        // a file's inode can say that it is a directory: an empty one then
+        // an empty one that is damaged itself may have been something else
         let file = || {
             let empty = self.img.readdir(e.inum, &e.inode).0.is_empty();
-            empty && self.img.evidence((e.inum, &e.inode)).of_the_inode()
+            empty && self.img.evidence((e.inum, &e.inode)).damage.is_some()
         };
         if let Some(why) = e.conflict() {
             report.unread_folder(&below(self.at, &e.path), format_args!("damaged: {why}"));
@@ -99,7 +112,7 @@ impl<'a> Judge<'a> {
 
     /// Whether something is wrong with @e, a symlink or special file: it may be a
     /// file whose inode is damaged, but not if its directory says the same of it, or
-    /// a symlink's target cannot be read. Noted in @report.
+    /// a symlink's target cannot be read. Noted in @report, as damaged: nothing of it is given.
     pub fn not_whole(&self, e: &Entry, report: &mut Report<'_>) -> bool {
         let mut lost = self.lost();
         let sure = e.listed == Some(e.kind);
@@ -169,10 +182,13 @@ impl<'a> Judge<'a> {
         None
     }
 
-    /// Whether the file @e is not known to be good. Read only if nothing else says
-    /// so.
+    /// Whether the file @e is damaged. Read only if nothing else says so.
     pub fn to_rescue(&self, e: &Entry) -> bool {
-        let suspect = || self.suspect(e, &mut self.lost()).is_some();
+        let suspect = || {
+            let mut lost = self.lost();
+            self.suspect(e, &mut lost);
+            lost.is_bad()
+        };
         // again after the reads: they can meet more
         suspect() || self.unreadable(e).is_some() || suspect()
     }

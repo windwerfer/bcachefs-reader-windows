@@ -2,15 +2,13 @@
 //! The last words of an export or a check: short, with numbers instead of names. Each
 //! entry was named when it was met, and is in the list.
 
-use crate::damage::{ADVICE, OLDER, State, give_all};
+use crate::damage::{ADVICE, OLDER, State, give_all, index_damaged};
 
-/// The good files of an export: those left out were not asked for. A check has
-/// only the first two, and copies none.
+/// The files of an export that are not damaged: those left out were not asked for. A
+/// check has only the first, and copies none.
 #[derive(Default, Clone, Copy)]
 pub struct Good {
     pub copied: u64,
-    /// Those of them with data that has no checksum.
-    pub unchecked: u64,
     pub left_out: u64,
 }
 
@@ -26,10 +24,11 @@ pub struct Ending {
     pub damaged: u64,
     /// Those of them of which a part was kept.
     pub parts: u64,
-    /// Files that nobody can tell to be good, as the index is damaged.
+    /// Files that nobody can tell to be right, as the index is damaged. An export counts
+    /// them as copied too, a check not as good.
     pub unverified: u64,
-    /// Those of them that were kept.
-    pub unverified_parts: u64,
+    /// [`Damage::index`](crate::damage::Damage::index).
+    pub index: Option<(bool, String)>,
     /// Files that were being changed when the disk was unplugged.
     pub unfinished: u64,
     /// Those of them that were kept.
@@ -116,17 +115,15 @@ impl Ending {
         if !whole && self.good.copied != 0 {
             text += &format!("\n  {copied}");
         }
-        self.without_checksums(&mut text);
         self.other_names(&mut text);
         let disk_missing = matches!(state, State::DiskMissing(..));
         self.lost(disk_missing, &mut text);
         if self.good.left_out != 0 {
-            let files = "good files left out: --rescue --all copies them too";
             text += "\n  ";
             text += &count(
                 self.good.left_out,
-                "good file left out: --rescue --all copies it too",
-                files,
+                "other file left out: --rescue --all copies it too",
+                "other files left out: --rescue --all copies them too",
             );
         }
         if self.too_large != 0 {
@@ -150,12 +147,11 @@ impl Ending {
             text += &format!("\n{} Then export again into an empty folder.", give_all());
             return text;
         }
+        self.of_the_index(&mut text);
         if state == State::Damaged || self.any_damage() {
             text += &format!("\n{ADVICE}");
         }
-        let skipped = self.damaged - self.parts + self.unverified - self.unverified_parts
-            + self.unfinished
-            - self.unfinished_parts;
+        let skipped = self.damaged - self.parts + self.unfinished - self.unfinished_parts;
         if skipped != 0 && !self.rescue {
             let files = if skipped == 1 { "file" } else { "files" };
             text += &format!(
@@ -204,23 +200,20 @@ impl Ending {
             "of the names are hard links to files read before: their data was read once",
         );
         lines([linked], &mut text);
-        self.without_checksums(&mut text);
         let kinds = match state {
-            State::DiskMissing(..) => vec![(
-                self.damaged + self.unverified,
-                "file that cannot be read, or not be verified",
-                "files that cannot be read, or not be verified",
-            )],
-            _ => vec![
-                (self.damaged, "damaged file", "damaged files"),
+            State::DiskMissing(..) => vec![
+                (
+                    self.damaged,
+                    "file that cannot be read",
+                    "files that cannot be read",
+                ),
                 (
                     self.unverified,
-                    "file that cannot be verified: it is probably fine, but the index that leads \
-                     to it is damaged",
-                    "files that cannot be verified: they are probably fine, but the index that \
-                     leads to them is damaged",
+                    "file that could not be checked",
+                    "files that could not be checked",
                 ),
             ],
+            _ => vec![(self.damaged, "damaged file", "damaged files")],
         };
         let others = [
             (
@@ -245,19 +238,38 @@ impl Ending {
         self.where_the_list_is(&mut text);
         match state {
             State::DiskMissing(..) => text += &format!("\n{} Then check again.", give_all()),
-            _ if state == State::Damaged || self.any_damage() => text += &format!("\n{ADVICE}"),
-            _ => {}
+            _ => {
+                self.of_the_index(&mut text);
+                if state == State::Damaged || self.any_damage() {
+                    text += &format!("\n{ADVICE}");
+                }
+            }
         }
         text
     }
 
-    fn without_checksums(&self, text: &mut String) {
-        let kind = (
-            self.good.unchecked,
-            "file has no checksum, so damage in it cannot be noticed.",
-            "files have no checksums, so damage in them cannot be noticed.",
-        );
-        lines([kind], text);
+    /// A line on the damaged index, if it is, with what is known of the files.
+    fn of_the_index(&self, text: &mut String) {
+        if self.index.is_none() && self.unverified == 0 {
+            return;
+        }
+        let (one, many) = match self.check {
+            true => ("file could not be checked", "files could not be checked"),
+            false => (
+                "file was copied that could not be checked",
+                "files were copied that could not be checked",
+            ),
+        };
+        let files = (self.unverified != 0).then(|| count(self.unverified, one, many));
+        let (names, rest) = self
+            .index
+            .as_ref()
+            .map_or((false, ""), |(names, rest)| (*names, rest));
+        let missing = names || self.folders + self.unreached != 0;
+        *text += &format!("\n{}{rest}", index_damaged(files.as_deref(), missing));
+        if self.check && files.is_some() && self.list.is_none() {
+            *text += " --list FILE names them.";
+        }
     }
 
     fn other_names(&self, text: &mut String) {
@@ -319,16 +331,14 @@ impl Ending {
                 "files saved as NAME.incomplete, as far as they can be read",
             ),
             (
-                self.unverified_parts,
-                "file saved with .unverified in its name: it is probably fine, but cannot be \
-                 verified",
-                "files saved with .unverified in their names: they are probably fine, but cannot \
-                 be verified",
+                self.damaged - self.parts,
+                "file skipped that cannot be read",
+                "files skipped that cannot be read",
             ),
             (
-                self.damaged - self.parts + self.unverified - self.unverified_parts,
-                "file skipped that cannot be read, or not be verified",
-                "files skipped that cannot be read, or not be verified",
+                self.unverified,
+                "file copied that could not be checked",
+                "files copied that could not be checked",
             ),
         ]
     }
@@ -344,20 +354,6 @@ impl Ending {
                 self.damaged - self.parts,
                 "damaged file skipped",
                 "damaged files skipped",
-            ),
-            (
-                self.unverified_parts,
-                "file saved with .unverified in its name: it is probably fine, but the index that \
-                 leads to it is damaged",
-                "files saved with .unverified in their names: they are probably fine, but the \
-                 index that leads to them is damaged",
-            ),
-            (
-                self.unverified - self.unverified_parts,
-                "file skipped that cannot be verified: it is probably fine, but the index that \
-                 leads to it is damaged",
-                "files skipped that cannot be verified: they are probably fine, but the index \
-                 that leads to them is damaged",
             ),
         ]
     }
@@ -459,42 +455,40 @@ mod tests {
     }
 
     #[test]
-    fn files_that_cannot_be_verified_are_counted_apart() {
+    fn files_that_could_not_be_checked_are_said_once_with_the_index() {
+        const ADVICE: &str = "\nRescue your files first, before you use or repair the disk on a \
+                              Linux computer. Repair only a copy.";
         let mut end = Ending {
             good: copied(1195),
             damaged: 3,
-            unverified: 30000,
+            unverified: 312,
+            index: Some((false, " (Damaged: btrees: inodes)".into())),
             list: listed(),
             ..Ending::default()
         };
+        let first = "Export finished, but the image is damaged.\n  1195 files copied\n  ";
         assert_eq!(
             end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
-             1195 files copied\n  \
-             3 damaged files skipped\n  \
-             30000 files skipped that cannot be verified: they are probably fine, but the index \
-             that leads to them is damaged\n  \
-             (list: bcw-skipped.txt)\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy.\n\
-             To save what can be read of the skipped files, run it again with --rescue."
+            format!(
+                "{first}3 damaged files skipped\n  (list: bcw-skipped.txt)\n\
+                 Part of the disk's index is damaged. 312 files were copied that could not be \
+                 checked. (Damaged: btrees: inodes){ADVICE}\n\
+                 To save what can be read of the skipped files, run it again with --rescue."
+            )
         );
-        (
-            end.damaged,
-            end.unverified,
-            end.unverified_parts,
-            end.rescue,
-        ) = (0, 1, 1, true);
-        assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
-             1195 files copied\n  \
-             1 file saved with .unverified in its name: it is probably fine, but the index that \
-             leads to it is damaged\n  \
-             (list: bcw-skipped.txt)\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy."
-        );
+        // nobody can name what is missing if what leads to files is damaged
+        for (index, folders) in [(Some((true, String::new())), 0), (None, 1)] {
+            (end.damaged, end.unverified) = (0, 1);
+            (end.index, end.folders) = (index, folders);
+            let said = end.text(State::Damaged, "");
+            let line = "\nPart of the disk's index is damaged. 1 file was copied that could not \
+                        be checked, and files may be missing.";
+            assert!(said.ends_with(&format!("{line}{ADVICE}")), "{said}");
+        }
+        (end.unverified, end.index) = (0, Some((true, String::new())));
+        let said = end.text(State::Damaged, "");
+        let line = "\nPart of the disk's index is damaged, and files may be missing.\nRescue";
+        assert!(said.contains(line), "{said}");
     }
 
     #[test]
@@ -513,7 +507,7 @@ mod tests {
             end.text(State::Damaged, ""),
             "Export finished, but the image is damaged.\n  \
              5 damaged files saved as NAME.incomplete, as far as they can be read\n  \
-             1195 good files left out: --rescue --all copies them too\n\
+             1195 other files left out: --rescue --all copies them too\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy."
         );
@@ -521,7 +515,7 @@ mod tests {
         assert_eq!(
             end.text(State::Healthy, ""),
             "Export finished. There is nothing to rescue.\n  \
-             1 good file left out: --rescue --all copies it too"
+             1 other file left out: --rescue --all copies it too"
         );
     }
 
@@ -554,33 +548,6 @@ mod tests {
             end.text(State::Healthy, ""),
             "Export finished. 1200 files copied.\n  \
              1 symlink or special file left out: not supported yet"
-        );
-    }
-
-    #[test]
-    fn files_without_checksums_are_said_and_change_nothing_else() {
-        let mut end = Ending {
-            good: Good {
-                copied: 7,
-                unchecked: 2,
-                left_out: 0,
-            },
-            ..Ending::default()
-        };
-        assert_eq!(
-            end.text(State::Healthy, ""),
-            "Export finished. 7 files copied.\n  \
-             2 files have no checksums, so damage in them cannot be noticed."
-        );
-        (end.good.unchecked, end.damaged) = (1, 1);
-        assert_eq!(
-            end.text(State::Healthy, ""),
-            "Export finished with errors.\n  7 files copied\n  \
-             1 file has no checksum, so damage in it cannot be noticed.\n  \
-             1 damaged file skipped\n\
-             Rescue your files first, before you use or repair the disk on a Linux computer. \
-             Repair only a copy.\n\
-             To save what can be read of the skipped file, run it again with --rescue."
         );
     }
 
@@ -641,19 +608,19 @@ mod tests {
             end.text(state, ""),
             format!(
                 "{first}\n  3 files copied\n  \
-                 3 files skipped that cannot be read, or not be verified\n  \
+                 2 files skipped that cannot be read\n  \
+                 1 file copied that could not be checked\n  \
                  (list: bcw-skipped.txt)\n{give}"
             )
         );
-        (end.parts, end.unverified_parts, end.rescue) = (1, 1, true);
+        (end.parts, end.rescue) = (1, true);
         assert_eq!(
             end.text(state, ""),
             format!(
                 "{first}\n  3 files copied\n  \
                  1 file saved as NAME.incomplete, as far as it can be read\n  \
-                 1 file saved with .unverified in its name: it is probably fine, but cannot be \
-                 verified\n  \
-                 1 file skipped that cannot be read, or not be verified\n  \
+                 1 file skipped that cannot be read\n  \
+                 1 file copied that could not be checked\n  \
                  (list: bcw-skipped.txt)\n{give}"
             )
         );
@@ -699,11 +666,10 @@ mod tests {
             end.text(State::Healthy, ""),
             "Check finished: no damage found in 1200 files."
         );
-        (end.good.copied, end.good.unchecked, end.unsupported) = (1, 1, 2);
+        (end.good.copied, end.unsupported) = (1, 2);
         assert_eq!(
             end.text(State::Healthy, ""),
             "Check finished: no damage found in 1 file.\n  \
-             1 file has no checksum, so damage in it cannot be noticed.\n  \
              2 symlinks or special files, not counted as files"
         );
     }
@@ -721,10 +687,10 @@ mod tests {
         };
         const REST: &str = "\n  1195 files whole\n  \
              5 damaged files\n  \
-             30000 files that cannot be verified: they are probably fine, but the index that \
-             leads to them is damaged\n  \
              1 folder that may hold more files than were found\n  \
              3 names that Windows cannot hold: export changes them\n\
+             Part of the disk's index is damaged. 30000 files could not be checked, and files may \
+             be missing. --list FILE names them.\n\
              Rescue your files first, before you use or repair the disk on a Linux computer. \
              Repair only a copy.";
         for (state, first) in [
@@ -736,8 +702,9 @@ mod tests {
         end.list = listed();
         assert!(
             end.text(State::Damaged, "")
-                .contains("changes them\n  (list: bcw-skipped.txt)\nRescue")
+                .contains("changes them\n  (list: bcw-skipped.txt)\nPart of the disk's index")
         );
+        assert!(!end.text(State::Damaged, "").contains("--list"));
     }
 
     #[test]
@@ -770,7 +737,8 @@ mod tests {
             format!(
                 "Check finished, but a disk of this file system is missing (1 of 2 given): {OLDER}.\n  \
                  3 files whole\n  \
-                 3 files that cannot be read, or not be verified\n\
+                 2 files that cannot be read\n  \
+                 1 file that could not be checked\n\
                  Give all its image files together, joined by `{joined}`. Then check again."
             )
         );

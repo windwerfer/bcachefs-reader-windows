@@ -84,22 +84,20 @@ This reader is experimental. Do not rely on it as your only way to your data.
 1. **The disk itself has read errors, or makes noises:** copy it first, whole, with
    [GNU ddrescue](https://www.gnu.org/software/ddrescue/) on Linux: `ddrescue /dev/sdX disk.img disk.map`. It reads the good
    parts first and does not wear the disk out on the bad ones. Then work with `disk.img` only.
-2. **`bcw export disk.img folder`** copies every file that passes its checksums. A file whose data has none, as its owner switched them
-   off, is copied too: damage in it cannot be noticed, and the end says how many such files there are. Two kinds are skipped and counted: damaged files, and
-   files that cannot be verified. Those read well, but the index that leads to them is damaged; they are probably fine. One
-   damaged place in the index can stand for many files, on a small image for all. All of both are listed in `bcw-skipped.txt`,
-   and the exit code is 6.
-3. **`bcw export --rescue disk.img folder`**, into the same folder, then saves those too, and only those, never under their own names. A damaged file is called
+2. **`bcw export disk.img folder`** copies every file that can be read whole. Damaged files are skipped, counted, and named in
+   `bcw-skipped.txt`. If a part of the disk's index is damaged, files that read well are copied all the same, although nobody can tell
+   whether they are right; they probably are. The end says how many, the list names them in a part of its own, and it says
+   "files may be missing" if what leads to files is damaged. With any of these the exit code is 6.
+3. **`bcw export --rescue disk.img folder`**, into the same folder, then saves the damaged files too, and only those, never under their own names. One is called
    `NAME.incomplete`: what could not be read is zeroes, and the rest is at its place. The list says how many bytes are missing;
-   where it says "up to", what was read may be old or at a wrong place too. One that cannot be verified is called
-   `photo.unverified.jpg`, so that it still opens. With `--rescue --all` the good files come too, for an empty folder.
+   where it says "up to", what was read may be old or at a wrong place too. With `--rescue --all` the other files come too, for an empty folder.
 
 **To know whether a disk is whole, without copying anything:** `bcw check disk.img`. It reads every file and the part of the index that
 leads to it, which takes as long as reading all the data, and shows no progress meanwhile. If all is well it says "Check finished: no damage
-found in 1200 files." Otherwise it names what `export` would skip (the first 100 on the screen; all of it in a new file with
-`--list bad.txt`), ends with how many files are whole, damaged, and cannot be verified, and the exit code is 6. What it does not check:
+found in 1200 files." Otherwise it names what `export` would skip (the first 100 on the screen; all of it, and the files that could not be checked, in a new file with
+`--list bad.txt`), ends with how many files are whole, are damaged, and could not be checked, and the exit code is 6. What it does not check:
 free space, second copies, the parts of the index that no file leads to, and whether what a symlink points to is there. A file that is in several snapshots counts, and is
-read, once in each. In a file without checksums it cannot notice damage; it says how many of those there are.
+read, once in each. In a file whose checksums its owner switched off nobody can notice damage.
 
 `bcw export` writes at most 64 GiB, so that a damaged size cannot fill your disk. Files left out for that are counted apart; if their sizes in
 the list look right, use `--no-limit`. With `--rescue` only the files it saves count.
@@ -114,7 +112,7 @@ possible, nothing is written and the exit code is 7.
 ### If files are damaged
 
 1. **Rescue your files first,** before you use or repair the disk on a Linux computer: steps 2 and 3 above, which also say what the
-   endings `.incomplete` and `.unverified` mean. `bcw` leaves the disk as it is, so you can try again. A computer that uses a
+   ending `.incomplete` means. `bcw` leaves the disk as it is, so you can try again. A computer that uses a
    disk writes to it, and a repair changes it; neither can be undone.
 2. **Repair only a copy.** If the repair does not bring what you hoped for, you still have the original. Step 1 above makes a copy, on
    Linux; we have not tested a way to make one on Windows.

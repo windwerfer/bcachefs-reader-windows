@@ -45,12 +45,14 @@ pub fn check(
             }
             Kind::File => {
                 let lost = judge.judged(e, links.unreadable(&judge, e, report));
-                if let Some(verdict) = lost.verdict() {
+                if let Some(why) = lost.unchecked() {
+                    report.unchecked(&below(path, &e.path), why);
+                    renamed += new_name;
+                } else if let Some(verdict) = lost.verdict() {
                     report.bad_file(&below(path, &e.path), verdict, false, lost.skipped());
                 } else {
                     good.copied += 1;
                     renamed += new_name;
-                    good.unchecked += u64::from(lost.evidence.unchecked);
                 }
             }
             _ if judge.not_whole(e, report) => {}
@@ -119,7 +121,6 @@ mod tests {
     fn named(said: &str) -> Vec<&str> {
         let bad = [
             "bcw: not read: ",
-            "bcw: not verified: ",
             "bcw: not finished: ",
             "bcw: not reached: ",
         ];
@@ -181,7 +182,6 @@ mod tests {
             .file("c", b"3")
             .unverified("c")
             .file("d", b"4")
-            .unchecked("d")
             .symlink("l", "a");
         let (code, said) = checked(&img);
         assert_eq!(code, 6);
@@ -189,14 +189,12 @@ mod tests {
             said,
             format!(
                 "bcw: not read: /b: damaged: reading file data: EIO\n\
-                 bcw: not verified: /c: the index that leads to it is damaged (inodes)\n\
                  bcw: Check finished: damage was found.\n  \
                  2 files whole\n  \
-                 1 file has no checksum, so damage in it cannot be noticed.\n  \
                  1 damaged file\n  \
-                 1 file that cannot be verified: it is probably fine, but the index that leads \
-                 to it is damaged\n  \
                  1 symlink or special file, not counted as a file\n\
+                 Part of the disk's index is damaged. 1 file could not be checked. --list FILE \
+                 names them.\n\
                  {ADVICE}\n"
             )
         );
@@ -255,7 +253,13 @@ mod tests {
             assert_eq!(named(&said), named(&copied), "{n}");
             let whole = to.holds();
             let whole = whole.iter().filter(|f| !f.ends_with('/'));
-            let whole = whole.filter(|f| *f != "bcw-skipped.txt").count();
+            let copied = whole.filter(|f| *f != "bcw-skipped.txt").count();
+            let list = to.0.join("bcw-skipped.txt");
+            let list = std::fs::read_to_string(list).unwrap_or_default();
+            let unchecked = list.matches("not verified: /").count();
+            let line = format!(" {unchecked} file could not be checked");
+            assert_eq!(said.contains(&line), unchecked == 1, "{n}: {said}");
+            let whole = copied - unchecked;
             match whole {
                 0 => assert!(!said.contains(" whole"), "{n}: {said}"),
                 1 => assert!(said.contains("\n  1 file whole\n"), "{n}: {said}"),

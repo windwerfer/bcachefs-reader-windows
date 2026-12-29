@@ -3,9 +3,11 @@
 //! changes (no write is ever issued, the journal replays in memory), as
 //! upstream's `list` and `fusemount` open one. Names are bytes throughout.
 
-use crate::damage::{Damage, Watch, devices_given, missing_devices, without_a_device};
+use crate::damage::{
+    Damage, Watch, devices_given, leads_to_files, missing_devices, without_a_device,
+};
 use crate::doubt::{Doubt, Evidence, Extent, Extents, Said};
-use crate::left::{LastUse, Left, last_mount_told, never_used};
+use crate::left::never_used;
 use crate::place::{Above, Places};
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
@@ -20,7 +22,7 @@ use bcachefs_kernel::data::{
     read::{self, Rbio},
 };
 use bcachefs_kernel::errcode::BchError;
-use bcachefs_kernel::format::{Bpos, Btree, CsumType, DegradedAction, ErrorAction};
+use bcachefs_kernel::format::{Bpos, Btree, DegradedAction, ErrorAction};
 use bcachefs_kernel::fs::{Fs, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{BioBox, BioSubmit, Buffer, io_buf};
@@ -214,20 +216,9 @@ impl Image {
         without_a_device(given, disks)
     }
 
-    /// How its last use ended, and when that began.
-    pub fn last_use(&self) -> LastUse {
-        let (mut left, state) = self.watch.left();
-        if left != Left::ShutDown && never_used(&self.devs, &read_only_opts()) {
-            left = Left::ShutDown;
-        }
-        let mounted = (left != Left::ShutDown)
-            .then(|| last_mount_told(&self.devs, &read_only_opts()))
-            .flatten();
-        LastUse {
-            left,
-            mounted,
-            state,
-        }
+    /// Whether the last changes to it are known to be lost: it was not removed safely.
+    pub fn cut_off(&self) -> bool {
+        self.watch.cut_off() && !never_used(&self.devs, &read_only_opts())
     }
 
     /// @r, a read's: whether it met damage noted.
@@ -452,19 +443,18 @@ impl Image {
         self.noted(found).unwrap_or(Above::Unread)
     }
 
-    /// What the extents of @inum show against what its inode @bi says, and whether
-    /// any has no checksum; those of shared data it points to are added to @keys.
+    /// What the extents of @inum show against what its inode @bi says; those of shared data it
+    /// points to are added to @keys.
     fn extents(
         &self,
         inum: SubvolInum,
         bi: &InodeUnpacked,
         keys: &mut Vec<(Btree, RangeInclusive<Bpos>)>,
-    ) -> (Option<Doubt>, bool) {
+    ) -> Option<Doubt> {
         let fs = self.fs();
         let file_end = bi.bi_size.checked_next_multiple_of(self.block());
         let file_end = file_end.unwrap_or(u64::MAX) >> 9;
         let mut extents = Extents::of_a_file_to(file_end);
-        let (mut unchecked, own) = (false, keys.len());
         let trans = bcachefs_kernel::btree_trans!(fs);
         let (start, flags) = (pos(inum.inum, 0), BtreeIterFlags::TRIM);
         let mut iter = BtreeIter::new(&trans, Btree::extents, start, flags);
@@ -490,39 +480,17 @@ impl Image {
                         encoded: k.arm::<Ptrs>().is_some_and(encoded),
                     });
                 }
-                unchecked |= k.k.start_offset() < file_end && no_checksum(fs, k);
                 Ok(())
             },
         );
-        drop(iter);
-        for (btree, shared) in &keys[own..] {
-            let (start, end) = (*shared.start(), *shared.end());
-            let mut iter = BtreeIter::new(&trans, *btree, start, BtreeIterFlags::empty());
-            // what cannot be read here is no node to trust: evidence() finds it
-            let _ = iter.for_each_max(&trans, end, |_, _, k| {
-                unchecked |= no_checksum(fs, k);
-                Ok(())
-            });
-        }
-        let doubt = read.ok().and_then(|()| {
+        read.ok().and_then(|()| {
             extents.doubt(&Said {
                 sectors: bi.bi_sectors,
                 sectors_dirty: bi.flag(InodeFlags::i_sectors_dirty),
                 size_dirty: bi.flag(InodeFlags::i_size_dirty) || self.unfinished.cut(inum),
             })
-        });
-        (doubt, unchecked)
+        })
     }
-}
-
-/// Whether @k is data without a checksum. Space without data is not, nor is data
-/// inside the index: the node's checksum covers it.
-fn no_checksum(fs: &Fs, k: BkeySC<'_>) -> bool {
-    let none = |k: BkeySC<'_, Ptrs>| {
-        k.ptrs_decoded(fs)
-            .any(|d| d.p.crc.csum_type == CsumType::none)
-    };
-    !k.extent_is_reservation(fs) && k.arm::<Ptrs>().is_some_and(none)
 }
 
 /// The root of a subvolume, and its key.
@@ -702,8 +670,8 @@ impl Tree for Image {
                 spos(inum.inum, 0, 0)..=spos(inum.inum, u64::MAX, u32::MAX),
             ),
         ];
-        let (damage, unchecked) = self.extents(inum, bi, &mut keys);
-        let index = if self.watch.untied(self.fs()) {
+        let damage = self.extents(inum, bi, &mut keys);
+        let index = if self.watch.untied(self.fs(), |_| true) {
             Some("all of it".to_owned())
         } else {
             let bad = |k: &&(Btree, _)| origin::damaged(self.fs(), k.0, &k.1);
@@ -713,7 +681,6 @@ impl Tree for Image {
             damage,
             index,
             unfinished: self.unfinished.why(inum),
-            unchecked,
         }
     }
 
@@ -721,7 +688,7 @@ impl Tree for Image {
         let names = spos(dir.inum, 0, 0)..=spos(dir.inum, u64::MAX, u32::MAX);
         let subvol = u64::from(dir.subvol);
         let subvol = spos(0, subvol, 0)..=spos(0, subvol, u32::MAX);
-        self.watch.untied(self.fs())
+        self.watch.untied(self.fs(), leads_to_files)
             || origin::damaged(self.fs(), Btree::dirents, &names)
             || origin::damaged(self.fs(), Btree::subvolumes, &subvol)
     }

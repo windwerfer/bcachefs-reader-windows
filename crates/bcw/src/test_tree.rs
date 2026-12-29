@@ -37,7 +37,6 @@ struct Node {
     doubt: Option<u64>,
     /// What leads to it is damaged.
     unverified: bool,
-    unchecked: bool,
     /// Its data was being moved.
     moved: bool,
     /// Where its extents are cannot be read here.
@@ -162,13 +161,6 @@ impl TestTree {
     pub fn doubtful(mut self, path: &str, missing: u64) -> Self {
         let file = self.find(path);
         self.nodes.get_mut(&file).unwrap().doubt = Some(missing);
-        self
-    }
-
-    /// The data of @path has no checksum.
-    pub fn unchecked(mut self, path: &str) -> Self {
-        let file = self.find(path);
-        self.nodes.get_mut(&file).unwrap().unchecked = true;
         self
     }
 
@@ -402,7 +394,6 @@ impl Tree for TestTree {
             }),
             index: node.unverified.then(|| "inodes".into()),
             unfinished: node.moved.then_some(MOVED),
-            unchecked: node.unchecked,
         }
     }
 

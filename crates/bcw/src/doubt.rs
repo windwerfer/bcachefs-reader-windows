@@ -126,15 +126,12 @@ pub struct Evidence {
     /// Why it is in no good state though nothing is damaged: a change to it was not
     /// finished when the disk was unplugged (unfinished.rs).
     pub unfinished: Option<&'static str>,
-    /// It has data without a checksum: whether that is right nobody can tell
-    /// either, but its owner wanted it so.
-    pub unchecked: bool,
 }
 
 impl Evidence {
-    /// Whether its inode, which says what kind of file it is, may be wrong.
-    pub fn of_the_inode(&self) -> bool {
-        self.damage.is_some() || self.index.as_deref() == Some("inodes")
+    /// Whether the size that its inode says may be wrong.
+    pub fn of_the_size(&self) -> bool {
+        self.damage.is_some() || matches!(self.index.as_deref(), Some("inodes" | "all of it"))
     }
 }
 
@@ -251,13 +248,13 @@ mod tests {
     }
 
     #[test]
-    fn an_index_that_says_nothing_of_the_kind_of_a_file() {
+    fn an_index_that_says_nothing_of_the_size_of_a_file() {
         let bad = |index: &str| Evidence {
             index: Some(index.into()),
             ..Evidence::default()
         };
-        assert!(bad("inodes").of_the_inode());
-        assert!(!bad("extents").of_the_inode());
-        assert!(!Evidence::default().of_the_inode());
+        assert!(bad("inodes").of_the_size() && bad("all of it").of_the_size());
+        assert!(!bad("extents").of_the_size());
+        assert!(!Evidence::default().of_the_size());
     }
 }

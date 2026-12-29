@@ -34,9 +34,10 @@ use bcw_core::cli::{self, Command, Source};
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::{Entry, Kind};
 use check::check;
+use doubt::Verdict;
 use engine::Image;
 use export::{How, export};
-use left::LastUse;
+use judge::evidence_at;
 use lost::Lost;
 use out::creator;
 use report::Report;
@@ -107,7 +108,7 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         Command::ShowSuper { source } => {
             let img = Image::open_super(&source)?;
             write_out(out, img.super_text()?.as_bytes())?;
-            Report::new(err).end(Ok(()), img.missing_disk(), LastUse::default())
+            Report::new(err).end(Ok(()), img.missing_disk(), false)
         }
         Command::List {
             source,
@@ -164,7 +165,7 @@ fn reading(
     let img = Image::open(source)?;
     let mut report = Report::new(err);
     let done = command(&img, &mut report);
-    report.end(done, img.damage(), img.last_use())
+    report.end(done, img.damage(), img.cut_off())
 }
 
 fn entry(img: &dyn Tree, path: Vec<u8>, inum: SubvolInum, bi: &InodeUnpacked) -> Result<Entry> {
@@ -241,14 +242,16 @@ fn cat(img: &dyn Tree, path: &[Vec<u8>], max_output: u64, out: &mut dyn Write) -
             within_limit(&shown(path), bi.bi_size, max_output, &advice)?;
             img.read_file((inum, &bi), &mut |d| write_out(out, d))?;
             let lost = Lost {
-                evidence: img.evidence((inum, &bi)),
+                evidence: evidence_at(img, path, (inum, &bi)),
                 disk_missing: img.disk_missing(),
                 ..Lost::default()
             };
-            match lost.any() {
-                true => Err(of(path, Error::new(Class::Read, lost.skipped()))),
-                false => Ok(()),
-            }
+            let why = match lost.verdict() {
+                None => return Ok(()),
+                Some(Verdict::Unverified) => format!("it could not be checked: {}", lost.reasons()),
+                Some(_) => lost.skipped(),
+            };
+            Err(of(path, Error::new(Class::Read, why)))
         }
         k => Err(Error::new(
             Class::Usage,
@@ -263,7 +266,7 @@ fn ended(command: impl FnOnce(&mut Report<'_>) -> Result<()>) -> (i32, String) {
     let mut err = Vec::new();
     let mut report = Report::new(&mut err);
     let done = command(&mut report);
-    let done = report.end(done, None, LastUse::default());
+    let done = report.end(done, None, false);
     let code = exit_code(done, &mut err);
     (code, String::from_utf8_lossy(&err).into_owned())
 }
@@ -422,6 +425,12 @@ mod tests {
             assert_eq!(e.class, Class::Read);
             assert!(e.msg.starts_with("/f: "), "{e}");
         }
+        let mut out = Vec::new();
+        let e = super::cat(&img().unverified("f"), &[b"f".to_vec()], 11, &mut out).unwrap_err();
+        let why = "/f: it could not be checked: the index that leads to it is damaged (inodes)";
+        assert_eq!((&*out, &*e.msg), (&b"12345678901"[..], why));
+        let e = cat(&img().doubtful_dir(""), 11).unwrap_err();
+        assert!(e.msg.ends_with(" damaged (names)"), "{e}");
         let e = cat(&img().damaged(), 10).unwrap_err();
         assert_eq!(e.class, Class::TooBig);
         assert!(

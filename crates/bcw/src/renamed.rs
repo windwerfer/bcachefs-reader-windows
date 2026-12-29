@@ -359,8 +359,7 @@ mod tests {
             .file_cut("a:", &whole, PIECE)
             .file("a?.incomplete", b"the image's own")
             .file("b*.txt", b"1")
-            .unverified("b*.txt")
-            .file("b|.unverified.txt", b"the image's own too");
+            .unverified("b*.txt");
         for how in [
             How {
                 all: true,
@@ -372,22 +371,17 @@ mod tests {
             let (code, said) = exported_as(how, &img, &[], &to);
             assert_eq!(code, 6, "{said}");
             assert_eq!(to.read("a_.incomplete-2")[..PIECE], whole[..PIECE]);
-            assert_eq!(to.read("b_.unverified-2.txt"), b"1");
             let list = text(&to, "bcw-renamed.txt");
             let parts = "a_.incomplete-2: was a:\n";
             assert!(list.starts_with(parts), "{list}");
-            assert!(list.contains("\nb_.unverified-2.txt: was b*.txt\n"));
-            let own = [
-                ("a_.incomplete", "the image's own"),
-                ("b_.unverified.txt", "the image's own too"),
-            ];
+            let own = [("a_.incomplete", "the image's own"), ("b_.txt", "1")];
             for (name, data) in own {
                 match how.all {
                     true => assert_eq!(to.read(name), data.as_bytes()),
                     false => assert!(!to.0.join(name).exists()),
                 }
             }
-            assert_eq!(list.lines().count(), if how.all { 4 } else { 2 });
+            assert_eq!(list.lines().count(), if how.all { 3 } else { 1 });
         }
     }
 
@@ -396,8 +390,7 @@ mod tests {
         let img = TestTree::new()
             .file("good:", b"1")
             .dir("d:")
-            .file("d:/bad*", b"2")
-            .unverified("d:/bad*")
+            .file_bad("d:/bad*", b"22", 1, &[1])
             .file_cut("d:/none?", b"3", 0)
             .dir("e:")
             .file("e:/f", b"4");
@@ -405,9 +398,9 @@ mod tests {
         for (list, want) in [
             (
                 "bcw-renamed.txt",
-                "d_: was d:\nd_/bad_.unverified: was bad*\n",
+                "d_: was d:\nd_/bad_.incomplete: was bad*\n",
             ),
-            ("bcw-renamed-2.txt", "d_/bad_.unverified-2: was bad*\n"),
+            ("bcw-renamed-2.txt", "d_/bad_.incomplete-2: was bad*\n"),
         ] {
             let (code, said) = exported_as(RESCUE, &img, &[], &to);
             assert_eq!(code, 6, "{said}");

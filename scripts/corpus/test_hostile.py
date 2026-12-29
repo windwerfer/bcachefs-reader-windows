@@ -333,7 +333,7 @@ class HostileOne(unittest.TestCase):
         self.code = corpus.Exit.READ
         said = "exit 6: 1 files wrong or missing without a word, first b'b'"
         self.assertEqual(self.one(4096), ("wrong", "wrong answer: export: %s | export --rescue --all: %s" % (said, said)))
-        with mock.patch.object(corpus, "unread_paths", lambda *a: {b"b"}):
+        with mock.patch.object(corpus, "unread_paths", lambda text, before=b"", kinds=b"": set() if kinds else {b"b"}):
             self.assertEqual(self.one(4096), ("clean", None))
 
     def test_an_undamaged_image_that_does_not_end_with_exit_0_gives_no_base(self):
@@ -371,8 +371,7 @@ class HostileOne(unittest.TestCase):
         self.assertEqual(what, "list -R: no exit within 7s; last output: " + " | ".join("step %d" % i for i in range(2, 10)))
 
 
-NOTE = (b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost; what was saved before "
-        b"them is not affected.\n")
+NOTE = b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost.\n"
 
 
 class TornWrite(unittest.TestCase):
@@ -518,7 +517,7 @@ class TornWrite(unittest.TestCase):
         self.assertEqual(self.unchanged_without_its_time(os.path.basename(self.img)), (False, True))
 
     def test_only_results_of_the_unclean_row_are_judged_again(self):
-        old = " answers rescue strict all listed check"
+        old = " answers rescue strict all listed unchecked check"
         self.assertTrue(corpus.shard_key("v1.40-plain", [self.img], self.img).endswith(old))
         self.assertTrue(corpus.shard_key("unclean", [self.img], self.img).endswith(old + " torn"))
 
@@ -642,7 +641,7 @@ class CmdHostile(unittest.TestCase):
         self.hostile(healthy=True, subset=True)
         state = os.path.join(self.work, "hostile-state.jsonl")
         with open(state) as f:
-            old = f.read().replace(' answers rescue strict all listed check"', '"')
+            old = f.read().replace(' answers rescue strict all listed unchecked check"', '"')
         with open(state, "w") as f:
             f.write(old)
         self.calls.clear()

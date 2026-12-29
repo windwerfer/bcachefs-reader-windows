@@ -102,10 +102,9 @@ def journal_image(entries, size=64 << 10):
     return image
 
 
-def without_superblock(test, mounted=0):
-    """For @test: a journal_image(), which has no whole superblock, was last mounted at @mounted."""
-    for name, does in (("last_mount", lambda image: mounted), ("forget_last_mount", lambda image: 0),
-                       ("with_superblocks", lambda image, other: None)):
+def without_superblock(test):
+    """For @test: a journal_image(), which has no whole superblock."""
+    for name, does in (("forget_last_mount", lambda image: 0), ("with_superblocks", lambda image, other: None)):
         patch = mock.patch.object(damage, name, does)
         patch.start()
         test.addCleanup(patch.stop)
@@ -254,12 +253,9 @@ class Btrees(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<I", image, o)[0], superblock.checksum(image, o))
 
     def test_the_last_mount(self):
-        self.assertEqual(damage.last_mount(superblock_image()), 0)
-
         def image(*times):
             members = struct.pack("<H6x", 48) + b"".join(bytes(32) + struct.pack("<QQ", t, 7) for t in times)
             return superblock_image((damage.FIELD_MEMBERS, members))
-        self.assertEqual(damage.last_mount(image(5, 9)), 9)
         changed = image(5, 9)
         self.assertEqual(damage.forget_last_mount(changed), 4)
         self.assertEqual(changed, image(0, 0))
@@ -439,20 +435,22 @@ class Journal(unittest.TestCase):
 
 
 WHOLE, OLDER = b"f 0644 1 1.5 a\nf 0644 1 1.5 b\n", b"f 0644 1 1.5 a\n"
-DAMAGED = (b"bcw: note: This disk was not removed safely.\n"
-           b"bcw: the image is damaged: files may be missing or wrong. What was read is still there. (Damaged: journal entries: 1)\n"
+DAMAGED = (b"bcw: Part of the disk's index is damaged, and files may be missing. (Damaged: journal entries: 1)\n"
            b"bcw: " + corpus.ADVICE + b"\n")
 REPAIRED = DAMAGED.replace(b"journal entries: 1", b"the journal or a btree root, see above")
-TORN = (b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost; what was saved before "
-        b"them is not affected.\n")
-IN_USE = TORN.replace(b"were cut off and are lost", b"may be lost")
-MOUNTED = (b"bcw: note: This disk was not removed safely. Everything that was on it at 14:05 UTC on 2026-12-25, when it was last "
-           b"plugged in, and was not changed since is fine. Newer or changed files may be missing, empty or cut off.\n")
-MOUNT = 1798207509  # its time
+TORN = b"bcw: note: This disk was not removed safely. The last changes were cut off and are lost.\n"
+IN_USE = TORN.replace(b"were cut off and are lost", b"may be lost")  # as bcw had it until 2026-12-29, though nothing was known to be lost
 
 
 def reply(code, out, err=b""):
     return corpus.Answer(code, out, err, corpus.sha(out), {})
+
+
+def exported(*unchecked, files=(b"a", b"b")):
+    """An export of @files, of which it says that @unchecked could not be checked; or if the image is not damaged, of all."""
+    err = DAMAGED.replace(b"damaged,", b"damaged. %d files were copied that could not be checked," % len(unchecked), 1)
+    listed = corpus.UNCHECKED_PART + b"".join(b"not verified: /%s: all of it\n" % f for f in unchecked)
+    return corpus.Answer(6, b"", b"  (list: bcw-skipped.txt)\n" + err, corpus.sha(b""), {**dict.fromkeys(files, "1"), corpus.SKIPPED: "1"}, listed)
 
 
 def good_reader(args, imgs, key=b"", timeout=600, **places):
@@ -460,13 +458,15 @@ def good_reader(args, imgs, key=b"", timeout=600, **places):
     with open(imgs[0], "rb") as f:
         image = f.read()
     whole = {e.seq: e for e in damage.entries(image)}
+    if args == corpus.EXPORT and imgs[0].endswith("unclean.img"):
+        return corpus.Answer(0, b"", b"", corpus.sha(b""), {b"a": "1", b"b": "1"})
     if args == corpus.EXPORT:
-        return corpus.Answer(6, b"", DAMAGED, corpus.sha(b""), {corpus.SKIPPED: "1"})
+        return exported(b"a", b"b")
     if 13 not in whole:
         return reply(0, OLDER, TORN)
     if any(not image[at + 8] for e in whole.values() for at, _, _, kind in damage.items(image, e.at + damage.START, e.end)):
         return reply(6, WHOLE, REPAIRED)
-    return reply(0, WHOLE, IN_USE) if set(range(whole[13].last_seq, 13)) <= set(whole) else reply(6, WHOLE, DAMAGED)
+    return reply(0, WHOLE) if set(range(whole[13].last_seq, 13)) <= set(whole) else reply(6, WHOLE, DAMAGED)
 
 
 class CheckJournal(unittest.TestCase):
@@ -523,13 +523,13 @@ class CheckJournal(unittest.TestCase):
                 self.assertTrue(f.startswith(start), f)
 
     def test_no_file_is_trusted_after_a_damaged_entry_was_replayed(self):
-        for files in ({b"a": "1", corpus.SKIPPED: "1"}, {}):
+        for flawed in (exported(b"a"), exported(b"a", b"b", files=(b"a",)), dataclasses.replace(exported(), files={})):
             def reader(args, imgs, *a, **kw):
                 got = good_reader(args, imgs)
-                return got if args == corpus.LIST else dataclasses.replace(got, files=files)
+                return got if args == corpus.LIST or not got.returncode else flawed
             good, failures = self.check(native=reader)
             self.assertFalse(good)
-            self.assertEqual([f.split(" and no file")[0] for f in failures],
+            self.assertEqual([f.split(" and every file")[0] for f in failures] if len(failures) == 2 else failures,
                              ["journal: %s wrong: export: native: exit 6, want 6" % what
                               for what in ("a replayed entry", "a key in a replayed entry")])
 
@@ -544,8 +544,8 @@ class CheckJournal(unittest.TestCase):
         self.assertFalse(before(OLDER.replace(b" a", b" d/a")))
 
     def test_an_alarm_on_an_undamaged_or_unused_entry_is_a_failure(self):
-        for answer in (reply(6, WHOLE, DAMAGED), reply(0, WHOLE, TORN), reply(0, WHOLE), reply(0, WHOLE, IN_USE + TORN)):
-            failures = self.flawed((0, IN_USE), answer)
+        for answer in (reply(6, WHOLE, DAMAGED), reply(0, WHOLE, TORN), reply(0, WHOLE, IN_USE)):
+            failures = self.flawed((0, b""), answer)
             for what in ("nothing", "an entry not replayed"):
                 self.assertTrue(any(f.startswith("journal: %s wrong: bcw.exe" % what) for f in failures), failures)
 
@@ -614,20 +614,13 @@ class CheckEarly(unittest.TestCase):
         return good, t.failures
 
     def test_no_damage_may_be_said(self):
-        fine, alarm = reply(0, b"", b"log\n" + IN_USE), reply(6, b"", b"log\n" + DAMAGED)
+        fine, alarm = reply(0, b"", b"log\n"), reply(6, b"", b"log\n" + DAMAGED)
         self.assertEqual(self.check((fine, fine)), (True, []))
         for answers in ((alarm, fine), (fine, alarm), (fine, reply(0, b"", b"log\n" + TORN)),
-                        (fine, reply(0, b"", b"log\n")), (fine, reply(0, b"", b"log\n" + IN_USE + DAMAGED))):
+                        (fine, reply(0, b"", IN_USE)), (fine, reply(0, b"", b"log\n" + DAMAGED))):
             good, failures = self.check(answers)
             self.assertFalse(good)
             self.assertTrue(failures[0].startswith("killed early, inodes in the journal alone: exit "), failures)
-
-    def test_the_time_of_the_last_mount_is_wanted_if_there_is_one(self):
-        without_superblock(self, MOUNT)
-        for said, good in ((MOUNTED, True), (MOUNTED.replace(b" on 2026-12-25", b""), True), (IN_USE, False),
-                           (MOUNTED.replace(b"14:05", b"14:06"), False), (MOUNTED.replace(b"-25", b"-24"), False)):
-            answer = reply(0, b"", b"log\n" + said)
-            self.assertEqual(self.check((answer, answer))[0], good, said)
 
     def test_a_format_that_is_never_caught_is_an_error(self):
         with mock.patch.object(corpus, "EARLY_TRIES", 2), self.assertRaisesRegex(RuntimeError, "no format of 2"):
@@ -646,7 +639,7 @@ UNPLUGGED_LIST = b"".join(b"d 0755 0 1.000000000 %s\n" % path for path in sorted
 class CheckUnplugged(unittest.TestCase):
     """With a stand-in for bc-fixture that leaves a journal with every name in it, and runs on or ends."""
     def setUp(self):
-        without_superblock(self, MOUNT)
+        without_superblock(self)
 
     def check(self, answer, fsck=0, first=0, ends=False, replays=5, recovered=UNPLUGGED_LIST, clean=None,
               again=reply(0, b"d 0755 0 1.000000000 again\n"),
@@ -663,7 +656,7 @@ class CheckUnplugged(unittest.TestCase):
             if "again" in imgs[0]:
                 return again
             if "still-clean" in imgs[0]:
-                return clean or reply(0, b"", MOUNTED)
+                return clean or reply(0, b"")
             return reply(0, recovered) if "recovered" in imgs[0] else reply(0, b"") if "before" in imgs[0] else answer
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             img, writer = os.path.join(d, "unplugged.img"), os.path.join(d, "fixture")
@@ -678,30 +671,30 @@ class CheckUnplugged(unittest.TestCase):
         return good, t.failures
 
     def test_the_answer_must_be_the_recovered_one(self):
-        self.assertEqual(self.check(reply(0, UNPLUGGED_LIST, MOUNTED)), (True, []))
+        self.assertEqual(self.check(reply(0, UNPLUGGED_LIST)), (True, []))
         old = UNPLUGGED_LIST.replace(b"1.0", b"0.0", 1)
-        for wrong in (reply(0, old), reply(6, UNPLUGGED_LIST), reply(0, b"")):
+        for wrong in (reply(0, old), reply(6, UNPLUGGED_LIST), reply(0, b""), reply(0, UNPLUGGED_LIST, IN_USE)):
             good, failures = self.check(wrong)
             self.assertFalse(good)
             self.assertTrue(failures[0].startswith("unplugged: list"), failures[0])
 
-    def test_a_disk_still_marked_clean_gives_the_state_of_before_and_the_note(self):
-        for wrong in (reply(0, UNPLUGGED_LIST, MOUNTED), reply(0, b""), reply(0, b"", IN_USE), reply(6, b"", MOUNTED)):
-            good, failures = self.check(reply(0, UNPLUGGED_LIST, MOUNTED), clean=wrong)
+    def test_a_disk_still_marked_clean_gives_the_state_of_before(self):
+        for wrong in (reply(0, UNPLUGGED_LIST), reply(0, b"", TORN), reply(0, b"", IN_USE), reply(6, b"")):
+            good, failures = self.check(reply(0, UNPLUGGED_LIST), clean=wrong)
             self.assertFalse(good)
             self.assertTrue(failures[0].startswith("marked clean: list"), failures[0])
 
     def test_after_a_shutdown_there_is_no_note(self):
         there = b"d 0755 0 1.000000000 again\n"
-        for wrong in (reply(0, there, MOUNTED), reply(0, there, IN_USE), reply(6, there), reply(0, b"")):
-            good, failures = self.check(reply(0, UNPLUGGED_LIST, MOUNTED), again=wrong)
+        for wrong in (reply(0, there, TORN), reply(0, there, IN_USE), reply(6, there), reply(0, b"")):
+            good, failures = self.check(reply(0, UNPLUGGED_LIST), again=wrong)
             self.assertFalse(good)
             self.assertEqual([f.partition(": exit")[0] for f in failures], ["shut down again: bcw.exe", "shut down again: native"])
 
     def test_more_than_the_newest_flush_lost_is_damage(self):
-        for wrong in (reply(0, b"", MOUNTED), reply(0, b"", DAMAGED), reply(6, b"", MOUNTED),
+        for wrong in (reply(0, b""), reply(0, b"", DAMAGED), reply(6, b""),
                       corpus.Answer(6, b"", DAMAGED, corpus.sha(b""), {b"a": "1"})):
-            good, failures = self.check(reply(0, UNPLUGGED_LIST, MOUNTED), older=lambda gone: wrong)
+            good, failures = self.check(reply(0, UNPLUGGED_LIST), older=lambda gone: wrong)
             self.assertFalse(good)
             self.assertEqual(len(failures), 12)
             for failure, what in ((failures[0], "a hidden flush"), (failures[4], "a flush behind a lost sector"),

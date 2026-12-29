@@ -4,7 +4,7 @@
 use crate::doubt::Verdict;
 use crate::ending::Good;
 use crate::judge::{Found, Judge, find, parent};
-use crate::lost::{Lost, saved_name};
+use crate::lost::{Lost, part_name};
 use crate::out::{
     Create, Nowhere, Out, free, gone, host_time, is_full, named, real_name, removed, written,
 };
@@ -33,8 +33,8 @@ fn host_path(root: &Path, to: &str) -> PathBuf {
 pub struct How {
     /// The most to write, in bytes.
     pub max_output: u64,
-    /// Save what can be read of the files not known to be good, and leave out the
-    /// others, which an export before gave.
+    /// Save what can be read of the damaged files, and leave out the others, which an
+    /// export before gave.
     pub rescue: bool,
     /// Those too.
     pub all: bool,
@@ -43,7 +43,7 @@ pub struct How {
 }
 
 impl How {
-    /// Whether the good files are wanted.
+    /// Whether the files that are not damaged are wanted.
     fn good(&self) -> bool {
         !self.rescue || self.all
     }
@@ -55,10 +55,11 @@ impl How {
 /// Symlinks and special files are not written yet (phase 2), and each one is
 /// said. What cannot be read is noted in @report, and the rest is exported; at
 /// the end all that is not there, or not whole, goes to a list.
-/// A damaged file is not exported, or to be rescued under the name of a part.
+/// A damaged file is not exported, or to be rescued under the name of a part. One that
+/// only cannot be checked is, and the list names it.
 /// The sizes of all files are checked first too: more than @max_output exports
 /// nothing, but of a damaged image a single file with more is left out, as its
-/// size may be the damage. If only what is not good is to be saved, that alone
+/// size may be the damage. If only what is damaged is to be saved, that alone
 /// counts, and what is past the limit is left out.
 pub fn export(
     img: &dyn Tree,
@@ -165,11 +166,11 @@ struct Place {
 
 /// Why a file was not exported whole.
 enum Failed {
-    /// It is not known to be good: where what could be read is kept, if it is, and why.
+    /// It is damaged: where what could be read is kept, if it is, and why.
     Bad(Verdict, Option<PathBuf>, String),
     /// The host does not take it.
     Host(io::Error),
-    /// It is good, and good files are not wanted.
+    /// It is not damaged, and only damaged files are wanted.
     LeftOut,
     /// There is no room for it in the output limit: why.
     TooLarge(String),
@@ -187,7 +188,7 @@ struct Export<'a> {
     /// The directories that a rescue has found or made.
     folders: HashSet<&'a [u8]>,
     files: Good,
-    /// What may still be written, if only files that are not good are saved.
+    /// What may still be written, if only damaged files are saved.
     room: u64,
 }
 
@@ -208,7 +209,9 @@ impl<'a> Export<'a> {
                 Ok(unchecked) => {
                     self.renamed.made(&mut self.names, &e.path, None);
                     self.files.copied += 1;
-                    self.files.unchecked += u64::from(unchecked);
+                    if let Some(why) = unchecked {
+                        report.unchecked(&below(self.judge.at, &e.path), why);
+                    }
                     Ok(())
                 }
                 Err(Failed::LeftOut) => {
@@ -274,13 +277,13 @@ impl<'a> Export<'a> {
     /// The file @e at @to. It has a name that says it is a part until it is whole;
     /// it keeps that if bcw is killed, or if something is missing and what there is
     /// was asked for. Otherwise nothing is left of it. A small one is read before it
-    /// is made. Whether it has data without a checksum.
+    /// is made. Why nobody can tell whether it is right, if that is so.
     fn file(
         &mut self,
         e: &'a Entry,
         to: &Path,
         report: &mut Report<'_>,
-    ) -> std::result::Result<bool, Failed> {
+    ) -> std::result::Result<Option<String>, Failed> {
         let file = (e.inum, &e.inode);
         let mut to = to.to_path_buf();
         if e.inode.bi_size <= self.judge.img.piece() {
@@ -294,11 +297,11 @@ impl<'a> Export<'a> {
                 ..self.judge.lost()
             };
             self.judge.suspect(e, &mut lost);
-            match lost.any() {
+            match lost.is_bad() {
                 false if !self.how.good() => return Err(Failed::LeftOut),
                 false => {
                     self.good(e, &to, &data, report)?;
-                    return Ok(lost.evidence.unchecked);
+                    return Ok(lost.unchecked());
                 }
                 true if !self.how.rescue => return Err(bad(&lost, |why| why)),
                 true => {}
@@ -448,12 +451,12 @@ impl<'a> Export<'a> {
         to: &Path,
         (place, out): (Place, Box<dyn Out>),
         report: &mut Report<'_>,
-    ) -> std::result::Result<bool, Failed> {
+    ) -> std::result::Result<Option<String>, Failed> {
         let (size, at) = (e.inode.bi_size, &place.path);
         let mut lost = self.judge.lost();
         let worthless = |lost: &Lost| match self.how.rescue {
             true => lost.why.is_some() && lost.unread == size,
-            false => lost.any(),
+            false => lost.is_bad(),
         };
         let f = written(out, |out| {
             self.copy(e, self.how.rescue, &mut lost, out)?;
@@ -466,9 +469,7 @@ impl<'a> Export<'a> {
         let f = match f {
             Ok(f) => f,
             Err(_) if worthless(&lost) => return Err(bad(&lost, |why| gone(at, why))),
-            Err(why)
-                if is_full(&why) && (lost.any() || self.judge.suspect(e, &mut lost).is_some()) =>
-            {
+            Err(why) if is_full(&why) && self.may_be_smaller(e, &mut lost) => {
                 let no_room = |lost: String| {
                     format!(
                         "{lost}; its size of {size} bytes may be wrong too, and has no room in \
@@ -479,10 +480,9 @@ impl<'a> Export<'a> {
             }
             Err(why) => return Err(Failed::Host(removed(at, why))),
         };
-        if let Some(verdict) = lost.verdict() {
+        if let Some(verdict) = lost.verdict().filter(|_| lost.is_bad()) {
             self.set_time(e, &f, at, report);
             drop(f);
-            let place = self.unverified(e, to, place, verdict);
             let why = lost.kept(size, &place.told);
             return Err(Failed::Bad(verdict, Some(place.path), why));
         }
@@ -490,7 +490,15 @@ impl<'a> Export<'a> {
         drop(f);
         self.unless_taken(&e.path, Some(at), &mut to.to_path_buf(), |to| named(at, to))
             .map_err(|why| Failed::Unnamed(why, at.clone()))?;
-        Ok(lost.evidence.unchecked)
+        Ok(lost.unchecked())
+    }
+
+    /// Whether the size of @e may be wrong, with what is against it added to @lost.
+    fn may_be_smaller(&self, e: &Entry, lost: &mut Lost) -> bool {
+        if !lost.is_bad() {
+            self.judge.suspect(e, lost);
+        }
+        lost.is_bad() || lost.evidence.of_the_size()
     }
 
     /// The file @e at @to, as it can have no other name. It is read once before
@@ -500,7 +508,7 @@ impl<'a> Export<'a> {
         e: &Entry,
         to: &Path,
         report: &mut Report<'_>,
-    ) -> std::result::Result<bool, Failed> {
+    ) -> std::result::Result<Option<String>, Failed> {
         let whole = |out: &mut dyn Out| {
             let mut lost = self.judge.lost();
             self.copy(e, false, &mut lost, out).map(|()| lost)
@@ -512,14 +520,14 @@ impl<'a> Export<'a> {
             false => why,
         };
         let lost = whole(&mut Nowhere).map_err(Failed::Host)?;
-        if lost.any() {
+        if lost.is_bad() {
             return Err(bad(&lost, not_kept));
         }
         let out = (self.create)(to).map_err(Failed::Host)?;
         let mut lost = self.judge.lost();
         let f = written(out, |out| {
             lost = whole(out)?;
-            match lost.any() {
+            match lost.is_bad() {
                 true => Err(io::ErrorKind::InvalidData.into()),
                 false => Ok(()),
             }
@@ -527,9 +535,9 @@ impl<'a> Export<'a> {
         match f {
             Ok(f) => {
                 self.set_time(e, &f, to, report);
-                Ok(lost.evidence.unchecked)
+                Ok(lost.unchecked())
             }
-            Err(_) if lost.any() => Err(bad(&lost, |why| gone(to, not_kept(why)))),
+            Err(_) if lost.is_bad() => Err(bad(&lost, |why| gone(to, not_kept(why)))),
             Err(why) => Err(Failed::Host(removed(to, why))),
         }
     }
@@ -581,18 +589,18 @@ impl<'a> Export<'a> {
 
     /// The names beside @to for what is saved of @e, but for those that an entry
     /// of the image has.
-    fn places(&self, e: &Entry, to: &Path, verdict: Verdict) -> impl Iterator<Item = Place> + '_ {
+    fn places(&self, e: &Entry, to: &Path) -> impl Iterator<Item = Place> + '_ {
         let dir = to.parent().unwrap_or(self.dir).to_path_buf();
         // it is UTF-8: host_path() makes it of a string
         let name = to.file_name().unwrap_or_default().to_string_lossy();
         let name = name.into_owned();
         let above = self.names.planned(parent(&e.path)).into_owned();
         (1..=MAX_FREE_NAMES).filter_map(move |n| {
-            let this = saved_name(&name, verdict, n);
+            let this = part_name(&name, n);
             let taken = self.names.is_taken(&joined(&above, &this));
             (!taken).then(|| {
                 let shown = host_shown(Path::new(&this));
-                let first = host_shown(Path::new(&saved_name(&name, verdict, 1)));
+                let first = host_shown(Path::new(&part_name(&name, 1)));
                 Place {
                     path: dir.join(&this),
                     told: match n {
@@ -604,27 +612,11 @@ impl<'a> Export<'a> {
         })
     }
 
-    /// Where the file @e is, all of it written to @part, once it has the name for
-    /// @verdict. If that cannot be given it keeps the one it has.
-    fn unverified(&self, e: &Entry, to: &Path, part: Place, verdict: Verdict) -> Place {
-        if verdict != Verdict::Unverified {
-            return part;
-        }
-        for place in self.places(e, to, verdict) {
-            match named(&part.path, &place.path) {
-                Ok(()) => return place,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(_) => break,
-            }
-        }
-        part
-    }
-
     /// A new file for the parts of @e beside @to, under a name no entry of the
     /// image has. None if there can be none, as on a disk that takes only short
     /// names.
     fn part_file(&self, e: &Entry, to: &Path) -> Option<(Place, Box<dyn Out>)> {
-        for place in self.places(e, to, Verdict::Damaged) {
+        for place in self.places(e, to) {
             match (self.create)(&place.path) {
                 Ok(out) => return Some((place, out)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -690,6 +682,7 @@ mod tests {
             .collect()
     }
 
+    const UNCHECKED: &str = "These files were copied, but could not be checked:";
     const AGAIN: &str =
         "To save what can be read of the skipped files, run it again with --rescue.";
 
@@ -1002,24 +995,30 @@ mod tests {
         assert_eq!(code, 6);
         assert_eq!(
             to.holds(),
-            ["a", "bcw-skipped.txt", "d/", "d/e/", "f/", "f/g"]
+            [
+                "a",
+                "bcw-skipped.txt",
+                "d/",
+                "d/b",
+                "d/e/",
+                "d/e/c",
+                "f/",
+                "f/g"
+            ]
         );
         assert_eq!(said.matches("bcw: not read: ").count(), 1, "{said}");
-        for file in ["/d/b", "/d/e/c"] {
-            let line = format!(
-                "bcw: not verified: {file}: the index that leads to it is damaged (names)\n"
-            );
-            assert!(said.contains(&line), "{said}");
+        assert!(to.read("d/e/c") == data(3 * PIECE));
+        let list = list(&to);
+        assert_eq!(list[1], UNCHECKED);
+        for (line, file) in list[2..].iter().zip(["/d/b", "/d/e/c"]) {
+            let why = "the index that leads to it is damaged (names)";
+            assert_eq!(*line, format!("not verified: {file}: {why}"));
         }
         assert!(said.contains(
-            "\n  2 files copied\n  2 files skipped that cannot be verified: they are \
-             probably fine, but the index that leads to them is damaged\n  \
-             1 folder that may hold more files than were found\n  (list: bcw-skipped.txt)\n"
+            "\n  4 files copied\n  1 folder that may hold more files than were found\n  \
+             (list: bcw-skipped.txt)\nPart of the disk's index is damaged. 2 files were copied \
+             that could not be checked, and files may be missing.\nRescue"
         ));
-        let to = Scratch::new("names-rescue");
-        rescued(&img, &to);
-        assert_eq!(to.read("d/b.unverified"), b"2");
-        assert!(to.read("d/e/c.unverified") == data(3 * PIECE));
 
         for (img, at) in [
             (&img, "d/e"),
@@ -1032,7 +1031,7 @@ mod tests {
             let to = Scratch::new("names-above");
             let (code, said) = ended(|report| export(img, &create, &path, &to.0, WHOLE, report));
             assert_eq!(code, 6, "{said}");
-            assert_eq!(to.holds(), ["bcw-skipped.txt"]);
+            assert_eq!(to.holds().len(), 2, "the file and the list");
         }
     }
 
@@ -1049,6 +1048,9 @@ mod tests {
             .dir("e")
             .doubtful("e", 0)
             .file("e/f", b"1")
+            // only its part of the index is damaged: its folder says that it is one too
+            .dir("h")
+            .unverified("h")
             .file("g", b"1");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
@@ -1060,7 +1062,10 @@ mod tests {
         assert_eq!(lines[1], "not supported: /b: a symlink");
         assert_eq!(lines[2], format!("not read: /d: {DOUBTFUL_NAMES}"));
         assert_eq!(lines[3], "Export finished with errors.");
-        assert_eq!(to.holds(), ["bcw-skipped.txt", "d/", "e/", "e/f", "g"]);
+        assert_eq!(
+            to.holds(),
+            ["bcw-skipped.txt", "d/", "e/", "e/f", "g", "h/"]
+        );
     }
 
     #[test]
@@ -1122,10 +1127,7 @@ mod tests {
             .file("d/b", b"two");
         let (code, said) = rescued(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(
-            to.holds(),
-            ["a.incomplete", "bcw-skipped.txt", "d/", "d/b.unverified"]
-        );
+        assert_eq!(to.holds(), ["a.incomplete", "bcw-skipped.txt", "d/", "d/b"]);
         assert_eq!(to.read("a.incomplete"), b"one");
     }
 
@@ -1158,35 +1160,6 @@ mod tests {
     }
 
     #[test]
-    fn a_copied_file_without_checksums_is_counted_whatever_its_size() {
-        let large = data(3 * PIECE);
-        let img = TestTree::new()
-            .file("a", b"1")
-            .unchecked("a")
-            .file("b", &large)
-            .unchecked("b")
-            .file("c", b"3");
-        let to = Scratch::new("unchecked-one-read");
-        let (_, said) = exported_by(&no_part, &img, &to);
-        assert!(said.contains("\n  2 files have no checksums, "), "{said}");
-        let to = Scratch::new("unchecked");
-        let (code, said) = exported(&img, &to);
-        assert_eq!(
-            (code, &*said),
-            (
-                0,
-                "bcw: Export finished. 3 files copied.\n  \
-                 2 files have no checksums, so damage in them cannot be noticed.\n"
-            )
-        );
-        assert!(to.read("b") == large);
-        // what is not copied is not one of them
-        let img = img.unverified("a").file_cut("e", b"5", 0).unchecked("e");
-        let (_, said) = exported(&img, &Scratch::new("unchecked-bad"));
-        assert!(said.contains("\n  1 file has no checksum, "), "{said}");
-    }
-
-    #[test]
     fn what_may_be_on_a_missing_disk_is_not_said_to_be_damaged() {
         let img = TestTree::new()
             .file_cut("a", b"one", 0)
@@ -1198,8 +1171,8 @@ mod tests {
             let to = Scratch::new("no-disk");
             ended(|report| export(&img, &create, &[], &to.0, how, report));
             let list = list(&to);
-            assert_eq!(list.len(), 3);
-            for line in list {
+            assert_eq!((list.len(), &*list[2]), (4, UNCHECKED));
+            for line in list.iter().filter(|line| *line != UNCHECKED) {
                 let may = line.matches("damaged, or on the missing disk").count();
                 assert_eq!(may, line.matches("damaged").count(), "{line}");
                 assert_eq!(may, 1, "{line}");
@@ -1208,82 +1181,69 @@ mod tests {
     }
 
     #[test]
-    fn r7_a_file_that_cannot_be_verified_takes_no_name() {
-        let to = Scratch::new("unverified-names");
-        std::fs::create_dir(&to.0).unwrap();
-        std::fs::write(to.0.join("a.unverified.x"), b"mine").unwrap();
-        let img = TestTree::new()
-            .file("a.x", b"1")
-            .unverified("a.x")
-            .file("b.x", &data(3 * PIECE))
-            .unverified("b.x")
-            .file("B.Unverified.X", b"the image's own");
-        let (code, said) = rescued(&img, &to);
-        assert_eq!(code, 6, "{said}");
-        assert_eq!(
-            to.holds(),
-            [
-                "B.Unverified.X",
-                "a.unverified-2.x",
-                "a.unverified.x",
-                "b.unverified-2.x",
-                "bcw-skipped.txt"
-            ]
-        );
-        assert_eq!(to.read("a.unverified.x"), b"mine");
-        assert_eq!(to.read("a.unverified-2.x"), b"1");
-        assert!(said.contains(
-            "what was read is in a.unverified-2.x (a.unverified.x is taken), and it is probably"
-        ));
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_verified_is_told_from_a_damaged_one() {
+    fn a_file_that_could_not_be_checked_is_copied_and_named_in_a_part_of_the_list() {
+        const INDEX: &str = "the index that leads to it is damaged (inodes)";
+        let large = data(3 * PIECE);
         let img = TestTree::new()
             .file("a", b"1")
             .unverified("a")
-            .file_cut("b", &data(3 * PIECE), PIECE)
+            .file_cut("b", &large, PIECE)
             .unverified("b")
-            .file("c", &data(3 * PIECE))
+            .file("c", &large)
             .unverified("c");
-        let to = Scratch::new("unverified");
-        let (code, said) = exported(&img, &to);
-        assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcw-skipped.txt"]);
-        const INDEX: &str = "the index that leads to it is damaged (inodes)";
-        assert_eq!(
-            list(&to),
-            [
-                "not read: /b: damaged: reading file data: EIO".into(),
-                format!("not verified: /a: {INDEX}"),
-                format!("not verified: /c: {INDEX}"),
-            ]
-        );
-        assert!(said.contains(
-            "\n  1 damaged file skipped\n  2 files skipped that cannot be verified: they are "
-        ));
+        for create in [&create as &Create<'_>, &no_part] {
+            let to = Scratch::new("unverified");
+            let (code, said) = exported_by(create, &img, &to);
+            assert_eq!(code, 6, "{said}");
+            assert_eq!(to.holds(), ["a", "bcw-skipped.txt", "c"]);
+            assert_eq!(to.read("a"), b"1");
+            assert!(to.read("c") == large);
+            assert_eq!(
+                list(&to),
+                [
+                    "not read: /b: damaged: reading file data: EIO".into(),
+                    UNCHECKED.into(),
+                    format!("not verified: /a: {INDEX}"),
+                    format!("not verified: /c: {INDEX}"),
+                ]
+            );
+            assert!(!said.contains("not verified"), "{said}");
+            assert!(said.contains(
+                "\n  2 files copied\n  1 damaged file skipped\n  (list: bcw-skipped.txt)\n\
+                 Part of the disk's index is damaged. 2 files were copied that could not be \
+                 checked.\nRescue"
+            ));
+        }
 
         let to = Scratch::new("unverified-rescue");
         let (_, said) = rescued(&img, &to);
-        assert_eq!(
-            to.holds(),
-            [
-                "a.unverified",
-                "b.incomplete",
-                "bcw-skipped.txt",
-                "c.unverified"
-            ]
-        );
-        assert!(to.read("c.unverified") == data(3 * PIECE));
-        assert!(said.contains(&format!(
-            "bcw: not verified: /c: {INDEX}; what was read is in c.unverified, and it is probably \
-             fine\n"
-        )));
+        assert_eq!(to.holds(), ["a", "b.incomplete", "bcw-skipped.txt", "c"]);
         assert!(said.contains(&format!(
             "EIO; {INDEX}; up to {} of its {} bytes are missing, nobody can say where; ",
             2 * PIECE,
             3 * PIECE
         )));
+    }
+
+    #[test]
+    fn a_file_whose_size_may_be_wrong_and_has_no_room_does_not_end_the_export() {
+        let img = || {
+            TestTree::new()
+                .file("a", &data(3 * PIECE))
+                .file("z", b"1")
+                .unverified("z")
+        };
+        let full = disk_with(PIECE, io::ErrorKind::StorageFull);
+        let to = Scratch::new("no-room-unverified");
+        let (code, said) = exported_by(&no_room_at_the_end, &img().unverified("a"), &to);
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(to.holds(), ["bcw-skipped.txt", "z"]);
+        assert!(list(&to)[0].contains("; its size of 12288 bytes may be wrong too, and has no "));
+        assert!(said.contains("\n  1 damaged file skipped\n"), "{said}");
+        // if only the names are in doubt, its size is right, and the disk is full
+        let to = Scratch::new("no-room-names");
+        let (code, said) = exported_by(&full, &img().doubtful_dir(""), &to);
+        assert_eq!(code, 3, "{said}");
     }
 
     #[test]
@@ -1317,8 +1277,8 @@ mod tests {
             .file("d/good", &large)
             .file_bad("d/bad", &large, 512, &[3])
             .file_cut("d/none", &large, 0)
-            .file("d/maybe.x", b"2")
-            .unverified("d/maybe.x")
+            .file("d/unchecked", b"2")
+            .unverified("d/unchecked")
             .dir("e")
             .file("e/good", b"1");
         for before in [0, 1, 2] {
@@ -1336,22 +1296,9 @@ mod tests {
             let mut new = to.holds();
             new.retain(|p| !held.contains(p));
             let want: &[&str] = match before {
-                0 => &[
-                    "bcw-skipped.txt",
-                    "d/",
-                    "d/bad.incomplete",
-                    "d/maybe.unverified.x",
-                ],
-                1 => &[
-                    "bcw-skipped-2.txt",
-                    "d/bad.incomplete",
-                    "d/maybe.unverified.x",
-                ],
-                _ => &[
-                    "bcw-skipped-3.txt",
-                    "d/bad.incomplete-2",
-                    "d/maybe.unverified-2.x",
-                ],
+                0 => &["bcw-skipped.txt", "d/", "d/bad.incomplete"],
+                1 => &["bcw-skipped-2.txt", "d/bad.incomplete"],
+                _ => &["bcw-skipped-3.txt", "d/bad.incomplete-2"],
             };
             assert_eq!(new, want);
             assert_eq!(
@@ -1365,11 +1312,11 @@ mod tests {
             assert!(to.read("d/bad.incomplete") == want);
             assert!(said.contains(
                 "\n  1 damaged file saved as NAME.incomplete, as far as it can be read\n  \
-                 2 damaged files skipped\n  1 file saved with .unverified in its name: "
+                 2 damaged files skipped\n  4 other files left out: "
             ));
             assert!(
-                said.contains("\n  3 good files left out: --rescue --all copies them too\n"),
-                "{said}"
+                !said.contains("the disk's index"),
+                "it has copied none: {said}"
             );
             assert!(!said.contains("not supported"), "{said}");
         }
@@ -1647,16 +1594,15 @@ mod tests {
             .file_bad("d", &bad, 512, &[3])
             .file("e", b"small")
             .unverified("e")
-            .file_of("f", 1 << 60)
-            .unverified("f");
+            .file_bad("f", b"small", 1, &[3]);
         for (max_output, saved, past) in [
             (
                 2 * size + 5,
-                &["c.incomplete", "d.incomplete", "e.unverified"][..],
-                &["f"][..],
+                &["c.incomplete", "d.incomplete", "f.incomplete"][..],
+                &[][..],
             ),
-            (size + 5, &["c.incomplete", "e.unverified"], &["d", "f"]),
-            (size - 1, &["e.unverified"], &["c", "d", "f"]),
+            (size + 5, &["c.incomplete", "f.incomplete"], &["d"]),
+            (size - 1, &["f.incomplete"], &["c", "d"]),
         ] {
             let how = How {
                 max_output,
@@ -1676,7 +1622,7 @@ mod tests {
                 .collect();
             let large: Vec<_> = large.iter().map(|l| &l[12..13]).collect();
             assert_eq!(large, past, "{said}");
-            assert!(said.contains("\n  2 good files left out: "), "{said}");
+            assert!(said.contains("\n  3 other files left out: "), "{said}");
         }
         assert!(img.reads() < 200, "{}", img.reads());
     }
@@ -1760,18 +1706,15 @@ mod tests {
             .file_bad(&name("2.jpg")[1..], &large, 512, &[1])
             .file(&name("3.jpg")[1..], &large)
             .unverified(&name("3.jpg")[1..])
-            .file(&name("4.jpg")[1..], b"small")
-            .unverified(&name("4.jpg")[1..])
-            .file(&name("5.jpg")[1..], &large);
+            .file(&name("4.jpg")[1..], &large);
         let to = Scratch::new("long");
         let (code, said) = rescued(&img, &to);
         assert_eq!(code, 6, "{said}");
         let saved = [
             (short(".jpg.incomplete", 240), &part[..]),
             (short(".jpg.incomplete-2", 238), &part[..]),
-            (short(".unverified.jpg", 240), &large[..]),
-            (short(".unverified-2.jpg", 238), b"small"),
-            (name("5.jpg")[1..].to_owned(), &large[..]),
+            (name("3.jpg")[1..].to_owned(), &large[..]),
+            (name("4.jpg")[1..].to_owned(), &large[..]),
         ];
         assert_eq!(to.holds().len(), saved.len() + 1, "{said}");
         for (name, data) in &saved {
@@ -1779,7 +1722,7 @@ mod tests {
         }
         // the list has the name it had, and the one it has now
         let list = list(&to);
-        for (line, (n, (now, _))) in list.iter().zip([1, 2, 3, 4].iter().zip(&saved)) {
+        for (line, (n, (now, _))) in list.iter().zip([1, 2].iter().zip(&saved)) {
             assert!(line.contains(&format!(": /{}{n}.jpg: ", &x[1..])), "{line}");
             assert!(line.contains(&format!(" is in {now}")), "{line}");
         }

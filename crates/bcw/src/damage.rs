@@ -6,7 +6,6 @@
 //! wrong.
 
 use crate::journal::{Journal, journal};
-use crate::left::Left;
 use bcachefs_kernel::format::{Btree, JsetEntryType, SbFieldExt};
 use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::journal::read::entry_type;
@@ -78,6 +77,21 @@ fn matters(btree: Btree, devices: u32, clean: bool) -> bool {
         | Btree::xattrs => false,
         _ => true,
     }
+}
+
+/// Whether nobody can name the files that are missing if @btree lost keys: it is what leads
+/// to them. A btree this version doesn't know counts.
+pub fn leads_to_files(btree: Btree) -> bool {
+    !matches!(
+        btree,
+        Btree::extents
+            | Btree::inodes
+            | Btree::reflink
+            | Btree::stripes
+            | Btree::alloc
+            | Btree::bucket_gens
+            | Btree::logged_ops
+    )
 }
 
 /// matters(), of @btree of @fs.
@@ -159,9 +173,9 @@ impl Watch {
         self.rootless & bit(btree) != 0
     }
 
-    /// How the last computer that wrote to the filesystem left it, and [`Journal::state`].
-    pub fn left(&self) -> (Left, u64) {
-        (self.journal.left, self.journal.state)
+    /// [`Journal::cut_off`].
+    pub fn cut_off(&self) -> bool {
+        self.journal.cut_off
     }
 
     fn look(&self, fs: &Fs) {
@@ -183,8 +197,8 @@ impl Watch {
     /// Whether something is lost that cannot be tied to single files, so that
     /// none can be trusted: a btree that all depend on or without its root, or
     /// what the journal replayed. Data marked as lost before this open is not
-    /// that: every node in use may be good.
-    pub fn untied(&self, fs: &Fs) -> bool {
+    /// that: every node in use may be good. Only the btrees @of count.
+    pub fn untied(&self, fs: &Fs, of: impl Fn(Btree) -> bool) -> bool {
         let of_all = |b: Btree| {
             let root = self.root_is_gone(b) && NEVER_EMPTY.contains(&b);
             let extents = b == Btree::extents && self.extents_gone.get();
@@ -194,7 +208,9 @@ impl Watch {
         self.repaired
             || self.journal.unverified != 0
             || fs.flags.get(FsFlag::topology_error)
-            || (0..BTREES).map(Btree).any(|b| relevant(fs, b) && of_all(b))
+            || (0..BTREES)
+                .map(Btree)
+                .any(|b| of(b) && relevant(fs, b) && of_all(b))
     }
 
     /// What is lost so far, if it can matter to what was read from @devs, or that
@@ -214,6 +230,10 @@ impl Watch {
                 .into_iter()
                 .any(|f| fs.flags.get(f)),
             btrees: lost.iter().map(|b| b.to_string()).collect(),
+            names: self.repaired
+                || self.journal.unverified != 0
+                || fs.flags.get(FsFlag::topology_error)
+                || lost.iter().any(|&b| leads_to_files(b)),
         };
         if !found.any() {
             return without_a_device(given, devices);
@@ -339,6 +359,8 @@ struct Found {
     other: bool,
     /// The btrees that lost data.
     btrees: Vec<String>,
+    /// Files may be missing that nobody can name.
+    names: bool,
 }
 
 impl Found {
@@ -476,10 +498,23 @@ impl Damage {
             cause: Cause::Damaged { marked: false },
             found: Found {
                 btrees: btrees.iter().map(|&b| b.to_owned()).collect(),
+                names: btrees.contains(&"dirents"),
                 ..Found::default()
             },
         }
     }
+}
+
+/// That the index is damaged, and what is known of the @files that depend on it, if there
+/// are any; and whether files may be missing that nobody can name.
+pub fn index_damaged(files: Option<&str>, missing: bool) -> String {
+    let files = files.map_or(String::new(), |files| format!(". {files}"));
+    let missing = if missing {
+        ", and files may be missing"
+    } else {
+        ""
+    };
+    format!("Part of the disk's index is damaged{files}{missing}.")
 }
 
 /// What to do about damage.
@@ -487,29 +522,42 @@ pub const ADVICE: &str = "Rescue your files first, before you use or repair the 
                           computer. Repair only a copy.";
 
 impl Damage {
+    /// Of damage to the index that was met now: whether files may be missing that nobody can
+    /// name, and what an expert asks for.
+    pub fn index(&self) -> Option<(bool, String)> {
+        let Cause::Damaged { marked } = self.cause else {
+            return None;
+        };
+        let mark = match marked {
+            true => " Its mark of data lost earlier stays until a repair.",
+            false => "",
+        };
+        Some((self.found.names, format!("{mark}{}", self.found())))
+    }
+
+    /// What was found, in brackets.
+    fn found(&self) -> String {
+        match self.found.any() {
+            true => format!(" (Damaged: {})", self.found),
+            false => String::new(),
+        }
+    }
+
     /// What happened, and what an expert asks for.
     pub fn what(&self) -> String {
-        const MAY: &str = "files may be missing or wrong. What was read is still there.";
-        const STAYS: &str = "stays until a repair.";
-        let mut what = match self.cause {
-            Cause::DeviceMissing(given, devices) => {
-                format!(
-                    "{}: {OLDER}. What was read is still there.",
-                    missing_device(given, devices)
-                )
-            }
-            Cause::Marked => {
-                format!("the image is marked as having lost data earlier: {MAY} The mark {STAYS}")
-            }
-            Cause::Damaged { marked: false } => format!("the image is damaged: {MAY}"),
-            Cause::Damaged { marked: true } => {
-                format!("the image is damaged: {MAY} Its mark of data lost earlier {STAYS}")
-            }
-        };
-        if self.found.any() {
-            what += &format!(" (Damaged: {})", self.found);
+        if let Some((missing, rest)) = self.index() {
+            return index_damaged(None, missing) + &rest;
         }
-        what
+        let what = match self.cause {
+            Cause::DeviceMissing(given, devices) => {
+                let missing = missing_device(given, devices);
+                format!("{missing}: {OLDER}. What was read is still there.")
+            }
+            _ => "the image is marked as having lost data earlier: files may be missing or \
+                  wrong. What was read is still there. The mark stays until a repair."
+                .into(),
+        };
+        what + &self.found()
     }
 }
 
@@ -675,6 +723,7 @@ mod tests {
             journal,
             other,
             btrees: btrees.iter().map(|&b| b.to_owned()).collect(),
+            names: false,
         };
         assert!(!found(false, 0, false, &[]).any());
         for (got, want) in [
@@ -698,43 +747,66 @@ mod tests {
 
     #[test]
     fn the_message_says_what_happened_and_what_to_do_in_two_lines() {
-        let said = |cause| {
+        let said = |cause, btree| {
             let d = Damage {
                 cause,
-                ..Damage::of_btrees(&["inodes"])
+                ..Damage::of_btrees(&[btree])
             };
             let lines: Vec<String> = d.to_string().lines().map(str::to_owned).collect();
             assert_eq!(lines.len(), 2, "{lines:?}");
-            assert!(lines[0].contains("files may be missing"));
-            let what = lines[0].strip_suffix(" (Damaged: btrees: inodes)");
+            let what = lines[0].strip_suffix(&format!(" (Damaged: btrees: {btree})"));
             (what.unwrap().to_owned(), lines[1].clone())
         };
         let advice = "bcw: Rescue your files first, before you use or repair the disk on a Linux \
                       computer. Repair only a copy.";
-        let damaged = said(Cause::Damaged { marked: false });
-        assert!(damaged.0.starts_with("the image is damaged: "));
-        assert_eq!(damaged.1, advice);
-        assert!(!damaged.0.contains("mark"));
-
-        let both = said(Cause::Damaged { marked: true });
-        assert!(both.0.starts_with("the image is damaged: "));
-        assert!(
-            both.0
-                .ends_with("mark of data lost earlier stays until a repair.")
+        const INDEX: &str = "Part of the disk's index is damaged";
+        let damaged = Cause::Damaged { marked: false };
+        assert_eq!(
+            said(damaged, "inodes"),
+            (format!("{INDEX}."), advice.into())
+        );
+        assert_eq!(
+            said(damaged, "dirents").0,
+            format!("{INDEX}, and files may be missing.")
+        );
+        assert_eq!(
+            said(Cause::Damaged { marked: true }, "inodes").0,
+            format!("{INDEX}. Its mark of data lost earlier stays until a repair.")
         );
 
-        let marked = said(Cause::Marked);
+        let marked = said(Cause::Marked, "inodes");
         assert!(marked.0.contains("lost data earlier"));
         assert!(marked.0.ends_with("The mark stays until a repair."));
         assert_eq!(marked.1, advice);
 
-        let missing = said(Cause::DeviceMissing(1, 2));
+        let missing = said(Cause::DeviceMissing(1, 2), "inodes");
         assert!(
             missing
                 .0
                 .contains("device of this filesystem is missing (1 of 2 found)")
         );
         assert!(missing.1.contains("all its image files"));
-        assert!(!missing.0.contains("the image is damaged"));
+        assert!(!missing.0.contains("is damaged"));
+    }
+
+    #[test]
+    fn files_nobody_can_name_are_missing_only_without_what_leads_to_them() {
+        for b in [
+            Btree::dirents,
+            Btree::subvolumes,
+            Btree::snapshots,
+            Btree(63),
+        ] {
+            assert!(leads_to_files(b), "{b}");
+        }
+        for b in [Btree::extents, Btree::inodes, Btree::reflink] {
+            assert!(!leads_to_files(b), "{b}");
+        }
+        let files = Some("2 files were copied that could not be checked");
+        assert_eq!(
+            index_damaged(files, true),
+            "Part of the disk's index is damaged. 2 files were copied that could not be checked, \
+             and files may be missing."
+        );
     }
 }

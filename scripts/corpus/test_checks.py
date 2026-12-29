@@ -47,12 +47,12 @@ def answer(code, out=b"", err=b"", files=None, sha=None):
 def checked(a, whole=None):
     """What `bcw check` says where a plain export's answer is @a, with @whole files if not all those written."""
     if whole is None:
-        whole = sum(not corpus.is_list(a, f) for f in a.files)
+        whole = sum(not corpus.is_list(a, f) for f in a.files) - corpus.unchecked_files(a)
     text = a.stderr
     names = re.search(rb"(\d+) names? changed, as Windows", text)
     for old, new in ((rb"(?s)bcw: Export finished\. .*", b""), (rb"files? skipped", b"files"),
                      (rb"(symlinks? or special files?) left out: .*", rb"\1, not counted as files"),
-                     (rb"  \(list: .*\n", b""), (rb"\d+ files? copied", b"%d files whole" % whole),
+                     (rb"  \(list: .*\n", b""), (rb"(files?) (?:was|were) copied that could", rb"\1 could"), (rb"\d+ files? copied", b"%d files whole" % whole),
                      (rb"To save what can be read .*\n", b""), (rb"Export finished with errors", b"Check finished: damage was found"),
                      (rb"Export finished, but the", b"Check finished: the")):
         text = re.sub(old, new, text)
@@ -395,11 +395,11 @@ class CheckImages(unittest.TestCase):
 
 class CheckAgrees(unittest.TestCase):
     """disagreement() between an export and `bcw check`."""
-    LINES = b"bcw: not read: /b: damaged: EIO\nbcw: not verified: /c: names"
-    BAD = answer(Exit.READ, files={b"a": "1", corpus.SKIPPED: "2"}, err=LINES + (
-        b"\nbcw: Export finished with errors.\n  1 file copied\n  1 damaged file skipped\n"
-        b"  1 file skipped that cannot be verified: it is probably fine\n"
-        b"  2 symlinks or special files left out: not supported yet\n  (list: bcw-skipped.txt)\nadvice\n"))
+    LINES = b"bcw: not read: /b: damaged: EIO"
+    BAD = answer(Exit.READ, files={b"a": "1", b"c": "3", corpus.SKIPPED: "2"}, err=LINES + (
+        b"\nbcw: Export finished with errors.\n  2 files copied\n  1 damaged file skipped\n"
+        b"  2 symlinks or special files left out: not supported yet\n  (list: bcw-skipped.txt)\n"
+        b"Part of the disk's index is damaged. 1 file was copied that could not be checked, and files may be missing.\nadvice\n"))
     WHOLE = answer(0, files={b"a": "1", b"b": "2"}, err=b"bcw: Export finished. 2 files copied.\n")
 
     def test_the_same_in_other_words(self):
@@ -415,8 +415,10 @@ class CheckAgrees(unittest.TestCase):
                 (self.WHOLE, checked(self.WHOLE, 1), "it counts [1, 0, "),
                 (self.WHOLE, answer(0, err=good.stderr, files={b"x": "1"}), "something was written"),
                 (self.BAD, answer(6, err=bad.stderr.replace(b"/b", b"/d")), "it says [b'bcw: not read: /d: damaged: EIO'], "),
-                (self.BAD, answer(6, err=bad.stderr.replace(b"1 damaged", b"2 damaged")), "it counts [1, 2, 1, "),
-                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0], ")):
+                (self.BAD, answer(6, err=bad.stderr.replace(b"1 damaged", b"2 damaged")), "it counts [1, 1, 2, "),
+                (self.BAD, answer(6, err=bad.stderr.replace(b"1 file could", b"2 files could")), "it counts [1, 2, 1, "),
+                (self.BAD, answer(6, err=bad.stderr.replace(b", and files may be missing", b"")), "it says [], the export "),
+                (self.BAD, answer(6, err=bad.stderr.replace(b"2 symlinks", b"1 symlink")), "it counts [1, 1, 1, 0, 0, 0, 0, 0, 1, 0], ")):
             self.assertIn(what, "; ".join(corpus.disagreement(a, c)))
 
     def test_the_names_that_an_export_changes_are_counted_alike(self):
@@ -436,8 +438,8 @@ class CheckAgrees(unittest.TestCase):
         for words, wrong in ((b"  2 files whole\n", 0), (b"  1 file whole\n  1 damaged file\n", 0), (b"  1 file whole\n", 1),
                              (b"bcw: not read: /b: damaged: EIO\n  1 file whole\n  1 damaged file\n", 0),
                              (b"bcw: not read: /c: damaged: EIO\n  1 file whole\n  1 damaged file\n", 1),
-                             (b"bcw: not verified: /b: x: names\n  2 files whole\n", 0),
-                             (b"bcw: not verified: /b: x: names\nbcw: not read: more, only counted from here on\n  2 files whole\n", 0)):
+                             (b"  1 file whole\nPart of the disk's index is damaged. 1 file could not be checked.\n", 0),
+                             (b"bcw: not read: /b: x\nbcw: not read: more, only counted from here on\n  2 files whole\n", 0)):
             self.assertEqual(len(corpus.disagreement(a, answer(6, err=words))), wrong, words)
 
     def test_it_is_asked_after_each_plain_export(self):
@@ -488,9 +490,17 @@ class CmdCheck(unittest.TestCase):
         self.assertTrue(text.startswith("# Written by scripts/corpus/corpus.py; do not edit."))
 
 
-def damaged_line(what):
-    return (b"bcw: the image is damaged: files may be missing or wrong. What was read is still there. (Damaged: " + what + b")\n"
+def damaged_line(what, files=b"", missing=b", and files may be missing"):
+    return (b"bcw: Part of the disk's index is damaged" + files + missing + b". (Damaged: " + what + b")\n"
             b"bcw: Rescue your files first, before you use or repair the disk on a Linux computer. Repair only a copy.\n")
+
+
+def unchecked(a, *paths, number=None):
+    """The export @a, which copied @paths and says that they could not be checked, or that @number files could not."""
+    n = len(paths) if number is None else number
+    a.stderr += b"Part of the disk's index is damaged. %d file%s copied that could not be checked.\n" % (n, b" was" if n == 1 else b"s were")
+    a.listed += corpus.UNCHECKED_PART + b"".join(b"not verified: /%s: the index\n" % p for p in paths)
+    return a
 
 
 class Lost(unittest.TestCase):
@@ -519,6 +529,11 @@ class Lost(unittest.TestCase):
             self.assertFalse(self.wanted(corpus.KEY, 6, b"f 0644 1 1.5 %s\n" % moved), "in a wrong directory")
         self.assertFalse(self.wanted(corpus.KEY, 0, self.PART, said=False), "bcw before the fix")
         self.assertFalse(self.wanted(corpus.KEY, 6, self.PART, said=False), "the damage not said")
+        silent = answer(6, self.PART, err=damaged_line(b"btrees: dirents", missing=b""))
+        self.assertFalse(corpus.lost_wanted(silent, answer(0, self.WHOLE), "dirents", corpus.KEY, 6), "nor that files may be missing")
+        for missing, right in ((b"", True), (b", and files may be missing", False)):
+            a = answer(6, self.WHOLE, err=damaged_line(b"btrees: inodes", missing=missing))
+            self.assertIs(corpus.lost_wanted(a, answer(0, self.WHOLE), "inodes", corpus.CHECKSUM, 6), right, "all names are there")
         self.assertTrue(self.wanted(corpus.CHECKSUM, 0, self.WHOLE, said=False, want=0))
         self.assertFalse(self.wanted(corpus.CHECKSUM, 6, self.WHOLE, want=0))
         self.assertTrue(self.wanted(corpus.ROOT, 6, b""))
@@ -572,10 +587,10 @@ class Lost(unittest.TestCase):
 
     def test_no_file_is_trusted_whose_node_has_a_wrong_checksum(self):
         whole = answer(0, files={b"a": "1", b"b": "2"})
-        for files, right in (({corpus.SKIPPED: "9"}, True), ({b"b": "2", corpus.SKIPPED: "9"}, False)):
-            err = not_read(b"a", b"b") + b"  (list: bcw-skipped.txt)\n" + damaged_line(b"btrees: inodes")
-            got = answer(6, files=files, err=err)
-            self.assertEqual(corpus.lost_wanted(got, whole, "inodes", corpus.CHECKSUM, 6), right, files)
+        for paths, right in (((b"a", b"b"), True), ((b"a",), False), ((), False)):
+            got = unchecked(answer(6, files={**whole.files, corpus.SKIPPED: "9"}, err=b"  (list: bcw-skipped.txt)\n"), *paths)
+            got.stderr += damaged_line(b"btrees: inodes", missing=b"")
+            self.assertEqual(corpus.lost_wanted(got, whole, "inodes", corpus.CHECKSUM, 6), right, paths)
 
     def test_where_the_snapshots_are(self):
         self.assertEqual(corpus.subvolume_roots("snapshots"),
@@ -586,16 +601,15 @@ class Lost(unittest.TestCase):
             return corpus.lost_wanted(answer(6, self.WHOLE, err=line), answer(0, self.WHOLE), "dirents", corpus.MARK, 6)
         now = damaged_line(b"btrees: dirents")
         self.assertFalse(wanted(now))
-        self.assertTrue(wanted(now.replace(b"damaged: files", b"marked as having lost data earlier: files").replace(
-            b"still there.", b"still there. The mark stays until a repair.")))
+        self.assertTrue(wanted(now.replace(now[:now.index(b" (Damaged")], b"bcw: the image is marked as having lost data earlier: files may be "
+                                           b"missing or wrong. What was read is still there. The mark stays until a repair.")))
 
     def test_the_advice_is_said_once(self):
         whole, line = answer(0, files={b"a": "1", b"b": "2"}), damaged_line(b"btrees: dirents")
-        what, advice = line.splitlines(True)
+        what, advice = (part.removeprefix(b"bcw: ") for part in line.splitlines(True))
         end = b"bcw: Export finished, but the image is damaged.\n  2 files skipped\n  (list: bcw-skipped.txt)\n"
-        last = advice.removeprefix(b"bcw: ")
-        for said, right in ((what + end + last, True), (what + end, False), (what, False), (line + end + last, False),
-                            (what + end + b"To save it, run it again.\n" + last, False), (end + last + what, False)):
+        for said, right in ((end + what + advice, True), (end + what, False), (what, False), (line + end + advice, False),
+                            (end + what + b"To save it, run it again.\n" + advice, False), (end + advice + what, False)):
             got = answer(6, err=not_read(b"a", b"b") + said)
             self.assertEqual(corpus.lost_wanted(got, whole, "dirents", corpus.ROOT, 6), right, said)
 
@@ -697,16 +711,30 @@ class Unexplained(unittest.TestCase):
         self.assertEqual(self.of({**rest, b"d/b": "9"}), ["b'd/b' with other data"])
         self.assertEqual(self.of({**self.BASE, b"new": "9"}), ["b'new' with other data"])
 
-    def test_a_file_that_cannot_be_verified_is_named_too(self):
-        said = not_read(b"d/b").replace(b"not read", b"not verified")
-        rest = {b"a": "1", b"d/c": "3"}
-        self.assertEqual(self.of(rest, said), [])
-        self.assertEqual(self.of({**rest, b"d/b.unverified": "2"}, said, rescue=True), [])
-        self.assertEqual(self.of({**rest, b"d/b.unverified": "2"}, said),
-                         ["b'd/b.unverified' is a part, which nobody asked for"])
-        both = answer(6, err=said + not_read(b"a"))
-        self.assertEqual(corpus.list_of(both), corpus.sha(
-            b"not read: /a: EIO; nothing of it was exported\nnot verified: /d/b: EIO; nothing of it was exported\n"))
+    def test_a_file_that_could_not_be_checked_is_there_and_in_the_list(self):
+        """It may be wrong, but never silently (decision of 2026-12-28)."""
+        whole = answer(0, files=self.BASE)
+
+        def wrong(files, *paths, code=6, number=None):
+            a = unchecked(answer(code, files=files), *paths, number=number)
+            return corpus.untrue(a, whole), corpus.unexplained(a, whole)
+        for files in (self.BASE, {**self.BASE, b"d/b": "9"}, {**self.BASE, b"d/b": "9", b"new": "8"}):
+            named = [f for f in files if files[f] != self.BASE.get(f)]
+            self.assertEqual(wrong(files, b"a", *named), ([], []))
+            for less in range(len(named)):
+                self.assertEqual(wrong(files, *named[:less])[0], sorted(named[less:]))
+                self.assertEqual(len(wrong(files, *named[:less])[1]), len(named) - less)
+        counted = [b"2 files said to be unchecked, 1 in the list"]
+        self.assertEqual(wrong(self.BASE, b"a", number=2), (counted, ["%r" % w for w in counted]))
+        self.assertEqual(wrong(self.BASE, b"a", code=0)[0], [b"unchecked files, but exit 0"])
+        self.assertEqual(wrong({b"a": "1", b"d/c": "3"}, b"d/b")[0], [b"d/b: not there", b"d/b"])
+        self.assertEqual(corpus.trusted(unchecked(answer(6, files=self.BASE), b"a", b"d/b")), [b"d/c"])
+
+    def test_the_list_has_them_last(self):
+        a = unchecked(answer(6, err=not_read(b"a") + b"bcw: not supported: /l: a symlink\n"), b"d/b")
+        self.assertEqual(corpus.list_of(a), corpus.sha(
+            b"not read: /a: EIO; nothing of it was exported\nnot supported: /l: a symlink\n"
+            b"These files were copied, but could not be checked:\nnot verified: /d/b: the index\n"))
 
     def test_a_file_past_the_output_limit_is_named_too(self):
         said = b"bcw: not supported: /l: a symlink\n" + not_read(b"d/b").replace(b"not read", b"too large")
@@ -715,9 +743,8 @@ class Unexplained(unittest.TestCase):
             b"too large: /d/b: EIO; nothing of it was exported\nnot supported: /l: a symlink\n"))
 
     def test_what_a_rescued_file_was(self):
-        for saved, was in ((b"d/a.x.incomplete", b"d/a.x"), (b"a.incomplete-2", b"a"), (b"a.unverified.x", b"a.x"),
-                           (b"a.b.unverified-2.x", b"a.b.x"), (b".a.unverified", b".a"), (b"d.unverified/a", b"d.unverified/a"),
-                           (b"a.x", b"a.x")):
+        for saved, was in ((b"d/a.x.incomplete", b"d/a.x"), (b"a.incomplete-2", b"a"), (b"a.unverified.x", b"a.unverified.x"),
+                           (b"d.incomplete/a", b"d.incomplete/a"), (b"a.x", b"a.x")):
             self.assertEqual(corpus.saved_from(saved), was)
 
     def test_a_file_named_as_unread_must_not_be_there(self):
@@ -771,7 +798,7 @@ class Unexplained(unittest.TestCase):
         for listed, silent in ((b"", [b"d/b.incomplete", b"d/b", b"d/c", b"e/\xff f"]),
                                (b"not read: /d/b: EIO\n", [b"d/c", b"e/\xff f"]),
                                (b"not supported: /d/c: a symlink\nnot read: /d/b: x: /d/c: y\n", [b"d/c", b"e/\xff f"]),
-                               (b"not read: /d: EIO\nnot verified: /e/\\xff f: x\nnot read: /d/b: EIO\n", []),
+                               (b"not read: /d: EIO\nnot finished: /e/\\xff f: x\nnot read: /d/b: EIO\n", []),
                                (b"not read: /: EIO\nnot read: /d/b: EIO\n", [])):
             a.listed = listed
             self.assertEqual(corpus.untrue(a, whole), silent, listed)
@@ -782,7 +809,7 @@ class Unexplained(unittest.TestCase):
     def test_names_are_read_as_bcw_writes_them(self):
         name = "d e/Stra\u00dfe \U0001f600.txt".encode() + b"\xff\\\x01"
         shown = "d e/Stra\u00dfe \U0001f600.txt".encode() + rb"\xff\\\x01"
-        for kind in (b"not read", b"not verified", b"too large"):
+        for kind in (b"not read", b"not finished", b"too large"):
             line = kind + b": /" + shown + b": why: that\n"
             self.assertEqual(corpus.untrue(answer(6, err=b"bcw: " + line), answer(0, files={name: "1"})), [])
             a = answer(6, err=b"bcw: %s: more, only counted from here on\n" % kind)
@@ -813,11 +840,11 @@ class Unexplained(unittest.TestCase):
         x = b"x" * 260
         names = [b"d/" + x[:255], b"d/" + x[:251] + b".jpg"]
         base = answer(0, files={names[0]: "1", names[1]: "2"})
-        parts = {b"d/" + x[:244] + b".unverified": "1", b"d/" + x[:240] + b".jpg.incomplete": "9"}
+        parts = {b"d/" + x[:244] + b".incomplete": "1", b"d/" + x[:240] + b".jpg.incomplete": "9"}
         self.assertEqual(corpus.untrue(answer(6, not_read(*names), not_read(*names), files=parts), base), [])
         # one that was not named, of another folder, or cut without need
-        for part, named in ((b"d/" + x[:244] + b".unverified", names[1]), (b"e/" + x[:244] + b".unverified", names[0]),
-                            (b"d/" + x[:200] + b".unverified", names[0])):
+        for part, named in ((b"d/" + x[:244] + b".incomplete", names[1]), (b"e/" + x[:244] + b".incomplete", names[0]),
+                            (b"d/" + x[:200] + b".incomplete", names[0])):
             a = answer(6, err=not_read(named), files={part: "1", **{n: s for n, s in base.files.items() if n != named}})
             self.assertEqual(corpus.untrue(a, base), [part], part)
 
@@ -1161,8 +1188,8 @@ class Order(unittest.TestCase):
             return answer(0, files=base) if imgs[0].endswith("a.img") else early()
 
         def early():
-            err = not_read(corpus.EARLY) + b"bcw: not verified: /big/c: x\n  (list: %s)\n" % LIST
-            return answer(6, err=err, files={b"big/b": "2", LIST: corpus.list_of(answer(0, err=err))})
+            err = not_read(corpus.EARLY) + b"  (list: %s)\n" % LIST
+            return unchecked(answer(6, err=err, files={b"big/b": "2", b"big/c": "9", LIST: "1"}), b"big/c")
         t = corpus.Tally()
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
                 mock.patch.object(corpus.damage, "break_last_leaf", lambda image, number: leaves):
@@ -1175,7 +1202,7 @@ class Order(unittest.TestCase):
     def test_the_first_file_is_judged_as_the_last(self):
         self.assertEqual(self.check(None), [])
         zeroes = {corpus.EARLY: "0", b"big/b": "2"}
-        self.assertEqual(self.check(lambda *a, **kw: answer(6, err=b"bcw: not verified: /big/c: x\n", files=zeroes)), ["order: bcw.exe"])
+        self.assertEqual(self.check(lambda *a, **kw: answer(6, err=not_read(b"big/c"), files=zeroes)), ["order: bcw.exe"])
 
     def test_no_damage_proves_nothing(self):
         self.assertEqual(self.check(None, leaves=False), ["order"])
@@ -1316,23 +1343,21 @@ class Own(unittest.TestCase):
         self.assertEqual(good, not t.failures)
         return len(t.failures)
 
-    def unchecked(self, said=corpus.UNCHECKED, always=False, refuses=False):
-        """bcw; or one that says @said of files without checksums, or @always, or @refuses the changed file."""
+    def without_checksums(self, said=b"\nbcw: Export finished. 4 files copied.\n", refuses=False):
+        """bcw; or one that says @said at its end, or @refuses the changed file."""
         def read(args, imgs, key=b"", timeout=600, **places):
             with open(imgs[0], "rb") as f:
                 small = f.read()
             if refuses and small != corpus.own_data("small"):
                 return answer(6, err=not_read(b"small") + said, files={p: s for p, s in self.WHOLE.items() if p != b"small"})
-            end = said if self.options or always else b"\nbcw: Export finished. 4 files copied.\n"
-            return answer(0, err=b"log" + end, files={**self.WHOLE, b"small": corpus.sha(small)})
+            return answer(0, err=b"log" + said, files={**self.WHOLE, b"small": corpus.sha(small)})
         return read
 
-    def test_what_has_no_checksums_is_copied_and_said(self):
-        self.assertEqual(self.check(corpus.check_unchecked, self.unchecked()), 0)
-        self.assertEqual(self.check(corpus.check_unchecked, self.unchecked(b"\nbcw: Export finished. 4 files copied.\n")), 8)
-        self.assertEqual(self.check(corpus.check_unchecked, self.unchecked(corpus.UNCHECKED.replace(b"  2", b"  4"))), 8)
-        self.assertEqual(self.check(corpus.check_unchecked, self.unchecked(always=True)), 2)
-        self.assertEqual(self.check(corpus.check_unchecked, self.unchecked(refuses=True)), 4)
+    def test_what_has_no_checksums_is_copied_and_not_said(self):
+        self.assertEqual(self.check(corpus.check_unchecked, self.without_checksums()), 0)
+        said = b"\nbcw: Export finished. 4 files copied.\n  2 files have no checksums, so damage in them cannot be noticed.\n"
+        self.assertEqual(self.check(corpus.check_unchecked, self.without_checksums(said)), 10)
+        self.assertEqual(self.check(corpus.check_unchecked, self.without_checksums(refuses=True)), 4)
 
     END = (b"bcw: Export finished, but a disk of this file system is missing (1 of 2 given)" + OLDER + b"\n  3 files copied\n"
            b"Give all its image files together, joined by `:`. Then export again into an empty folder.\n")
