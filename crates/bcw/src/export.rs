@@ -6,8 +6,8 @@ use crate::ending::Good;
 use crate::judge::{Found, Judge, find, parent};
 use crate::lost::{Lost, part_name};
 use crate::out::{
-    Create, Nowhere, Out, free, gone, has_no_room, host_time, is_full, named, real_name, removed,
-    written,
+    Create, FAT32_MAX, Nowhere, Out, free, gone, has_no_room, host_time, is_full, is_too_large,
+    named, real_name, removed, written,
 };
 use crate::renamed::{MAX_FREE_NAMES, Names, Renamed, check, write_list};
 use crate::report::Report;
@@ -220,19 +220,38 @@ impl<'a> Export<'a> {
                 Ok(())
             }
         };
+        let size = match e.kind {
+            Kind::File => e.inode.bi_size,
+            _ => 0,
+        };
         match written {
             Err(why) if ends_the_export(&why) => {
                 let mut e = host(host_shown(&to), &why);
                 if why.kind() == io::ErrorKind::AlreadyExists {
                     e.msg += "; nothing is overwritten, so export into an empty folder";
                 } else if is_full(&why) {
-                    e.msg += "; the target is full, so export to a larger one, or one folder at a \
-                              time";
+                    e.msg += match size > FAT32_MAX {
+                        true => {
+                            "; the target is full or cannot hold a file this large (FAT32: 4 GiB \
+                             at most), so export to another one, or one folder at a time"
+                        }
+                        false => {
+                            "; the target is full, so export to a larger one, or one folder at a \
+                             time"
+                        }
+                    };
                 }
                 Err(e)
             }
             Err(why) => {
-                report.unwritten(&below(self.judge.at, &e.path), host(host_shown(&to), &why));
+                let path = below(self.judge.at, &e.path);
+                match is_too_large(&why, size) {
+                    true => report.unwritten(
+                        &path,
+                        format_args!("the file claims {size} bytes, more than the target can hold"),
+                    ),
+                    false => report.unwritten(&path, host(host_shown(&to), &why)),
+                }
                 Ok(())
             }
             Ok(()) => Ok(()),
@@ -430,10 +449,14 @@ impl<'a> Export<'a> {
             Ok(f) => f,
             Err(_) if worthless(&lost) => return Err(bad(&lost, |why| gone(at, why))),
             Err(why) if has_no_room(&why) && self.may_be_smaller(e, &mut lost) => {
+                let why = match is_too_large(&why, size) {
+                    true => String::new(),
+                    false => format!(" ({why})"),
+                };
                 let no_room = |lost: String| {
                     format!(
                         "{lost}; its size of {size} bytes may be wrong too, and has no room in \
-                         the target ({why})"
+                         the target{why}"
                     )
                 };
                 return Err(bad(&lost, |why| gone(at, no_room(why))));
@@ -513,7 +536,7 @@ impl<'a> Export<'a> {
                 Ok(data) => out.write(&data)?,
                 Err(why) if rescue => {
                     lost.why.get_or_insert(why);
-                    // whole pieces of which nobody knows where their data is
+                    // whole pieces of which nothing can be read
                     let blind = img.blind_to(file, at).map_or(at, |to| self.piece_of(e, to));
                     if blind > end {
                         lost.unread += blind - at;
@@ -521,9 +544,7 @@ impl<'a> Export<'a> {
                         at = blind;
                         continue;
                     }
-                    let (data, missing) = salvage(img, file, at..end);
-                    lost.unread += missing;
-                    out.write(&data)?;
+                    lost.unread += salvage(img, file, at..end, out)?;
                 }
                 Err(why) => {
                     lost.why = Some(why);
@@ -1762,6 +1783,38 @@ mod tests {
             );
             assert_eq!(lines[3], "  1 damaged file skipped");
             assert_eq!(lines.len(), 6);
+        }
+    }
+
+    /// FAT32 calls itself full when a file gets larger than it can hold, and NTFS a size past
+    /// its limit a wrong parameter.
+    #[test]
+    fn a_target_that_takes_no_file_so_large_is_not_only_called_full() {
+        const LARGE: &str = "; the target is full or cannot hold a file this large (FAT32: 4 GiB at \
+                             most), so export to another one, or one folder at a time. ";
+        const MORE: &str = " bytes, more than the target can hold\n";
+        use io::ErrorKind::{FileTooLarge, InvalidInput, StorageFull};
+        for (n, (size, why, words)) in [
+            (FAT32_MAX + 1, StorageFull, LARGE),
+            (FAT32_MAX, StorageFull, "; the target is full, so "),
+            (1 << 45, InvalidInput, MORE),
+            (1 << 33, FileTooLarge, MORE),
+            // not of its size
+            (1 << 33, InvalidInput, "bcw: not written: /a: /"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let img = TestTree::new()
+                .file("a", &data(3 * PIECE))
+                .size_is("a", size);
+            let to = Scratch::new(&format!("large-{n}"));
+            let (code, said) = exported_by(&disk_with(PIECE, why), &img, &to);
+            assert_eq!(code, 3, "{said}");
+            // a path of Windows begins with its drive
+            let words = words.trim_end_matches('/');
+            assert!(said.contains(words), "{size} {why}: {said}");
+            assert_eq!(said.contains(MORE), words == MORE, "{said}");
         }
     }
 

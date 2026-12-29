@@ -213,3 +213,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-29 short: no output limit (exit 8, `--max-output` and `--no-limit` are gone), holes sparse on NTFS too; a pointer to an older use of its bucket is the damage of its file alone.
 - 2026-12-29 short: shorter messages: "finished with errors", the advice only for a damaged index, btrees and symlinks named in the list alone; a mark of data lost earlier is one line and exit 0.
 - 2026-12-29 short: the engine's own log is kept back until something is lost (`sieve.rs`); all of it with `BCW_ENGINE_LOG=1`.
+- 2026-12-29 short: a rescue skips an extent of which nothing can be read at once, however much it claims; an old mark of lost data hides no repair of today; words for a file larger than FAT32 or NTFS can hold.

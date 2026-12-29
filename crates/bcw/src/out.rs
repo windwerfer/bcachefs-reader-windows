@@ -118,8 +118,24 @@ pub fn is_full(e: &io::Error) -> bool {
 /// Whether @e means that a file of that size cannot be there: the disk is full, or never
 /// takes one so large.
 pub fn has_no_room(e: &io::Error) -> bool {
-    use io::ErrorKind::{FileTooLarge, InvalidInput};
-    is_full(e) || matches!(e.kind(), FileTooLarge | InvalidInput)
+    is_full(e) || is_refused(e)
+}
+
+/// The largest file on FAT32, which calls itself full when one gets larger.
+pub const FAT32_MAX: u64 = u32::MAX as u64;
+
+/// Whether @e, of a file of @size bytes, means that the disk never takes one so large. NTFS
+/// calls that a wrong parameter, which can be said of a small file for another reason.
+pub fn is_too_large(e: &io::Error, size: u64) -> bool {
+    const ANY_DISK_TAKES: u64 = 1 << 40;
+    e.kind() == io::ErrorKind::FileTooLarge || is_refused(e) && size > ANY_DISK_TAKES
+}
+
+fn is_refused(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::FileTooLarge | io::ErrorKind::InvalidInput
+    )
 }
 
 /// Where a file goes that is only looked at.

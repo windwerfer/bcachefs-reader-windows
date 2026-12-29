@@ -428,3 +428,4 @@ Entry shape:
 - 2026-12-29, session short: the engine's log is sorted out by the first process, with a byte before each line of `bcw`'s own, and by no patch of `fs/`: there it would touch each place that logs, and a line that seemed harmless
   when it came can explain what is found lost later, so it must be kept, not dropped. Such a byte in the engine's log (a name in a hostile image) shows a line of the log, no more. That the lines are marked is told by the argument `--engine-part-sieved`; the
   variable `BCW_ENGINE_LOG` is for a report of a fault and for tests, and in no help text.
+- 2026-12-29, session short: "the target is full" gets "or cannot hold a file this large (FAT32: 4 GiB at most)" only for a file larger than that, as Windows gives the same error for both. An error 87 counts as "too large" only for a file that claims more than 1 TiB: of a small one it means something else.

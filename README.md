@@ -108,7 +108,7 @@ read, once in each. In a file whose checksums its owner switched off nobody can 
 
 There is no limit on how much `bcw export` writes. If the target is full it stops, says at which file, and the exit code is 3: export to a larger
 disk, or one folder at a time. What was copied until then is whole. Holes in a file take no room on NTFS and on most Linux filesystems, whatever size the file claims;
-on exFAT and FAT32 they take as much as data.
+on exFAT and FAT32 they take as much as data. FAT32 holds no file larger than 4 GiB.
 
 **Names that Windows cannot hold** are changed, on every system alike: `Screenshot 12:30.png` becomes `Screenshot 12：30.png`, with a character that looks almost
 the same (here the wide colon), always the same one, so that find and replace can turn it back. `aux.c` becomes `aux_.c`,

@@ -59,11 +59,13 @@ pub trait Tree {
     fn cuts(&self, file: File<'_>, range: Range<u64>) -> Option<Vec<u64>>;
 
     /// Where the first data of @file at @from or after it is, if there is any: what
-    /// is before it reads as zeroes. @from if that cannot be read.
+    /// is before it reads as zeroes, also where an extent is longer than its data. @from if that
+    /// cannot be read.
     fn data_from(&self, file: File<'_>, from: u64) -> Option<u64>;
 
-    /// If where the data of @file at @from is cannot be read: up to where that is so. It can be
-    /// past the end of the file.
+    /// If nothing of @file at @from can be read, whether its extent is damaged or where the
+    /// extents are cannot be read: up to where that is so. It can be past the end of the file. An
+    /// extent can claim 2 TiB, so none is to be read piece by piece to find out.
     fn blind_to(&self, file: File<'_>, from: u64) -> Option<u64>;
 
     /// Why @file cannot be trusted though all of it could be read.
