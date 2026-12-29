@@ -1,4 +1,4 @@
-From 2e81679683cc3689325c6e16864da717ff0b86ff Mon Sep 17 00:00:00 2001
+From 951b9923163358bb42e361d514441f915e0c1e80 Mon Sep 17 00:00:00 2001
 From: Thomas Barth <windwerfer@gmail.com>
 Date: Sun, 13 Dec 2026 22:15:44 +0100
 Subject: [PATCH] Cargo: Windows dependencies and the lockfile
@@ -19,18 +19,19 @@ Windows: src/ names rustix, libc, std::os::fd and those crates
 throughout.
 
 Cargo.lock also moves ctutils 0.4.2 to 0.4.4 (RUSTSEC-2026-0385),
-rustix 1.1.4 to 1.1.6 (RUSTSEC-2026-0486) and serde_json 1.0.150 to
-1.0.157 (RUSTSEC-2026-0649, -0650, -0659), all patch releases with no
-new dependencies, so cargo audit passes without ignores.
+rustix 1.1.4 to 1.1.6 (RUSTSEC-2026-0486), serde_json 1.0.150 to
+1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and tiny_http 0.12.0 to 0.12.2
+(RUSTSEC-2026-0729, -0730), all patch releases with no new dependencies,
+so cargo audit passes without ignores.
 ---
- Cargo.lock       | 67 ++++++++++++++++++++++++++++++++++++------------
+ Cargo.lock       | 71 +++++++++++++++++++++++++++++++++++-------------
  Cargo.toml       | 14 +++++++---
- fs/Cargo.toml    | 33 +++++++++++++++---------
+ fs/Cargo.toml    | 33 ++++++++++++++--------
  futex/Cargo.toml |  5 +++-
- 4 files changed, 85 insertions(+), 34 deletions(-)
+ 4 files changed, 87 insertions(+), 36 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 99aa94a..0e73bd9 100644
+index 99aa94a..6b7b26a 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -112,7 +112,7 @@ dependencies = [
@@ -214,6 +215,18 @@ index 99aa94a..0e73bd9 100644
  ]
  
  [[package]]
+@@ -1673,9 +1706,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "tiny_http"
+-version = "0.12.0"
++version = "0.12.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82"
++checksum = "22826deb6e42ee87fd85d2a0a786edcfe5038beadc483f9ad4b5c51dba37e215"
+ dependencies = [
+  "ascii",
+  "chunked_transfer",
 @@ -1899,7 +1932,7 @@ version = "0.1.11"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
