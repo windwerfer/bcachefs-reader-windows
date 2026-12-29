@@ -2,13 +2,19 @@
 # SPDX-License-Identifier: GPL-2.0
 """The images for mount.sh, made by `bcachefs format --source`.
 
-  mount-images.py ORACLE OUT [NAME]...    NAME: mixed (and damaged, a copy with a wrong byte), many, small, large
+  mount-images.py ORACLE OUT [NAME]...    NAME: mixed (and damaged, a copy with a wrong byte), gone, many,
+                                           small, large
 """
 import os
 import random
 import shutil
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "corpus"))
+
+import corpus  # noqa: E402
 
 MARK = b"the second MiB of more.bin"
 
@@ -47,6 +53,11 @@ def mixed(root):
     os.symlink("README", os.path.join(root, "left out/link"))
 
 
+def gone(root):
+    for name in "a.txt", "gone.txt", "z.txt":
+        put(root, name, name.encode())
+
+
 def many(root):
     for i in range(10_000):
         put(root, "many/file %05d.txt" % i, b"%d\n" % i)
@@ -77,7 +88,17 @@ def damage(img, bad):
         f.write(bytes([MARK[0] ^ 0xFF]))
 
 
-MAKERS = {"mixed": (mixed, 256), "many": (many, 512), "small": (small, 512), "large": (large, 1700)}
+def lose_inode(img, name):
+    """The entry @name of @img leads to no inode any more."""
+    with open(img, "r+b") as f:
+        data = bytearray(f.read())
+        if not corpus.damage.break_dirent(data, name):
+            raise SystemExit("%s: the entry to damage is not there" % img)
+        f.seek(0)
+        f.write(data)
+
+
+MAKERS = {"mixed": (mixed, 256), "gone": (gone, 256), "many": (many, 512), "small": (small, 512), "large": (large, 1700)}
 
 
 def main(oracle, out, names):
@@ -92,6 +113,8 @@ def main(oracle, out, names):
         shutil.rmtree(src)
         if name == "mixed":
             damage(img, os.path.join(out, "damaged.img"))
+        if name == "gone":
+            lose_inode(img, b"gone.txt")
 
 
 if __name__ == "__main__":

@@ -3,9 +3,11 @@
 #   mount.ps1 -Dir DIR             everything; DIR holds bcw.exe and the images, and gets results.txt and done.txt
 #   mount.ps1 -Dir DIR -Show IMG   only makes the drive and opens its folder in Explorer, for a picture
 #   mount.ps1 -Start TASK ...      does that at the desktop, as a scheduled task, from an ssh session
+#   mount.ps1 -Only admin          what an administrator meets, whom no permissions stop: from an ssh session, to
+#                                  admin.txt
 #   mount.ps1 -CtrlC PID           presses Ctrl+C in the console window of that process
 # Each line of results.txt begins with PASS, FAIL or, for what is only measured or told, NOTE.
-param([string]$Dir = 'C:\mount', [string]$Show, [int]$CtrlC, [int]$Runs = 3, [string]$Only = 'mixed,damaged,ends,speed',
+param([string]$Dir = 'C:\mount', [string]$Show, [int]$CtrlC, [int]$Runs = 3, [string]$Only = 'mixed,damaged,gone,ends,speed',
     [string]$Start)
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
@@ -41,7 +43,7 @@ if ($Start) {
 }
 
 $Bcw = Join-Path $Dir 'bcw.exe'
-$Results = Join-Path $Dir 'results.txt'
+$Results = Join-Path $Dir $(if ($Only -eq 'admin') { 'admin.txt' } else { 'results.txt' })
 
 function Say([string]$line) { Add-Content -LiteralPath $Results -Value $line -Encoding UTF8 }
 
@@ -162,6 +164,8 @@ function TestMixed {
     $before = (Get-FileHash $image).Hash
     $p = StartMount 'mixed.img'
     Say "NOTE the drive was there after $script:Ready ms: $((Get-Content "$Dir\mount.out") -join ' / ')"
+    $serial = @(cmd /c "vol $Drive")[1]
+    Check 'the drive has a number' ($serial -match '[0-9A-F]{4}-[0-9A-F]{4}$' -and $serial -notmatch '0000-0000$') $serial
     $info = [IO.DriveInfo]::new($Drive)
     Say "NOTE Windows says: $($info.DriveFormat), $($info.DriveType), label $($info.VolumeLabel), $($info.TotalSize) bytes"
 
@@ -207,7 +211,12 @@ function TestMixed {
     }
     foreach ($what in $tries.Keys) {
         try { & $tries[$what]; Check "3 refused: $what" $false 'no error' }
-        catch { Check "3 refused: $what" $true $_.Exception.InnerException.Message.Trim() }
+        catch {
+            # 5: access denied, 19: the medium is write protected
+            $why = $_.Exception.InnerException
+            $code = $why.HResult -band 0xFFFF
+            Check "3 refused: $what" ($code -in 5, 19) "error ${code}: $($why.Message.Trim())"
+        }
     }
     $diff = @(Differ $got @(DirListing))
     Check '3 the drive has the same entries afterwards' ($diff.Count -eq 0) ($diff -join '; ')
@@ -216,20 +225,69 @@ function TestMixed {
     Check '3 the image has the same sha256 afterwards' ((Get-FileHash $image).Hash -eq $before) $before
 }
 
+# The end of a mount in which something could not be read: it is said, and the file is named.
+function CheckSaid([string]$what, $p, [string]$path) {
+    $said = Get-Content -Raw "$Dir\mount.err"
+    Check "${what}: exit code 6, and it is named" ($p.ExitCode -eq 6 -and $said -match "not read: $path\b") `
+        "exit $($p.ExitCode): $(($said -split "`r?`n" | Where-Object { $_ -match '^bcw: ' }) -join ' / ')"
+}
+
+# A copy of the whole drive may not end as if @file were in it.
+function CheckCopies([string]$what, [string]$file) {
+    $code = RobocopyTo "$Dir\$what"
+    Check "${what}: robocopy says that it failed" (($code -band 8) -ne 0 -and -not (Test-Path "$Dir\$what\$file")) `
+        "exit $code; $((Select-String -LiteralPath "$Dir\robocopy.txt" -Pattern 'ERROR \d+').Line -join '; ')"
+    ExplorerCopy "$Dir\$what-explorer"
+    Check "${what}: Explorer's copy leaves nothing under its name" (-not (Test-Path "$Dir\$what-explorer\$file"))
+}
+
+# The entry gone.txt leads to nothing.
+function TestGone {
+    $p = StartMount 'gone.img'
+    $names = [IO.Directory]::GetFiles("$Drive\") | Sort-Object
+    Check 'gone: a damaged entry is listed' ("$names" -eq 'X:\a.txt X:\gone.txt X:\z.txt') "$names"
+    try { [void][IO.File]::ReadAllBytes("$Drive\gone.txt"); Check 'gone: it gives an error' $false }
+    catch { Check 'gone: it gives an error' ($_.Exception.InnerException.HResult -eq 0x8007045D) $_.Exception.InnerException.Message.Trim() }
+    CheckCopies 'gone' 'gone.txt'
+    EndMount $p
+    CheckSaid 'gone' $p '/gone.txt'
+}
+
+# One that has the letter already stays, and the second one says why it does not start.
+function TestLetterInUse {
+    $first = StartMount 'mixed.img'
+    $p = Start-Process -FilePath $Bcw -ArgumentList 'mount', (Join-Path $Dir 'mixed.img'), $Drive -PassThru -Wait `
+        -WindowStyle Minimized -RedirectStandardOutput "$Dir\second.out" -RedirectStandardError "$Dir\second.err"
+    $said = Get-Content -Raw "$Dir\second.err"
+    Check 'a letter in use is said' ($p.ExitCode -eq 3 -and $said -match 'in use already' -and (DriveIsThere)) `
+        "exit $($p.ExitCode): $(($said.Trim() -split "`n")[-1])"
+    EndMount $first
+}
+
+# robocopy /B asks as a backup program does, so that no permission is looked at: what refuses then is bcw itself,
+# which says that the medium is write protected (19) and not that access is denied (5).
+function TestAdmin {
+    $p = StartMount 'mixed.img'
+    [void](New-Item -ItemType Directory "$Dir\new")
+    Set-Content -LiteralPath "$Dir\new\new.txt" -Value 'new'
+    robocopy.exe "$Dir\new" "$Drive\" /B /R:0 /W:0 /NP /NJH /NJS > "$Dir\robocopy-b.txt"
+    $code = $LASTEXITCODE
+    $said = (Select-String -LiteralPath "$Dir\robocopy-b.txt" -Pattern 'ERROR \d+').Line -join '; '
+    Check '3 refused by bcw itself, to an administrator' (($code -band 8) -ne 0 -and $said -match 'ERROR 19 ') "exit $code; $said"
+    Check '3 nothing new is there' (-not (Test-Path "$Drive\new.txt"))
+    Stop-Process -Id $p.Id -Force
+    [void](WaitGone)
+}
+
 # One checksum in documents\more.bin is wrong.
 function TestDamaged {
     $p = StartMount 'damaged.img'
     $bad = "$Drive\documents\more.bin"
     try { [void][IO.File]::ReadAllBytes($bad); Check 'a damaged file gives an error' $false }
     catch { Check 'a damaged file gives an error' $true $_.Exception.InnerException.Message.Trim() }
-    $code = RobocopyTo "$Dir\damaged"
-    $there = Test-Path "$Dir\damaged\documents\more.bin"
-    Check 'robocopy says that it failed' (($code -band 8) -ne 0) "exit $code, the file is there: $there"
-    ExplorerCopy "$Dir\damaged-explorer"
-    $there = Test-Path "$Dir\damaged-explorer\documents\more.bin"
-    Check "Explorer's copy leaves nothing under its name" (-not $there)
+    CheckCopies 'damaged' 'documents\more.bin'
     EndMount $p
-    Say "NOTE said at the end, exit $($p.ExitCode): $((Get-Content "$Dir\mount.err") -join ' / ')"
+    CheckSaid 'damaged' $p '/documents/more.bin'
 }
 
 function TestEnds {
@@ -315,11 +373,13 @@ try {
     $parts = $Only -split ','
     if ('mixed' -in $parts) { TestMixed }
     if ('damaged' -in $parts) { TestDamaged }
-    if ('ends' -in $parts) { TestEnds }
+    if ('gone' -in $parts) { TestGone }
+    if ('ends' -in $parts) { TestEnds; TestLetterInUse }
+    if ('admin' -in $parts) { TestAdmin }
     if ('speed' -in $parts) { TestSpeed }
 }
 catch { Check 'the script came to its end' $false "$_ $($_.ScriptStackTrace)" }
 finally {
     BcwProcesses | ForEach-Object { Stop-Process -Force -Id $_.ProcessId -ErrorAction SilentlyContinue }
-    Set-Content -LiteralPath "$Dir\done.txt" -Value 'done'
+    if ($Only -ne 'admin') { Set-Content -LiteralPath "$Dir\done.txt" -Value 'done' }
 }
