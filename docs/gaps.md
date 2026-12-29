@@ -482,9 +482,9 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
 
 ### G9. Read-only WinFsp mount and its licence
 - **Status (2026-12-29, a trial in the VM):** `bcw mount IMAGE X:` ([plan](agents/plan-mount.md), part 1; the parts:
-  [architecture](architecture.md)). `scripts/winvm/mount.sh` passes: `dir /s` equals `bcw list -R`; the copies of Explorer and of `robocopy`
-  have the checksums of `bcw export`; eleven ways to change something are refused, the image is unchanged; damaged data is a read error,
-  and neither copy leaves the file; the drive is gone after Ctrl+C, a closed window, and a forced end of either process.
+  [architecture](architecture.md)). `scripts/winvm/mount.sh` checks it: `dir /s` equals `bcw list -R`; the copies of Explorer and of `robocopy`
+  have the checksums of `bcw export`; eleven ways to change something are refused, the image is unchanged; a damaged file or entry is
+  listed, reading it is an error, and neither copy leaves it; the drive is gone after Ctrl+C, a closed window, and a forced end of either process.
 - **Measured there** (medians of 3, one virtual computer, its disk on a shared one, so only good for comparing):
 
   | | `bcw export` | `robocopy` from the drive | Explorer from the drive |
@@ -495,7 +495,8 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
 
   That folder of 10,000 listed: `dir` 0.5 s, again 0.3 s; `bcw list -R` 0.4 s. Why `export` is so much slower than `robocopy` with small files nobody has looked at.
 - **Missing:** part 2 of the plan. A name that Windows cannot hold, the others of names that differ only in case, and symlinks are left out
-  and counted. A drive made with administrator's rights, as real disks will need, is not seen by Explorer without them; the mount
+  and counted; the [contract](contracts/windows-semantics.md#case) wants all names listed, under changed ones. A file of a snapshot has
+  another index number after each mount. A drive made with administrator's rights, as real disks will need, is not seen by Explorer without them; the mount
   manager's form of the name is a way ([pitfalls](agents/pitfalls.md#windows)). The licence question is decided (2026-12-07): WinFsp under
   its FLOSS exception, with the conditions in [winfsp-licence](winfsp-licence.md).
 - **Evidence:** WinFsp is a kernel driver; it cannot run under Wine, so only a real Windows VM can

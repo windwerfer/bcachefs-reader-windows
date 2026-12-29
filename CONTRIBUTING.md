@@ -80,7 +80,7 @@ is still a good design, and comments only for what the code cannot say. In addit
 
 **Our own code** (`xtask/`, `crates/`, `scripts/`)
 
-- No `unsafe`; no `unwrap`, `expect`, `panic`, `todo`, `unimplemented` or `unreachable` outside tests; functions under 100
+- No `unsafe`, except in `crates/winfsp`, which calls WinFsp and Windows: there every site has a safety comment; no `unwrap`, `expect`, `panic`, `todo`, `unimplemented` or `unreachable` outside tests; functions under 100
   lines and 7 arguments. `Cargo.toml` and `clippy.toml` hold the limits.
 - An error is a `Result` whose message says what to do next.
 - `rustfmt` defaults. Logic in library modules and a thin `main`, so that it can be tested. Files of up to about 500
