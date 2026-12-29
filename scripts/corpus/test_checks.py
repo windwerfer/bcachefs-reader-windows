@@ -593,6 +593,40 @@ class Lost(unittest.TestCase):
             got.stderr += damaged_line(b"btrees: inodes", missing=b"")
             self.assertEqual(corpus.lost_wanted(got, whole, "inodes", corpus.CHECKSUM, 6), right, paths)
 
+    def test_with_a_wrong_checksum_alone_every_file_is_right(self):
+        whole = answer(0, files={b"a": "1", b"b": "2"})
+        for files, right in (({b"a": "1", b"b": "2"}, True), ({b"a": "1", b"b": "9"}, False), ({b"a": "1", b"c": "2"}, False)):
+            got = unchecked(answer(6, files={**files, corpus.SKIPPED: "9"}, err=not_read(b"b") + b"  (list: bcw-skipped.txt)\n"), *files)
+            got.stderr += damaged_line(b"btrees: inodes", missing=b"")
+            self.assertEqual(corpus.lost_wanted(got, whole, "inodes", corpus.CHECKSUM, 6), right, files)
+
+    def test_an_export_and_a_check_name_the_same_unchecked_files(self):
+        export = unchecked(answer(6), b"a", b"b")
+        for named, other in (((b"a", b"b"), []), ((b"a", b"c"), [b"b", b"c"]), ((), [b"a", b"b"])):
+            check = answer(6)
+            check.listed = b"not read: /x: EIO\nThese files could not be checked:\n" + b"".join(
+                b"not verified: /%s: the index\n" % p for p in named)
+            self.assertEqual(corpus.differently_unchecked(export, check), other)
+
+    def test_the_lists_are_compared_of_each_reader(self):
+        def reader(*named):
+            def read(args, imgs, key=b"", timeout=600, **places):
+                if imgs[0].endswith("a.img"):
+                    return answer(0, files={b"a": "1", b"b": "2"})
+                if args == corpus.CHECK_LIST:
+                    self.assertTrue(places["list"])
+                    return unchecked(answer(6), *named)
+                a = answer(6, files={b"a": "1", b"b": "2", corpus.SKIPPED: "9"}, err=b"  (list: bcw-skipped.txt)\n")
+                a = unchecked(a, b"a", b"b")
+                a.stderr += damaged_line(b"btrees: dirents")
+                return a
+            return read
+        for windows, native, said in (((b"a", b"b"), (b"a", b"b"), []), ((b"a", b"b"), (b"a", b"c"), ["native"]),
+                                      ((), (b"a", b"b"), ["bcw.exe"])):
+            lost = [("dirents", 2, corpus.CHECKSUM, corpus.EXPORT, Exit.READ)]
+            good, t, _ = self.check(reader(*windows), reader(*native), lost=lost)
+            self.assertEqual((good, [f.split(": ")[2] for f in t.failures]), (not said, said), t.failures)
+
     def test_where_the_snapshots_are(self):
         self.assertEqual(corpus.subvolume_roots("snapshots"),
                          [b"snaps/s1", b"snaps/s2", b"vol", b"vol/x/nested-snap", b"snaps/s3"])
@@ -622,13 +656,14 @@ class Lost(unittest.TestCase):
     def unfixed(self, args, imgs, key=b"", timeout=600, **places):
         return answer(0, self.WHOLE)
 
-    def check(self, windows, native, number=2):
+    def check(self, windows, native, number=2, lost=None):
+        lost = lost or [("dirents", number, corpus.KEY, corpus.LIST, Exit.READ)]
         with tempfile.TemporaryDirectory() as d:
             img = os.path.join(d, "a.img")
             with open(img, "wb") as f:
                 f.write(btree_image())
             t = corpus.Tally()
-            with mock.patch.object(corpus, "LOST", [("dirents", number, corpus.KEY, corpus.LIST, Exit.READ)]), \
+            with mock.patch.object(corpus, "LOST", lost), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 good = corpus.check_lost(t, img, corpus.Programs(None, native, windows, False), d)
         return good, t, out.getvalue()
@@ -713,7 +748,7 @@ class Unexplained(unittest.TestCase):
         self.assertEqual(self.of({**self.BASE, b"new": "9"}), ["b'new' with other data"])
 
     def test_a_file_that_could_not_be_checked_is_there_and_in_the_list(self):
-        """It may be wrong, but never silently (decision of 2026-12-28)."""
+        """It may be wrong, but never silently (decision of 2026-12-29)."""
         whole = answer(0, files=self.BASE)
 
         def wrong(files, *paths, code=6, number=None):
@@ -1315,6 +1350,11 @@ class Above(unittest.TestCase):
         self.assertEqual(self.check(answer(6, err=not_read(b"a"), files={b"a": "2"})), 32)
         self.assertEqual(self.check(answer(134, err=not_read(b"a"))), 32)
         self.assertEqual(self.check(answer(6, files={b"a": "1"})), 32)
+
+    def test_where_only_a_checksum_is_wrong_the_files_are_right(self):
+        for data, wrong in (("1", 0), ("2", 16)):
+            a = answer(6, files={b"a": data, corpus.SKIPPED: "9"}, err=not_read(b"a") + b"  (list: bcw-skipped.txt)\n")
+            self.assertEqual(self.check(unchecked(a, b"a")), wrong)
 
 
 OLDER = b": files may be missing, or be an older version."

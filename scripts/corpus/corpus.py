@@ -199,6 +199,7 @@ DAMAGED_BASE = "snapshots"
 IMGS, OUT = "{imgs}", "{out}"
 LIST, EXPORT, SUBVOLUMES = ["list", "-R", IMGS], ["export", IMGS, OUT], ["subvolumes", IMGS]
 CHECK = ["check", IMGS]
+CHECK_LIST = [*CHECK, "--list", "{list}"]
 RESCUE = ["export", "--rescue", "--all", IMGS, OUT]
 STRICT = ["export", "--strict-names", IMGS, OUT]
 RESCUE_ONLY = ["export", "--rescue", IMGS, OUT]  # what EXPORT skips
@@ -448,7 +449,7 @@ def long_path(path):
 @dataclasses.dataclass
 class Answer:
     """What a program did: @sha is its stdout's, @files what it wrote to OUT, path -> sha256; @listed: the text of the
-    list of an export that says it wrote one, and @renames that of its list of the names it changed."""
+    list of an export that says it wrote one, or of a check that was given a path for it, and @renames that of its list of the names it changed."""
     returncode: int
     stdout: bytes
     stderr: bytes
@@ -471,10 +472,12 @@ class Program:
         return self.cmd + [a for arg in args for a in places.get(arg, [arg])]
 
     def __call__(self, args, imgs, key=b"", timeout=600, **places):
-        """The answer to @args, the passphrase line @key on stdin; OUT is removed first."""
-        out = long_path(places["out"]) if places.get("out") else None
+        """The answer to @args, the passphrase line @key on stdin; OUT and {list} are removed first."""
+        out, listed = long_path(places["out"]) if places.get("out") else None, places.get("list")
         if out:
             remove_tree(out)
+        if listed and os.path.lexists(listed):
+            os.remove(listed)
         r = run(self.command(args, imgs, **places), timeout, key)
         code = CRASHED if CRASHED_LINE in r.stderr else r.returncode
         a = Answer(code, r.stdout, r.stderr, sha(r.stdout), file_shas(out) if out else {})
@@ -485,6 +488,9 @@ class Program:
                 a.renames = text
             else:
                 a.listed = text
+        if listed and os.path.exists(listed):
+            with open(listed, "rb") as f:
+                a.listed = f.read()
         return a
 
 
@@ -1045,6 +1051,8 @@ def lost_wanted(a, base, btree, what, code, roots=()):
         return False
     if what == CHECKSUM and code and set(a.files) & set(base.files) - unchecked_paths(a):
         return False  # each btree is one node here: nothing is to be trusted
+    if what == CHECKSUM and altered(a, base):
+        return False
     if btree in LEADING and what != MARK and code and re.search(MISSING, a.stderr) is None:
         return False  # nobody can name what is missing
     if btree in ("extents", "inodes") and what == CHECKSUM and re.search(MISSING, a.stderr):
@@ -1063,6 +1071,19 @@ def lost_wanted(a, base, btree, what, code, roots=()):
         text = b"".join(line for line in text.splitlines(True) if not cut_short(line, whole[0]))
     got = text, {f: data for f, data in a.files.items() if f not in parts and not is_list(a, f)}
     return changed and any(got) and entries_of(got, roots) <= entries_of(whole, roots)
+
+
+def altered(a, base):
+    """The files that the export @a of an image wrote otherwise than @base, that of the undamaged one, where only checksums are
+    wrong: what they are of is right, so every file must be, whether or not it is said that it could not be checked."""
+    whole = originals(base)
+    return sorted(f for f, s in originals(a).items() if not is_list(a, f) and s != whole.get(f))
+
+
+def differently_unchecked(export, check):
+    """The files that only one of the export @export and the answer @check to CHECK_LIST, of the same image, says could not be
+    checked."""
+    return sorted(unchecked_paths(export) ^ unread_paths(check.listed, kinds=b"not verified"))
 
 
 def cut_short(line, listing):
@@ -1126,6 +1147,11 @@ def check_lost(t, img, p, scratch):
         good &= t.check(wanted,
                         "lost data: %s's %s: %s: exit %d (native %d), want %d; %d places changed: %s"
                         % (btree, what, asked(args), w.returncode, n.returncode, code, changed, w.stderr[-300:]))
+        if what == CHECKSUM and args == EXPORT and code:
+            for who, a, program in (("bcw.exe", w, p.windows), ("native", n, p.native)):
+                other = differently_unchecked(a, program(CHECK_LIST, [copy], list=copy + ".list"))
+                good &= t.check(not other, "lost data: %s's %s: %s: the lists of the export and the check do not name the same "
+                                "files that could not be checked: %d, first %s" % (btree, what, who, len(other), other[:3]))
     print("%-14s %s" % ("lost-data", ok(good)))
     return good
 
@@ -1400,7 +1426,7 @@ def trusted(a):
 
 def miscounted(a):
     """What is wrong with the files that bcw's export @a says could not be checked: named, but not there, or not as many as the
-    number at its end; or an exit 0 with them. Never silent (decision of 2026-12-28)."""
+    number at its end; or an exit 0 with them. Never silent (decision of 2026-12-29)."""
     named_so, files = unchecked_part(a).count(b"\nnot verified: "), originals(a)
     wrong = [b"%s: not there" % f for f in sorted(unchecked_paths(a) - set(files))]
     if named_so != unchecked_files(a):
@@ -1727,13 +1753,14 @@ def check_above(t, img, p, scratch):
     later = [(place, functools.partial(damage.break_later_leaves, number=2, field=field), False) for place, field in
              (("dirents in later leaves", damage.CSUM), ("dirents in later leaves, not readable", damage.MAGIC))]
     for place, change, keys in (*above, *later):
+        intact = not keys and "not readable" not in place
         data = bytearray(whole)
         changed = change(data)
         with open(copy, "wb") as f:
             f.write(data)
         for args in (EXPORT, RESCUE):
             for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
-                wrong = untrue(a, base) or trusted(a)
+                wrong = untrue(a, base) or trusted(a) or (altered(a, base) if intact else [])
                 good &= t.check(changed > 0 and a.returncode == Exit.READ and not wrong,
                                 "%s: %s: %s: %s: exit %d, want %d; %d nodes changed; %d files wrong, trusted or missing "
                                 "without a word: %s: %s" % (place, KEY if keys else CHECKSUM, asked(args), who, a.returncode,
@@ -1774,7 +1801,7 @@ def format_own(oracle, scratch, options, images, names=tuple(OWN), linked=False)
 
 def check_unchecked(t, p, scratch):
     """A filesystem whose data has no checksums, and that with a changed byte in a file: nobody can notice it, so bcw copies
-    all, and says no more of it than Linux: whoever made the filesystem has switched them off (decision of 2026-12-28)."""
+    all, and says no more of it than Linux: whoever made the filesystem has switched them off (decision of 2026-12-29)."""
     good, sector = True, own_data("small")[:512]
     end = b"bcw: Export finished. 4 files copied.\n"
     for options in (["--data_checksum=none"], ["--nocow"], []):

@@ -207,3 +207,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-29 speak: `bcw` reads in a second process; a crash of the engine is said in plain words, with exit 6. Tried by hand on an image that crashes the engine.
 - 2026-12-29 speak: files that could not be checked are copied, counted once at the end and named in the list; no `.unverified`; no word on files without checksums; a disk not removed safely is said only if changes were cut off.
 - 2026-12-29 speak: `export` puts a lookalike in place of a character that Windows cannot hold (`12：30.png`), no longer `_`; the mapping is in `bcw-core` (`winname.rs`), for the drive too.
+- 2026-12-29 speak: after the review: an inconsistency nobody can attribute puts every file in doubt; a panic ends `bcw` while another thread has stdout; a second process is never run twice; files that could not be checked are named on stderr if their list cannot be written.
