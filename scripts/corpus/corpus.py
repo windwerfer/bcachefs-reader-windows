@@ -983,7 +983,9 @@ def check_refusal(t, name, img, p):
     before = file_sha(img)
     good = True
     for cmd in (["list", "-R", IMGS], ["cat", IMGS, "files/size-1.bin"], ["export", IMGS, OUT]):
-        w, n, out = run_both(cmd, [img], img, p)
+        # what is read all the same is said by the engine's log alone
+        with engine_log() if code == 0 else contextlib.nullcontext():
+            w, n, out = run_both(cmd, [img], img, p)
         good &= t.check(w.returncode == code == n.returncode and re.search(msg, w.stderr) is not None
                         and (code == 0 or not os.path.exists(out)),
                         "%s: %s: exit %d (native %d), want %d and %r: %s"
@@ -1082,7 +1084,7 @@ def lost_wanted(a, base, btree, what, code, roots=()):
     if what == ROOT:
         return got != whole
     # a lost key can leave another in sight, of a file that is gone: named as unread then
-    changed = got != whole or b"\nbcw: not read: " in a.stderr
+    changed = got != whole or b"\nbcw: not read: " in b"\n" + a.stderr
     parts = {f for f in a.files if f not in base.files and saved_from(f) != f and named(a, saved_from(f))}
     text = got[0]
     if btree == "subvolumes":
@@ -1721,7 +1723,7 @@ def check_sizes(t, img, p, scratch):
         for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
             files = without_lists(a)
             right = files == want and (args != cat or a.stdout.startswith(text) and not a.stdout[len(text):].strip(b"\0"))
-            good &= t.check(changed == 1 and a.returncode == code and right and said in a.stderr,
+            good &= t.check(changed == 1 and a.returncode == code and right and said in b"\n" + a.stderr,
                             "sizes: %d bytes, %d sectors too many: %s: %s: exit %d, want %d and %r; %d inodes changed; files not as "
                             "wanted: %s: %s" % (size, more, asked(args), who, a.returncode, code, said, changed,
                                                 sorted(set(files.items()) ^ set(want.items()))[:5], a.stderr[-300:]))
@@ -1755,7 +1757,8 @@ def check_unreadable_index(t, p, scratch):
                     saved[i:i + 4096] in (text[i:i + 4096], bytes(4096)) for i in range(0, len(text), 4096))
             else:
                 right = False
-            good &= t.check(changed == 1 and broken > 0 and a.returncode == Exit.READ and right,
+            # an older copy of the inode can be in its node too
+            good &= t.check(changed > 0 and broken > 0 and a.returncode == Exit.READ and right,
                             "unreadable index: %d bytes: %s: exit %d, want %d; the files %s; %d inodes, %d nodes changed: %s"
                             % (size, who, a.returncode, Exit.READ, "right" if right else "wrong", changed, broken, a.stderr[-300:]))
     print("%-14s %s" % ("part-of-index", ok(good)))
@@ -1841,7 +1844,7 @@ def check_unfinished(t, img, p, scratch):
         for args in (EXPORT, RESCUE_ONLY):
             for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
                 want = {SKIPPED: list_of(a), **({BIG + b".incomplete": base.files[BIG]} if args == RESCUE_ONLY else rest)}
-                good &= t.check(a.returncode == Exit.READ and a.files == want and b"\nbcw: not finished: /%s: " % BIG in a.stderr
+                good &= t.check(a.returncode == Exit.READ and a.files == want and b"\nbcw: not finished: /%s: " % BIG in b"\n" + a.stderr
                                 and b"damage" not in a.stderr,
                                 "unfinished: %s: %s: %s: exit %d, want %d; files not as wanted: %s: %s"
                                 % (what, asked(args), who, a.returncode, Exit.READ,
