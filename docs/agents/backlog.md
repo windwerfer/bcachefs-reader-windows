@@ -5,8 +5,7 @@ shortfall, queued or not, is in [gaps](../gaps.md).
 
 ## 00. Next: the drive in Explorer
 
-The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks; before it only the small 0b. First a plan: what WinFsp needs from
-`bcw-core`, the windows-semantics contract for the owner to settle, and how it is tested (it cannot run under Wine). Beta needs it.
+The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks; before it only the small 0b. The plan: [plan-mount](plan-mount.md), a trial first. Beta needs it.
 
 ## 0c. Files that cannot be verified are copied
 
