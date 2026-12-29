@@ -5,7 +5,7 @@
 [package]
 name = "bcw"
 version = "0.1.0"
-description = "bcachefs reader: show-super, list, cat, export and check on a bcachefs image file, read-only"
+description = "bcachefs reader: show-super, list, cat, export, check and mount on a bcachefs image file, read-only"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-only"
@@ -17,6 +17,7 @@ publish = false
 [dependencies]
 bcachefs-kernel = { path = "../../bcachefs-tools/fs" }
 bcw-core = { path = "../bcw-core" }
+winfsp = { path = "../winfsp" }
 zeroize = "1"
 
 # As bcachefs-tools' own workspace has it: funty 2.0, bitvec's, from upstream's fork.

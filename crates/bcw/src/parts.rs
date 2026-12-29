@@ -3,10 +3,12 @@
 //! the work, and says in plain words if that one crashed. Nothing is passed between them:
 //! the second has the first one's stdin, stdout and stderr, and its exit code is given on.
 
+#[cfg(windows)]
+use crate::host;
 use crate::walk::host_shown;
 use crate::{engine, exit_code, run};
 use bcw_core::cli::{self, Command};
-use bcw_core::error::{Class, Error};
+use bcw_core::error::{Class, Error, Result};
 use std::ffi::OsString;
 use std::io::{self, stderr, stdout};
 use std::panic;
@@ -20,6 +22,8 @@ use std::sync::Once;
 use bcachefs_kernel::os::process::exit_now;
 #[cfg(not(windows))]
 use std::process::exit as exit_now;
+#[cfg(windows)]
+use winfsp::process::{Tie, on_stop, tie};
 
 /// The first argument of the second process. An argument and no variable, as the
 /// environment can hold anything: so the second never starts a third.
@@ -39,9 +43,12 @@ pub fn start(args: &[OsString]) -> i32 {
     match cli::parse(args) {
         // without a second process it still reads
         Ok(command) if command.reads_image() => match second(args) {
-            Ok(mut second) => match second.wait() {
-                Ok(status) => passed_on(status, &command),
-                Err(why) => exit_code(Err(unknown_end(&why)), &mut stderr()),
+            Ok(mut second) => match end_together(&command, &mut second) {
+                Ok(_tie) => match second.wait() {
+                    Ok(status) => passed_on(status, &command),
+                    Err(why) => exit_code(Err(unknown_end(&why)), &mut stderr()),
+                },
+                Err(why) => exit_code(Err(why), &mut stderr()),
             },
             Err(_) => engine_part(args),
         },
@@ -54,6 +61,27 @@ fn second(args: &[OsString]) -> io::Result<Child> {
         .arg(ENGINE)
         .args(args)
         .spawn()
+}
+
+/// For a drive, which the second process has: Ctrl+C is that one's to answer, so that this
+/// one waits for its end; and if this one is ended by force, Windows ends that one too, for
+/// as long as the tie is kept.
+#[cfg(windows)]
+fn end_together(command: &Command, second: &mut Child) -> Result<Option<Tie>> {
+    use std::os::windows::io::AsHandle;
+    if !matches!(command, Command::Mount { .. }) {
+        return Ok(None);
+    }
+    let tied = on_stop(|| {}).and_then(|()| tie(second.as_handle()));
+    tied.map(Some).map_err(|why| {
+        let _ = second.kill();
+        host("a drive that would not end with this program", &why)
+    })
+}
+
+#[cfg(not(windows))]
+fn end_together(_: &Command, _: &mut Child) -> Result<()> {
+    Ok(())
 }
 
 /// It has run, so it is not run again: it may have written all or part of an export.
@@ -188,6 +216,7 @@ fn left_behind(command: &Command) -> String {
         Command::Check {
             list: Some(list), ..
         } if list.exists() => format!(" The list {} is not complete.", host_shown(list)),
+        Command::Mount { letter, .. } => format!(" The drive {letter}: is gone."),
         _ => String::new(),
     }
 }

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
 //! bcw, the bcachefs reader on the command line: `show-super`, `list`, `cat`, `export`,
-//! `check` and `subvolumes` on a bcachefs image file, read-only, through bcachefs's own
+//! `check`, `subvolumes` and `mount` on a bcachefs image file, read-only, through bcachefs's own
 //! `fs/`. Every failure is an error with a stable exit code
 //! (`bcw_core::error::Class`), never a panic of ours.
 
 mod check;
 pub mod damage;
 mod doubt;
+// for Windows, but as good to test anywhere
+#[cfg(any(windows, test))]
+mod drive;
 mod ending;
 pub mod engine;
 mod export;
@@ -14,6 +17,8 @@ mod journal;
 mod judge;
 mod left;
 mod lost;
+#[cfg(windows)]
+mod mount;
 mod origin;
 mod out;
 pub mod parts;
@@ -152,6 +157,15 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
                 write_out(out, format!("{}\n", s.line()).as_bytes())
             })
         }),
+        #[cfg(windows)]
+        Command::Mount { source, letter } => reading(&source, err, |img, report| {
+            mount::mount(img, &source.image, letter, out, report)
+        }),
+        #[cfg(not(windows))]
+        Command::Mount { .. } => Err(Error::new(
+            Class::Usage,
+            "mount makes a drive of Windows, so it works only there",
+        )),
     }
 }
 

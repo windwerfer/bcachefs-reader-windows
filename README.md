@@ -48,7 +48,13 @@ Works under Wine, and most of it on a real Windows PC too, each with its evidenc
 | Images that were not cleanly unmounted | [READ-7](docs/scorecard.md#read-path-and-image-reader-phase-1) |
 | Subvolumes and snapshots | [FEAT-5](docs/scorecard.md#bcachefs-feature-parity) |
 
-Not there yet: a read-only mount (a drive letter in Explorer), hardlinks and
+**On trial:** `bcw mount disk.img X:` shows an image as a read-only drive in Explorer, until you press Ctrl+C. It has run only in a virtual
+machine so far. It needs [WinFsp](https://winfsp.dev/rel/), which you install once. Symlinks, and names that Windows cannot hold, are left out of the drive and
+counted; `export` has them ([G9](docs/gaps.md#g9-read-only-winfsp-mount-and-its-licence)).
+
+> WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <https://github.com/winfsp/winfsp>
+
+Not there yet: a mount that is more than a trial, hardlinks and
 extended attributes. Disks on real Windows (`\\.\` paths) are read, but on a
 real PC only one SD card in a USB reader so far
 ([W13](docs/scorecard.md#stage-gates-roadmapmd)). The plan, with the gates that must pass before this project

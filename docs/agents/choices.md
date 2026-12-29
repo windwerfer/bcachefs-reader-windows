@@ -408,3 +408,8 @@ Entry shape:
 - 2026-12-29, session speak: `_` stays where no character is lost: for each byte that is no UTF-8 (all would need a substitute of their own that looks like nothing), in the name of a device (`aux_.c`) and for an empty name.
   A `/` or a zero byte in a damaged name becomes U+FF0F or U+2400, by the same rule as the others. The dot or space that a cut leaves at the end becomes a lookalike too.
 - 2026-12-29, session speak: a changed name is cut to what the host of the export allows, 255 UTF-16 units on Windows and 255 bytes elsewhere: a lookalike has 3 bytes, so a name of 255 bytes with a colon would else not be written on Linux.
+- 2026-12-29, session mount: the mounted drive ignores case, as every Windows drive does, and keeps it; of names that Windows takes for the same (the rule of `export`, `winname::folded`) the first in byte order is shown, the others are left out and counted.
+  Reason: WinFsp's driver would otherwise take such files for one and could answer for one with the cached data of the other, and most Windows programs cannot open two such names anyway.
+- 2026-12-29, session mount: WinFsp's threads never touch the engine: one thread has it and answers one question at a time over a channel. Reason: the engine's threads must be registered with its RCU, WinFsp's are not ours; and a pipe to a second process can take the channel's place.
+- 2026-12-29, session mount: a read of damaged data gives Windows' disk error (`STATUS_IO_DEVICE_ERROR`), as Linux gives EIO; a folder of which a part cannot be read shows its other entries, then the error.
+- 2026-12-29, session mount: Windows may keep what it has read of the drive in its cache for as long as the drive is there. Reason: an image opened read-only does not change.

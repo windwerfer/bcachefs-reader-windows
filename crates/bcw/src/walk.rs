@@ -179,7 +179,7 @@ impl Entry {
 
 /// The entry @name, at @path, of directory @dir. The subvolume it leads to is noted in
 /// @met, also if the entry cannot be read.
-fn child(
+pub fn child(
     img: &dyn Tree,
     (dir, dir_u): File<'_>,
     name: &[u8],

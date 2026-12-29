@@ -24,6 +24,8 @@ Reads a bcachefs image file, read-only.
   bcw subvolumes <image>              every subvolume and snapshot: ID, flags,
                                       the subvolume it was made from, the one
                                       it lives in, and its path
+  bcw mount <image> <letter>:         all of it as a drive of Windows, read-only,
+                                      until Ctrl+C (a trial, see below)
   bcw version
 
 limit: --max-output BYTES (default 64 GiB) or --no-limit: the most cat or export
@@ -80,6 +82,15 @@ writes nothing else, so large files do not stop it.
 A folder whose path is longer than Windows can hold is not entered: that is said, and
 the exit code is 6, but it is not called damage.
 
+mount shows the image in Explorer and to every program, as drive X: for example. It
+needs WinFsp, which you install once: https://winfsp.dev/rel/. The drive ends with
+bcw. It is new and little tested. A name that Windows cannot hold, and of names that
+differ only in case all but the first, are left out and counted, and so are symlinks;
+export has them. Damaged data gives a read error in the program that reads it, and
+bcw names the file.
+WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
+https://github.com/winfsp/winfsp
+
 An encrypted filesystem's passphrase is asked for on the console, or read as one
 line from a pipe or file on stdin; --passphrase-file reads it from FILE.
 
@@ -91,6 +102,10 @@ what was read), or bcw stopped unexpectedly, 7 a name Windows cannot hold (expor
 --strict-names), 8 over the output limit: nothing written.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6.";
+
+/// What WinFsp's licence wants a program that uses it to show (docs/winfsp-licence.md).
+pub const WINFSP: &str = "It uses WinFsp - Windows File System Proxy, Copyright (C) Bill \
+                          Zissimopoulos, https://github.com/winfsp/winfsp";
 
 /// What cat or export may write without --max-output: a damaged inode can
 /// claim an exabyte, and its holes would be written out as zeroes.
@@ -137,6 +152,11 @@ pub enum Command {
     Subvolumes {
         source: Source,
     },
+    Mount {
+        source: Source,
+        /// Of the drive, `A` to `Z`.
+        letter: char,
+    },
     Version,
     Help,
 }
@@ -169,6 +189,16 @@ pub fn image_path(arg: &OsString) -> Result<Vec<Vec<u8>>> {
     Ok(out)
 }
 
+/// The letter of the drive that @arg names, as `X:`.
+fn drive_letter(arg: &OsString) -> Result<char> {
+    match arg.as_encoded_bytes() {
+        [letter @ (b'a'..=b'z' | b'A'..=b'Z'), b':'] => Ok(letter.to_ascii_uppercase().into()),
+        _ => Err(usage(format!(
+            "mount needs a free drive letter with a colon, as X:, not {arg:?}"
+        ))),
+    }
+}
+
 /// The command @args (without the program name) asks for.
 pub fn parse(args: &[OsString]) -> Result<Command> {
     let Some((cmd, rest)) = args.split_first() else {
@@ -178,7 +208,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
     let limited = matches!(cmd, "cat" | "export");
     let reads_image = matches!(
         cmd,
-        "show-super" | "list" | "cat" | "export" | "check" | "subvolumes"
+        "show-super" | "list" | "cat" | "export" | "check" | "subvolumes" | "mount"
     );
     let (mut recursive, mut rescue, mut all, mut strict_names) = (false, false, false, false);
     let mut max_output = DEFAULT_MAX_OUTPUT;
@@ -250,6 +280,10 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
             list,
         }),
         ("subvolumes", 1) => Ok(Command::Subvolumes { source: source() }),
+        ("mount", 2) => Ok(Command::Mount {
+            source: source(),
+            letter: drive_letter(rest[1])?,
+        }),
         ("version" | "--version", 0) => Ok(Command::Version),
         ("help" | "--help" | "-h", _) => Ok(Command::Help),
         ("version", _) => Err(usage("wrong number of arguments for version")),
@@ -275,6 +309,17 @@ mod tests {
 
     fn parsed(a: &[&str]) -> Result<Command> {
         parse(&args(a))
+    }
+
+    #[test]
+    fn a_drive_has_a_letter() {
+        assert_eq!(
+            parsed(&["mount", "a.img", "x:"]),
+            Ok(Command::Mount {
+                source: image("a.img"),
+                letter: 'X'
+            })
+        );
     }
 
     #[test]
@@ -396,7 +441,8 @@ mod tests {
                 | Command::Cat { source, .. }
                 | Command::Export { source, .. }
                 | Command::Check { source, .. }
-                | Command::Subvolumes { source },
+                | Command::Subvolumes { source }
+                | Command::Mount { source, .. },
             ) => source.passphrase_file,
             _ => None,
         };
@@ -407,6 +453,7 @@ mod tests {
             &["export", "a.img", "--passphrase-file", "p", "out"],
             &["check", "--passphrase-file", "p", "a.img"],
             &["subvolumes", "--passphrase-file", "p", "a.img"],
+            &["mount", "--passphrase-file", "p", "a.img", "X:"],
         ] {
             assert_eq!(file(a), Some("p".into()), "{a:?}");
         }
@@ -465,6 +512,11 @@ mod tests {
             &["subvolumes"],
             &["subvolumes", "a.img", "/x"],
             &["subvolumes", "-R", "a.img"],
+            &["mount", "a.img"],
+            &["mount", "a.img", "X"],
+            &["mount", "a.img", "XY:"],
+            &["mount", "a.img", "1:"],
+            &["mount", "a.img", "X:\\"],
         ] {
             let e = parsed(a).unwrap_err();
             assert_eq!(e.class, Class::Usage, "{a:?}");
