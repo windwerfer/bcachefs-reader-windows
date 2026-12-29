@@ -4,6 +4,7 @@
 //! nothing of who asks: mount.rs passes the questions on.
 
 use crate::doubt::Verdict;
+use crate::folders::{Folder, Folders, Id, Node, Not, id};
 use crate::lost::Lost;
 use crate::report::Report;
 use crate::walk::{Entry, File, Tree, child, kind};
@@ -11,7 +12,6 @@ use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::{Kind, join};
 use bcw_core::names::escape;
-use bcw_core::winname::{Problem, folded, problem};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -19,26 +19,18 @@ use winfsp::{ATTRIBUTE_DIRECTORY, ATTRIBUTE_NORMAL, FileInfo, Page, Status, entr
 
 type Answer<T> = std::result::Result<T, Status>;
 
-/// The most names of directories that are kept in memory, and the most pieces of files.
-const MAX_NAMES: usize = 200_000;
+/// The most pieces of files that are kept in memory.
 const MAX_PIECES: usize = 8;
 
 /// What a file takes on a disk with such sectors, for Windows to show.
 const SECTOR: u64 = 4096;
 
-/// An inode of a subvolume: a SubvolInum that can be a key.
-type Id = (u32, u64);
+/// The largest file that Windows can count, in whole sectors.
+const MAX_SIZE: u64 = i64::MAX as u64 / SECTOR * SECTOR;
 
-fn id(inum: SubvolInum) -> Id {
-    (inum.subvol, inum.inum)
-}
-
-struct Node {
-    /// Its path is from the root.
-    entry: Entry,
-    /// Whether it is damaged, though all of it may be read; looked for at the first read.
-    bad: OnceCell<bool>,
-}
+/// Index numbers from here on are handed out; below are the inode numbers of the main
+/// subvolume, all of them but a damaged one's.
+const HANDED_OUT: u64 = 1 << 63;
 
 impl Node {
     fn file(&self) -> File<'_> {
@@ -48,33 +40,6 @@ impl Node {
     fn is_dir(&self) -> bool {
         self.entry.kind == Kind::Dir
     }
-}
-
-/// Why a name of a directory leads to nothing in the drive.
-#[derive(Clone, Copy)]
-enum Not {
-    /// It is of a kind that the drive does not show.
-    Shown,
-    Readable,
-}
-
-struct Name {
-    name: Vec<u8>,
-    wide: Vec<u16>,
-    /// What it leads to, once somebody asked.
-    leads_to: OnceCell<std::result::Result<Rc<Node>, Not>>,
-}
-
-/// The names of a directory that Windows can hold.
-struct Folder {
-    /// In the order of their units.
-    names: Vec<Name>,
-    /// Where in `names` one is, by its folded().
-    places: HashMap<String, usize>,
-    /// There may be others, which could not be read.
-    cut: bool,
-    /// Nothing was said yet of what is in it.
-    first: bool,
 }
 
 /// A piece of a file, as it was read.
@@ -89,12 +54,14 @@ pub struct Drive<'a, 'r> {
     report: &'a mut Report<'r>,
     files: HashMap<u64, Rc<Node>>,
     opened: u64,
-    folders: HashMap<Id, Rc<Folder>>,
-    /// How many names are in `folders`.
-    names: usize,
+    folders: Folders,
     pieces: VecDeque<Piece>,
-    /// Of what is in these directories, and of these files, all was said.
+    /// Of these files, and of the names in these directories, all was said.
     said: HashSet<Id>,
+    /// What was said of what a name leads to, by its directory: that may be read again.
+    said_of: HashSet<(Id, Vec<u8>)>,
+    /// The index numbers that were handed out.
+    indexes: HashMap<Id, u64>,
     left_out: u64,
 }
 
@@ -105,10 +72,11 @@ impl<'a, 'r> Drive<'a, 'r> {
             report,
             files: HashMap::new(),
             opened: 0,
-            folders: HashMap::new(),
-            names: 0,
+            folders: Folders::new(),
             pieces: VecDeque::new(),
             said: HashSet::new(),
+            said_of: HashSet::new(),
+            indexes: HashMap::new(),
             left_out: 0,
         }
     }
@@ -135,8 +103,9 @@ impl<'a, 'r> Drive<'a, 'r> {
         self.files.remove(&file);
     }
 
-    pub fn info(&self, file: u64) -> Answer<FileInfo> {
-        Ok(self.info_of(&*self.node(file)?))
+    pub fn info(&mut self, file: u64) -> Answer<FileInfo> {
+        let node = self.node(file)?;
+        Ok(self.info_of(&node))
     }
 
     /// Damaged data is an error, for all that is asked for with it.
@@ -168,12 +137,14 @@ impl<'a, 'r> Drive<'a, 'r> {
         Ok(data)
     }
 
-    /// One whose end could not be read ends with an error.
+    /// One whose end could not be read ends with an error. An entry that is damaged is there,
+    /// and it is an error to open it: so a copy does not end as if all were in it.
     pub fn list(&mut self, file: u64, after: Option<&[u16]>, room: usize) -> Answer<Page> {
         let dir = self.node(file)?;
         if !dir.is_dir() {
             return Err(Status::NOT_A_DIRECTORY);
         }
+        self.folders.next_question();
         let folder = self.folder(&dir);
         let dots: &[&[u16]] = match dir.entry.path.is_empty() {
             true => &[],
@@ -188,15 +159,22 @@ impl<'a, 'r> Drive<'a, 'r> {
         };
         let (mut entries, mut left) = (Vec::new(), room);
         while next < dots.len() + folder.names.len() {
-            let (name, node) = match dots.get(next) {
-                Some(&dot) => (dot, Ok(dir.clone())),
+            let (name, info) = match dots.get(next) {
+                Some(&dot) => (dot, self.info_of(&dir)),
                 None => {
                     let nth = next - dots.len();
-                    (&*folder.names[nth].wide, self.leads_to(&dir, &folder, nth))
+                    let info = match self.leads_to(&dir, &folder, nth) {
+                        Ok(node) => self.info_of(&node),
+                        Err(Not::Readable { dir }) => unreadable(dir),
+                        Err(Not::Shown) => {
+                            next += 1;
+                            continue;
+                        }
+                    };
+                    (&*folder.names[nth].wide, info)
                 }
             };
             next += 1;
-            let Ok(node) = node else { continue };
             let Some(rest) = left.checked_sub(entry_size(name.len())) else {
                 return match entries.is_empty() {
                     // nothing would mean that the directory ends here
@@ -210,7 +188,7 @@ impl<'a, 'r> Drive<'a, 'r> {
             left = rest;
             entries.push(winfsp::Entry {
                 name: name.to_vec(),
-                info: self.info_of(&node),
+                info,
             });
         }
         if folder.cut && entries.is_empty() {
@@ -247,6 +225,7 @@ impl<'a, 'r> Drive<'a, 'r> {
     fn find(&mut self, path: &[u16]) -> Answer<Rc<Node>> {
         let path = String::from_utf16(path).map_err(|_| Status::NAME_NOT_FOUND)?;
         let mut names = path.split('\\').filter(|name| !name.is_empty()).peekable();
+        self.folders.next_question();
         let mut at = self.root()?;
         while let Some(name) = names.next() {
             let not_found = match names.peek() {
@@ -257,10 +236,10 @@ impl<'a, 'r> Drive<'a, 'r> {
                 return Err(Status::PATH_NOT_FOUND);
             }
             let folder = self.folder(&at);
-            at = match folder.places.get(&folded(name)) {
-                Some(&nth) => self.leads_to(&at, &folder, nth).map_err(|why| match why {
+            at = match folder.place(name) {
+                Some(nth) => self.leads_to(&at, &folder, nth).map_err(|why| match why {
                     Not::Shown => not_found,
-                    Not::Readable => Status::IO_ERROR,
+                    Not::Readable { .. } => Status::IO_ERROR,
                 })?,
                 None if folder.cut => return Err(Status::IO_ERROR),
                 None => return Err(not_found),
@@ -271,56 +250,22 @@ impl<'a, 'r> Drive<'a, 'r> {
 
     fn folder(&mut self, dir: &Node) -> Rc<Folder> {
         let key = id(dir.entry.inum);
-        if let Some(folder) = self.folders.get(&key) {
-            return folder.clone();
+        if let Some(folder) = self.folders.get(key) {
+            return folder;
         }
         let (all, read) = self.img.readdir(dir.entry.inum, &dir.entry.inode);
-        let mut folder = Folder {
-            names: Vec::with_capacity(all.len()),
-            places: HashMap::with_capacity(all.len()),
-            cut: read.is_err(),
-            first: self.said.insert(key),
-        };
-        if let (Err(why), true) = (read, folder.first) {
+        let (cut, first) = (read.is_err(), self.said.insert(key));
+        if let (Err(why), true) = (read, first) {
             let path = from_root(&dir.entry.path);
             self.report.unread_folder(&path, why);
         }
-        // the first of those that count as equal stays, as in an export
-        let mut equal: HashMap<String, Vec<u8>> = HashMap::new();
-        for name in all {
-            // one that Windows can hold is UTF-8
-            let text = String::from_utf8_lossy(&name).into_owned();
-            let why = problem(&name).or_else(|| {
-                let other = equal.get(&folded(&text))?;
-                Some(Problem::CaseCollision(other.clone()))
-            });
-            if let Some(why) = why {
-                if folder.first {
-                    let why = format_args!("not in the drive: its name {why}");
-                    self.leave_out(&join(&dir.entry.path, &name), why);
-                }
-                continue;
+        let folder = Folder::new(all, cut, &mut |name, why| {
+            if first {
+                let why = format_args!("not in the drive: its name {why}");
+                self.leave_out(&join(&dir.entry.path, name), why);
             }
-            equal.insert(folded(&text), name.clone());
-            folder.names.push(Name {
-                name,
-                wide: text.encode_utf16().collect(),
-                leads_to: OnceCell::new(),
-            });
-        }
-        folder.names.sort_by(|a, b| a.wide.cmp(&b.wide));
-        for (nth, name) in folder.names.iter().enumerate() {
-            let text = String::from_utf8_lossy(&name.name);
-            folder.places.insert(folded(&text), nth);
-        }
-        let folder = Rc::new(folder);
-        self.names += folder.names.len();
-        if self.names > MAX_NAMES {
-            self.folders.clear();
-            self.names = folder.names.len();
-        }
-        self.folders.insert(key, folder.clone());
-        folder
+        });
+        self.folders.add(key, folder)
     }
 
     /// What name @nth of @folder, which is @dir's, leads to.
@@ -345,8 +290,7 @@ impl<'a, 'r> Drive<'a, 'r> {
         .and_then(|entry| {
             let why = match entry.conflict() {
                 Some(why) => why,
-                // what Windows can count to
-                None if i64::try_from(entry.inode.bi_size).is_err() => {
+                None if entry.inode.bi_size > MAX_SIZE => {
                     format!("a size of {} bytes", entry.inode.bi_size)
                 }
                 None => return Ok(entry),
@@ -356,20 +300,28 @@ impl<'a, 'r> Drive<'a, 'r> {
         let result = match found {
             Ok(entry) if matches!(entry.kind, Kind::Dir | Kind::File) => Ok(node(entry)),
             Ok(entry) => {
-                if folder.first {
+                if self.first_of(dir, &name.name) {
                     let why = format_args!("not in the drive: it is {}", entry.kind.name());
                     self.leave_out(&path, why);
                 }
                 Err(Not::Shown)
             }
             Err(why) => {
-                if folder.first {
+                if self.first_of(dir, &name.name) {
                     self.report.unread(&from_root(&path), why);
                 }
-                Err(Not::Readable)
+                let (inum, inode) = dir.file();
+                let listed = self.img.lookup(inum, inode, &name.name);
+                let dir = matches!(listed, Ok(Some((_, Some(Kind::Dir)))));
+                Err(Not::Readable { dir })
             }
         };
         name.leads_to.get_or_init(|| result).clone()
+    }
+
+    /// Whether nothing was said yet of what @name in @dir leads to.
+    fn first_of(&mut self, dir: &Node, name: &[u8]) -> bool {
+        self.said_of.insert((id(dir.entry.inum), name.to_vec()))
     }
 
     fn leave_out(&mut self, path: &[u8], why: impl std::fmt::Display) {
@@ -443,28 +395,36 @@ impl<'a, 'r> Drive<'a, 'r> {
         cut_out(&part, from, range, data)
     }
 
-    fn info_of(&self, node: &Node) -> FileInfo {
+    fn info_of(&mut self, node: &Node) -> FileInfo {
         let bi = &node.entry.inode;
         let time = |t: u64| {
             let (sec, nsec) = self.img.time(t);
             filetime(sec, nsec)
         };
         let size = if node.is_dir() { 0 } else { bi.bi_size };
-        let (subvol, inum) = id(node.entry.inum);
         FileInfo {
             attributes: attributes(node),
             reparse_tag: 0,
-            allocation_size: size.div_ceil(SECTOR) * SECTOR,
+            allocation_size: size.next_multiple_of(SECTOR),
             file_size: size,
             creation_time: time(bi.bi_otime),
             last_access_time: time(bi.bi_atime),
             last_write_time: time(bi.bi_mtime),
             change_time: time(bi.bi_ctime),
-            // snapshots have the same inodes
-            index_number: inum ^ u64::from(subvol.wrapping_sub(1)).rotate_right(16),
+            index_number: self.index(id(node.entry.inum)),
             hard_links: 0,
             ea_size: 0,
         }
+    }
+
+    /// Another number for each file. Those of a snapshot have the inode numbers of the
+    /// files they were made from, so they are handed one, which another mount may change.
+    fn index(&mut self, file: Id) -> u64 {
+        if file.0 == SubvolInum::ROOT.subvol && file.1 < HANDED_OUT {
+            return file.1;
+        }
+        let next = HANDED_OUT + self.indexes.len() as u64;
+        *self.indexes.entry(file).or_insert(next)
     }
 }
 
@@ -476,9 +436,21 @@ fn node(entry: Entry) -> Rc<Node> {
 }
 
 fn attributes(node: &Node) -> u32 {
-    match node.is_dir() {
+    kind_of(node.is_dir())
+}
+
+fn kind_of(dir: bool) -> u32 {
+    match dir {
         true => ATTRIBUTE_DIRECTORY,
         false => ATTRIBUTE_NORMAL,
+    }
+}
+
+/// What a directory says of an entry of which nothing else is known.
+fn unreadable(dir: bool) -> FileInfo {
+    FileInfo {
+        attributes: kind_of(dir),
+        ..FileInfo::default()
     }
 }
 
@@ -682,13 +654,103 @@ mod tests {
 
     #[test]
     fn a_size_that_windows_cannot_count_is_damage() {
-        let img = TestTree::new().file_of("f", u64::MAX).file_of("g", 1 << 62);
+        let img = TestTree::new()
+            .file_of("f", u64::MAX)
+            .file_of("g", MAX_SIZE)
+            .file_of("h", MAX_SIZE + 1);
         let ((), said) = drive(&img, |d| {
-            assert_eq!(names(d, "\\", 4096).0, ["g"]);
+            let all = ["f", "g", "h"].map(String::from).to_vec();
+            assert_eq!(names(d, "\\", 4096), (all, Ok(())));
+            for path in ["\\f", "\\h"] {
+                assert_eq!(d.open(&wide(path)), Err(Status::IO_ERROR), "{path}");
+            }
             let g = opened(d, "\\g");
-            assert_eq!(d.info(g).unwrap().file_size, 1 << 62);
+            let info = d.info(g).unwrap();
+            assert_eq!((info.file_size, info.allocation_size), (MAX_SIZE, MAX_SIZE));
+            assert!(i64::try_from(info.allocation_size).is_ok());
         });
         assert!(said.contains("/f: damaged: a size of 18446744073709551615 bytes"));
+        assert!(said.contains("/h: damaged: a size of 9223372036854771713 bytes"));
+    }
+
+    #[test]
+    fn a_damaged_entry_is_listed_and_cannot_be_opened() {
+        let img = TestTree::new()
+            .file("a", b"1")
+            .no_inode("gone")
+            .file("kind", b"1")
+            .listed_as("kind", Kind::Dir)
+            .file("z", b"1");
+        let ((), said) = drive(&img, |d| {
+            let root = opened(d, "\\");
+            let page = d.list(root, None, 4096).unwrap();
+            let shown = page
+                .entries
+                .iter()
+                .map(|e| (e.name.len(), e.info.attributes));
+            assert_eq!(
+                shown.collect::<Vec<_>>(),
+                [
+                    (1, ATTRIBUTE_NORMAL),
+                    (4, ATTRIBUTE_NORMAL),
+                    (4, ATTRIBUTE_DIRECTORY),
+                    (1, ATTRIBUTE_NORMAL)
+                ]
+            );
+            for path in ["\\gone", "\\kind", "\\kind\\x"] {
+                assert_eq!(d.attributes(&wide(path)), Err(Status::IO_ERROR), "{path}");
+                assert_eq!(d.open(&wide(path)), Err(Status::IO_ERROR), "{path}");
+            }
+            assert_eq!(d.left_out(), 0);
+        });
+        assert_eq!(said.matches("bcw: not read: ").count(), 2, "{said}");
+    }
+
+    #[test]
+    fn what_nobody_had_looked_at_is_said_when_a_directory_is_read_again() {
+        let img = TestTree::new()
+            .dir("d")
+            .file("d/a", b"1")
+            .file("d/a:b", b"1")
+            .symlink("d/link", "a")
+            .symlink("d/other", "a")
+            .no_inode("d/gone")
+            .dir("e")
+            .file("e/f", b"1");
+        let ((), said) = drive(&img, |d| {
+            d.folders = Folders::of(1);
+            // in turn, so that each drives out the other
+            for path in ["\\d\\a", "\\e\\f", "\\d\\link", "\\e\\f", "\\d\\link"] {
+                let _ = d.attributes(&wide(path));
+            }
+            assert_eq!(d.left_out(), 2);
+            for _ in 0..2 {
+                assert_eq!(names(d, "\\d", 4096).0, [".", "..", "a", "gone"]);
+                assert_eq!(names(d, "\\e", 4096).0, [".", "..", "f"]);
+            }
+            assert_eq!(d.left_out(), 3);
+        });
+        assert_eq!(said.lines().count(), 4, "{said}");
+    }
+
+    #[test]
+    fn two_paths_have_one_index_number_only_if_they_are_one_file() {
+        // the subvolume has the inode numbers of the main one, as a snapshot does
+        let img = TestTree::new()
+            .file("f", b"1")
+            .hard_link("g", "f")
+            .dir("s")
+            .subvolume("s")
+            .hard_link("s/f", "f")
+            .hard_link("s/g", "f");
+        let (numbers, _) = drive(&img, |d| {
+            ["\\f", "\\g", "\\s\\f", "\\s\\g", "\\s"]
+                .map(|path| d.open(&wide(path)).unwrap().1.index_number)
+        });
+        let [f, g, sf, sg, s] = numbers;
+        assert_eq!((f, sf), (g, sg));
+        assert_eq!(HashSet::from([f, sf, s]).len(), 3, "{numbers:?}");
+        assert!(!numbers.contains(&0));
     }
 
     #[test]

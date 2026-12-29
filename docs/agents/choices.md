@@ -413,3 +413,5 @@ Entry shape:
 - 2026-12-29, session mount: WinFsp's threads never touch the engine: one thread has it and answers one question at a time over a channel. Reason: the engine's threads must be registered with its RCU, WinFsp's are not ours; and a pipe to a second process can take the channel's place.
 - 2026-12-29, session mount: a read of damaged data gives Windows' disk error (`STATUS_IO_DEVICE_ERROR`), as Linux gives EIO; a folder of which a part cannot be read shows its other entries, then the error.
 - 2026-12-29, session mount: Windows may keep what it has read of the drive in its cache for as long as the drive is there. Reason: an image opened read-only does not change.
+- 2026-12-29, session mount: an entry of the drive that is damaged (no inode, two kinds, a size that cannot be) is listed with the kind its folder gives it, size 0 and no times, and opening it is a disk error.
+  Reason: left out, a copy of the folder would end well without it; ending the list with an error would hide the good entries after it. On Linux `ls` shows such a name too.

@@ -13,6 +13,8 @@ mod drive;
 mod ending;
 pub mod engine;
 mod export;
+#[cfg(any(windows, test))]
+mod folders;
 mod journal;
 mod judge;
 mod left;
