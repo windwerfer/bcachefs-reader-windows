@@ -174,8 +174,9 @@ enum Failed {
     LeftOut,
     /// There is no room for it in the output limit: why.
     TooLarge(String),
-    /// It is whole, but under the name of a part, this one.
-    Unnamed(io::Error, PathBuf),
+    /// It is whole, but under the name of a part, this one; and why nobody can tell
+    /// whether it is right, if that is so.
+    Unnamed(io::Error, PathBuf, Option<String>),
 }
 
 struct Export<'a> {
@@ -232,10 +233,14 @@ impl<'a> Export<'a> {
                     report.bad_file(&path, verdict, kept.is_some(), why);
                     Ok(())
                 }
-                Err(Failed::Unnamed(why, part)) => {
+                Err(Failed::Unnamed(why, part, unchecked)) => {
                     self.renamed.made(&mut self.names, &e.path, Some(&part));
+                    let path = below(self.judge.at, &e.path);
+                    if let Some(why) = unchecked {
+                        report.unchecked(&path, why);
+                    }
                     report.unwritten(
-                        &below(self.judge.at, &e.path),
+                        &path,
                         format_args!(
                             "all of it is in {}, which could not be renamed: {why}",
                             host_shown(&part)
@@ -299,10 +304,7 @@ impl<'a> Export<'a> {
             self.judge.suspect(e, &mut lost);
             match lost.is_bad() {
                 false if !self.how.good() => return Err(Failed::LeftOut),
-                false => {
-                    self.good(e, &to, &data, report)?;
-                    return Ok(lost.unchecked());
-                }
+                false => return self.good(e, &to, &data, lost.unchecked(), report),
                 true if !self.how.rescue => return Err(bad(&lost, |why| why)),
                 true => {}
             }
@@ -418,8 +420,9 @@ impl<'a> Export<'a> {
         e: &Entry,
         to: &Path,
         data: &[u8],
+        unchecked: Option<String>,
         report: &mut Report<'_>,
-    ) -> std::result::Result<(), Failed> {
+    ) -> std::result::Result<Option<String>, Failed> {
         let mut to = to.to_path_buf();
         let (at, out) = match self.part_file(e, &to) {
             Some((place, out)) => (place.path, out),
@@ -434,13 +437,15 @@ impl<'a> Export<'a> {
         self.set_time(e, &f, &to, report);
         drop(f);
         if at == to {
-            return Ok(());
+            return Ok(unchecked);
         }
-        let done = self.unless_taken(&e.path, Some(&at), &mut to, |to| named(&at, to));
-        done.map_err(|why| match why.kind() {
-            io::ErrorKind::AlreadyExists => Failed::Host(removed(&at, why)),
-            _ => Failed::Unnamed(why, at),
-        })
+        match self.unless_taken(&e.path, Some(&at), &mut to, |to| named(&at, to)) {
+            Ok(()) => Ok(unchecked),
+            Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {
+                Err(Failed::Host(removed(&at, why)))
+            }
+            Err(why) => Err(Failed::Unnamed(why, at, unchecked)),
+        }
     }
 
     /// The file @e to @out, the new file at @at, which gets the name @to if
@@ -489,7 +494,7 @@ impl<'a> Export<'a> {
         self.set_time(e, &f, to, report);
         drop(f);
         self.unless_taken(&e.path, Some(at), &mut to.to_path_buf(), |to| named(at, to))
-            .map_err(|why| Failed::Unnamed(why, at.clone()))?;
+            .map_err(|why| Failed::Unnamed(why, at.clone(), lost.unchecked()))?;
         Ok(lost.unchecked())
     }
 
@@ -1436,6 +1441,31 @@ mod tests {
                 "  (list: bcw-skipped.txt)"
             ]
         );
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_checked_is_so_too_under_the_name_of_a_part() {
+        const INDEX: &str = "the index that leads to it is damaged (inodes)";
+        for size in [7, 2 * PIECE] {
+            let to = Scratch::new("unnamed");
+            let img = TestTree::new().file("f", &data(size)).unverified("f");
+            // no name can be given to a part that is gone
+            let gone = |path: &Path| {
+                let out = create(path)?;
+                if path.ends_with("f.incomplete") {
+                    std::fs::rename(path, path.with_extension("moved"))?;
+                }
+                Ok(out)
+            };
+            let (code, said) = exported_by(&gone, &img, &to);
+            assert_eq!(code, 3, "{said}");
+            assert!(said.starts_with("bcw: not written: /f: all of it is in "));
+            assert!(said.contains(". 1 file was copied that could not be checked."));
+            let list = list(&to);
+            assert!(list[0].starts_with("not written: /f: all of it is in "));
+            let unchecked = [UNCHECKED.into(), format!("not verified: /f: {INDEX}")];
+            assert_eq!(list[1..], unchecked);
+        }
     }
 
     #[test]

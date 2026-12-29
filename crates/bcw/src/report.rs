@@ -212,7 +212,8 @@ impl<'a> Report<'a> {
     }
 
     /// The file @path of the image is given, but nobody can tell whether it is right. One
-    /// broken place in the index can stand for any number of them: only the list names them.
+    /// broken place in the index can stand for any number of them: only the list names them,
+    /// or if it cannot be written, name_unchecked().
     pub fn unchecked(&mut self, path: &str, why: String) {
         self.unverified += 1;
         if let Some(kept) = &mut self.kept {
@@ -327,7 +328,7 @@ impl<'a> Report<'a> {
         stopped: Option<String>,
         write_list: impl FnOnce(&str) -> Result<String>,
     ) {
-        let kept = self.kept.take().unwrap_or_default();
+        let mut kept = self.kept.take().unwrap_or_default();
         let list = (kept.any_lost()).then(|| {
             let stop = stopped.as_ref().map(|path| {
                 format!("The export stopped at {path}: what comes after it is not listed.")
@@ -338,6 +339,9 @@ impl<'a> Report<'a> {
             ))
             .map_err(|e| e.msg)
         });
+        if let Some(Err(_)) = list {
+            self.name_unchecked(&mut kept);
+        }
         self.ending = Some(Ending {
             list,
             stopped: stopped.map(shorten),
@@ -363,13 +367,29 @@ impl<'a> Report<'a> {
         part: Option<String>,
         write_list: impl FnOnce(&str) -> Option<std::result::Result<String, String>>,
     ) {
-        let kept = self.kept.take().unwrap_or_default();
+        let mut kept = self.kept.take().unwrap_or_default();
+        let list = write_list(&kept.text(None, "These files could not be checked:"))
+            .filter(|l| l.is_err() || kept.any());
+        if let Some(Err(_)) = list {
+            self.name_unchecked(&mut kept);
+        }
         self.ending = Some(Ending {
-            list: write_list(&kept.text(None, "These files could not be checked:"))
-                .filter(|l| l.is_err() || kept.any()),
+            list,
             part,
             ..self.numbers(good)
         });
+    }
+
+    /// The first files of @kept that could not be checked, on stderr: there is no list to
+    /// name them.
+    fn name_unchecked(&mut self, kept: &mut Kept) {
+        let unchecked = std::mem::take(&mut kept.groups[UNVERIFIED]);
+        for (nth, e) in (1..).zip(unchecked.entries) {
+            self.name(e.what, nth, &e.path, e.why, UNVERIFIED);
+            if nth > MAX_NAMED {
+                break;
+            }
+        }
     }
 
     /// An ending with all that was counted.
@@ -653,6 +673,35 @@ mod tests {
         });
         assert!(text.starts_with("not read: /lost"));
         assert!(text.len() <= MAX_KEPT + 200);
+    }
+
+    #[test]
+    fn without_a_list_the_first_files_that_could_not_be_checked_are_named_on_stderr() {
+        let said = |files: u64, check: bool| {
+            let mut err = Vec::new();
+            let mut report = Report::new(&mut err);
+            report.keep();
+            (0..files).for_each(|n| report.unchecked(&format!("/{n}"), "inodes".into()));
+            match check {
+                true => report.checked(GOOD, None, |_| Some(Err("full".into()))),
+                false => report.ended(GOOD, false, None, |_| {
+                    Err(Error::new(Class::HostIo, "full"))
+                }),
+            }
+            report.end(Ok(()), None, false).unwrap_err();
+            String::from_utf8(err).unwrap()
+        };
+        for check in [false, true] {
+            assert_eq!(
+                said(2, check),
+                "bcw: not verified: /0: inodes\nbcw: not verified: /1: inodes\n"
+            );
+            let many = said(150, check);
+            assert_eq!(many.lines().count(), 101);
+            assert!(
+                many.ends_with("/99: inodes\nbcw: not verified: more, only counted from here on\n")
+            );
+        }
     }
 
     #[test]
