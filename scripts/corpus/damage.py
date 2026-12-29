@@ -21,9 +21,11 @@ CSUM, MAGIC, SEQ, FLAGS, U64S, LAST_SEQ, START = 0, 16, 24, 36, 40, 48, 56
 NO_FLUSH = 1 << 5
 SET_U64S, SET_KEYS = 22, 24  # in a set of keys: how long they are; the first one, which starts with its size
 SECTORS_DIRTY = 1 << 6  # an inode's flag: its count of sectors is not to be believed
-EXTENTS, INODES, DIRENTS, DT_REG = 0, 1, 2, 8  # btrees; a dirent's type, which its inode number is before and its name after
+EXTENTS, INODES, DIRENTS, XATTRS, DT_REG = 0, 1, 2, 3, 8  # btrees; a dirent's type, which its inode number is before and its name after
 UNSEEN = (10, 11, 12, 13, 20)  # btrees for writing only: lru, freespace, need_discard, backpointers, accounting
 KEY_TYPE, KEY_OFFSET, KEY_VALUE, DIRENT = 2, 24, 40, 10  # in an unpacked key; the type of a dirent's
+UNPACKED, MOST_SECTORS = 1, 2**32 - 1  # a key's format; the most that an extent can have
+ERROR, REFLINK_P, INLINE = 2, 15, 17  # types of an extent
 PTR_GENERATION = 7  # in a pointer to data: of which use of the bucket it is
 PTR_WRITTEN = 16  # in a pointer to a node: how many of its sectors are
 MIN_KEY, MAX_KEY = 32, 52  # of a node: snapshot, offset and inode number, 4, 8 and 8 bytes
@@ -107,6 +109,27 @@ def change_inodes(image, sectors, size, flags=0, new_sectors=None, new_size=None
                 found = image.find(old, found + 16, end)
             struct.pack_into("<I", image, csum, crc32c(image[csum + 16:end]))
     return changed
+
+
+def claim_extents(image, inode, snapshot, kind, value=b""):
+    """The last leaf of extents, which must begin within the file @inode, made one that holds nothing but extents of it of
+    type @kind with @value, one after the other, each of the most sectors that a key can have, 2 TiB; how many."""
+    node = max((struct.unpack_from("<QQ", image, n + MIN_KEY + 4)[::-1], n) for n in nodes(image, EXTENTS)
+               if not struct.unpack_from("<Q", image, n + 24)[0] >> 4 & 0xf)[1]
+    offset, first = struct.unpack_from("<QQ", image, node + MIN_KEY + 4)
+    sets = [(at, *key_checksum(image, node, at)) for at in key_sets(image, node)]
+    if first != inode or not all(right for *_, right in sets):
+        raise ValueError("node at %d: begins with inode %d, want %d; or a checksum is wrong" % (node, first, inode))
+    u64s = (KEY_VALUE + len(value)) // 8
+    for at, csum, end, _ in sets:
+        keys = (end - at - SET_KEYS) // 8 // u64s if at == sets[0][0] else 0  # it is the longest
+        for n in range(keys):
+            offset += MOST_SECTORS
+            key = struct.pack("<BBB13xIIQQ", u64s, UNPACKED, kind, MOST_SECTORS, snapshot, offset, inode) + value
+            image[at + SET_KEYS + 8 * u64s * n:at + SET_KEYS + 8 * u64s * (n + 1)] = key
+        struct.pack_into("<H", image, at + SET_U64S, keys * u64s)
+        struct.pack_into("<I", image, csum, crc32c(image[csum + 16:at + SET_KEYS + 8 * keys * u64s]))
+    return (sets[0][2] - sets[0][0] - SET_KEYS) // 8 // u64s
 
 
 def break_dirent(image, name):
@@ -241,6 +264,16 @@ def drop_root(image, number):
         for i in roots:
             image[i + 4] = LOG
         return len(roots)
+    return change_fields(image, FIELD_CLEAN, change)
+
+
+def break_clean_item(image):
+    """The root of the btree of xattrs in the clean field said to be keys, which it is not: the open drops it and
+    says so by nothing but that it repaired something; in how many places."""
+    def change(at, end):
+        i = next(i for i, btree, _, kind in items(image, at + CLEAN_START, end) if (btree, kind) == (XATTRS, ROOT))
+        image[i + 4] = KEYS
+        return 1
     return change_fields(image, FIELD_CLEAN, change)
 
 

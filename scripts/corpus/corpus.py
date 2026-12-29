@@ -1686,6 +1686,7 @@ def check_astray(t, img, p, scratch):
 
 
 # Sizes that an inode may claim, in bytes: one that every target takes, and the largest there is, which none does
+ROOT_FILE = 2**31 + 2  # the inode number of the first file of format_own()
 SPARSE, NO_SIZE = 256 << 20, (1 << 64) - 1
 
 
@@ -1708,7 +1709,7 @@ def check_sizes(t, img, p, scratch):
     text = p.native(["cat", IMGS, BIG.decode()], [img]).stdout
     sectors, copy, good = (len(text) + 511) // 512, os.path.join(scratch, "sizes.img"), True
     rest, cat = {f: s for f, s in without_lists(base).items() if f != BIG}, ["cat", IMGS, BIG.decode()]
-    part, no_room = {BIG + b".incomplete": zeroes_after(text, SPARSE)}, b" bytes may be wrong too, and has no room in the target "
+    part, no_room = {BIG + b".incomplete": zeroes_after(text, SPARSE)}, b" bytes may be wrong too, and has no room in the target"
     for size, more, args, code, want, said in (
             (SPARSE, 0, EXPORT, 0, {**rest, BIG: zeroes_after(text, SPARSE)}, b"Export finished. "),
             (SPARSE, 8, RESCUE, Exit.READ, {**rest, **part}, b""),
@@ -1748,7 +1749,7 @@ def check_unreadable_index(t, p, scratch):
         for (who, out), a in zip((("bcw.exe", ".wine.out"), ("native", ".native.out")), run_both(RESCUE, [copy], copy, p)):
             right = named(a, b"large") and a.files.get(b"small") == sha(own_data("small"))
             if size == NO_SIZE:
-                right &= part not in a.files and b" has no room in the target " in a.stderr
+                right &= part not in a.files and b" has no room in the target" in a.stderr
             elif right and part in a.files:
                 with open(os.path.join(long_path(copy + out), part.decode()), "rb") as f:
                     saved = f.read()
@@ -1762,6 +1763,55 @@ def check_unreadable_index(t, p, scratch):
                             "unreadable index: %d bytes: %s: exit %d, want %d; the files %s; %d inodes, %d nodes changed: %s"
                             % (size, who, a.returncode, Exit.READ, "right" if right else "wrong", changed, broken, a.stderr[-300:]))
     print("%-14s %s" % ("part-of-index", ok(good)))
+    return good
+
+
+LONG = {"errors": (damage.ERROR, b""), "inline data without data": (damage.INLINE, b""),
+        "shared data that is not there": (damage.REFLINK_P, struct.pack("<QII", 1 << 40, 0, 0))}
+
+
+def check_long_extents(t, p, scratch):
+    """A filesystem with a file whose hundreds of extents claim 2 TiB each and have no data, of a kind of LONG: a rescue and a
+    check take a time that has to do with how many they are, and not with what they claim."""
+    img, = format_own(p.oracle, scratch, ["--encoded_extent_max=4k"], ["index.img"], ("large", "small"))
+    with open(img, "rb") as f:
+        whole = f.read()
+    size, copy, good = len(own_data("large")), os.path.join(scratch, "long.img"), True
+    for what, (kind, value) in LONG.items():
+        data = bytearray(whole)
+        changed = damage.change_inodes(data, size // 512, size, new_size=NO_SIZE)
+        claimed = damage.claim_extents(data, ROOT_FILE, 2**32 - 1, kind, value)
+        with open(copy, "wb") as f:
+            f.write(data)
+        for args in (RESCUE, CHECK):
+            for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+                good &= t.check(changed > 0 and claimed > 100 and a.returncode == Exit.READ and named(a, b"large")
+                                and (args == CHECK or b" has no room in the target" in a.stderr),
+                                "long extents: %s: %s: %s: exit %d, want %d; %d inodes, %d extents changed: %s"
+                                % (what, asked(args), who, a.returncode, Exit.READ, changed, claimed, a.stderr[-300:]))
+    print("%-14s %s" % ("long-extents", ok(good)))
+    return good
+
+
+def check_old_mark(t, img, p, scratch):
+    """Copies of the image @img, shut down, with something that the open has to repair: that is damage of today, whether the
+    superblock says of a btree that it lost data earlier or not."""
+    with open(img, "rb") as f:
+        whole = f.read()
+    good, copy = True, os.path.join(scratch, "old-mark.img")
+    for marks in ((), (damage.EXTENTS,), (damage.INODES,)):
+        data = bytearray(whole)
+        changed = damage.break_clean_item(data)
+        for number in marks:
+            damage.mark_lost(data, number)
+        with open(copy, "wb") as f:
+            f.write(data)
+        for who, a in zip(("bcw.exe", "native"), run_both(CHECK, [copy], copy, p)):
+            marked = re.search(MARKED_LINE, a.stderr) is not None
+            good &= t.check(changed > 0 and a.returncode == Exit.READ and marked == bool(marks) and index_damaged(a),
+                            "old mark: %s: %s: exit %d, want %d; %d copies changed: %s"
+                            % (marks, who, a.returncode, Exit.READ, changed, a.stderr[-300:]))
+    print("%-14s %s" % ("old-mark", ok(good)))
     return good
 
 
@@ -2290,7 +2340,7 @@ def check_losses(t, built, p, work, fixture=None):
         return lambda t, img, p, scratch: check(t, p, scratch)
     checks = [(DAMAGED_BASE, check_lost), (DAMAGED_BASE, check_rescue), (DAMAGED_BASE, check_unreached),
               *((row, functools.partial(check_parts, row=row)) for row in PARTS),
-              ("v1.40-plain", check_counts), ("v1.40-plain", check_astray), ("v1.40-plain", check_sizes), ("v1.40-plain", own(check_unreadable_index)), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
+              ("v1.40-plain", check_counts), ("v1.40-plain", check_astray), ("v1.40-plain", check_sizes), ("v1.40-plain", own(check_unreadable_index)), ("v1.40-plain", own(check_long_extents)), ("v1.40-plain", check_old_mark), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
               ("unclean", check_journal),
               ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("v1.40-plain", own(check_links)),
               ("multi-2dev", own(check_one_disk)),

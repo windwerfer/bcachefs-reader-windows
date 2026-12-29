@@ -208,6 +208,34 @@ class Btrees(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a right crc32c"):
             damage.point_astray(image, extent)
 
+    def test_a_leaf_gets_extents_that_claim_all_they_can(self):
+        image, node = bytearray(64 << 10), 8192
+        struct.pack_into("<Q", image, 4096 + 40, UUID)
+        struct.pack_into("<QQ", image, node + 16, UUID ^ damage.BTREE_NODE_MAGIC, damage.EXTENTS)
+        struct.pack_into("<IQQ", image, node + damage.MIN_KEY, 1, 800, 7)
+        for at, csum, u64s in ((node + 136, node, 17), (node + 512 + 16, node + 512, 6)):
+            struct.pack_into("<QQIHH", image, at, 0xabcd, 0, superblock.CSUM_CRC32C_NONZERO, 0, u64s)
+            struct.pack_into("<I", image, csum, superblock.crc32c(image[csum + 16:at + damage.SET_KEYS + 8 * u64s]))
+        with self.assertRaisesRegex(ValueError, "begins with inode 7, want 8"):
+            damage.claim_extents(image, 8, 5, damage.ERROR)
+        self.assertEqual(damage.claim_extents(image, 7, 5, damage.REFLINK_P, bytes(8)), 2)
+        self.assertEqual(list(damage.key_sets(image, node)), [node + 136])
+        self.assertTrue(damage.key_checksum(image, node, node + 136)[2])
+        most = damage.MOST_SECTORS
+        for n in (1, 2):
+            key = node + 136 + damage.SET_KEYS + 48 * (n - 1)
+            self.assertEqual(struct.unpack_from("<BBB13xIIQQ", image, key), (6, 1, 15, most, 5, 800 + n * most, 7))
+
+    def test_an_item_of_the_clean_field_is_broken(self):
+        image = superblock_image()
+        at = image.index(struct.pack("<II", 1 + 2 + 3 * len(item(ROOT, 1)) // 8, damage.FIELD_CLEAN))
+        with self.assertRaises(StopIteration):
+            damage.break_clean_item(image)
+        image[at + damage.CLEAN_START + 2] = damage.XATTRS
+        image[32768 - 4096 + at + damage.CLEAN_START + 2] = damage.XATTRS
+        self.assertEqual(damage.break_clean_item(image), 2)
+        self.assertEqual([k for *_, k in damage.items(image, at + damage.CLEAN_START, at + 100)][0], KEYS)
+
     def test_a_dirent_s_inode_number_is_changed(self):
         before = btree_image()
         for at in (1000, 8192 + 600):  # in no node, and in one of the dirents; then a longer name, and a directory

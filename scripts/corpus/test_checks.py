@@ -465,6 +465,8 @@ class CmdCheck(unittest.TestCase):
                     mock.patch.object(corpus, "check_astray", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_sizes", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unreadable_index", lambda *a: True), \
+                    mock.patch.object(corpus, "check_long_extents", lambda *a: True), \
+                    mock.patch.object(corpus, "check_old_mark", lambda *a: True), \
                     mock.patch.object(corpus, "check_unfinished", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_repaired", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unchecked", lambda *a: True), \
@@ -1284,6 +1286,40 @@ class UnreadableIndex(unittest.TestCase):
                             ({"saved": lambda text: bytes(4096) + text[:-4096]}, 1), ({"saved": lambda text: bytes(len(text))}, 1),
                             ({"big": True}, 1), ({"code": 0}, 2), ({"broken": 0}, 4), ({"small": "0"}, 2)):
             self.assertEqual(self.check(**flaw), wrong, flaw)
+
+
+class OfToday(unittest.TestCase):
+    """The filesystem whose extents claim more than they have, and the marked image that the open repairs."""
+    def failures(self, check, number, **flaw):
+        def format_own(oracle, scratch, options, images, names=()):
+            open(os.path.join(scratch, images[0]), "wb").close()
+            return [os.path.join(scratch, images[0])]
+
+        def bcw(**flaw):
+            def read(args, imgs, key=b"", timeout=600, **places):
+                with open(imgs[0], "rb") as f:
+                    marked = b"m" in f.read()
+                err = not_read(b"large") + b"bytes may be wrong too, and has no room in the target\n" + damaged_line()
+                if marked:
+                    err += b"bcw: This disk is marked as having lost data earlier.\n"
+                return dataclasses.replace(answer(6, err=err), **flaw)
+            return read
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(corpus, "format_own", format_own), \
+                mock.patch.multiple(corpus.damage, change_inodes=lambda *a, **kw: 1, claim_extents=lambda *a: number,
+                                    break_clean_item=lambda *a: number, mark_lost=lambda data, n: data.extend(b"m")):
+            image = [] if check is corpus.check_long_extents else format_own(None, d, [], ["a.img"])
+            good = check(t, *image, corpus.Programs(None, bcw(), bcw(**flaw), False), d)
+        self.assertEqual(good, not t.failures)
+        return len(t.failures), t.checks
+
+    def test_a_flaw_of_bcw_exe_is_found(self):
+        for check, checks in ((corpus.check_long_extents, 12), (corpus.check_old_mark, 6)):
+            self.assertEqual(self.failures(check, 500), (0, checks))
+            for flaw in ({"returncode": 0}, {"stderr": b""}):
+                self.assertEqual(self.failures(check, 500, **flaw), (checks // 2, checks), flaw)
+            self.assertEqual(self.failures(check, 0), (checks, checks), "nothing was changed")
 
 
 class Unreached(unittest.TestCase):
