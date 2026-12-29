@@ -1,6 +1,6 @@
 # Windows semantics contract
 
-> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-20 · **Change:** minor (subvolumes and snapshots; decision 2026-12-20) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft, owner review needed before freezing
+> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-29 · **Change:** minor (names: lookalikes for forbidden characters, decision 2026-12-29; before that: subvolumes and snapshots; decision 2026-12-20) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft, owner review needed before freezing
 
 How a bcachefs file tree is presented to Windows. It applies to the image reader's export and to the
 WinFsp mount (phase 2); the engine underneath never changes. This is the part of the project most
@@ -27,8 +27,9 @@ Draft mapping (to be settled with the owner):
 | Case | Treatment |
 |---|---|
 | Valid UTF-8, no forbidden character | unchanged |
-| Forbidden character, control character | replaced by `U+F0xx` private-use codepoints (the SFM convention used by SMB and several tools), reversible |
-| Trailing dot or space | last character mapped the same way |
+| Forbidden character, control character | a lookalike, the same in `export` and in the drive ([decision](../agents/decisions.md) 2026-12-29): the fullwidth form for `: ? * < > \| " \` (U+FF1A, U+FF1F, U+FF0A, U+FF1C, U+FF1E, U+FF5C, U+FF02, U+FF3C), the control picture U+2401 to U+241F for 0x01 to 0x1F; 0x7F stays, as Windows allows it |
+| Trailing dot or space | the last one becomes U+FF0E or U+2420, in both |
+| A name that already has a lookalike | unchanged; if two names become equal, the changed one gets a number, and `bcw-renamed.txt` of an export has the originals |
 | Reserved device name | prefix with a private-use marker, reversible |
 | Invalid UTF-8 byte | `U+F7xx` private-use codepoint per byte (reversible; no replacement characters) |
 | Longer than 255 UTF-16 units, or path over the limit | long-path prefix (`\\?\`) for the reader; mount reports the limit |
@@ -70,3 +71,4 @@ written reason. Until those images exist, MNT-2 and MNT-5 stay `missing` in the 
 | 2026-12-06 | minor | Export: holes written sparse where the host can, an output limit with exit 8 (decision 2026-12-06) |
 | 2026-12-18 | minor | Target: the pin is 66f0d49 (2026-12-15); the format range is unchanged (decision 2026-12-18) |
 | 2026-12-20 | minor | Subvolumes and snapshots: a directory at its dirent; a snapshot hides its source's nested subvolumes (decision 2026-12-20) |
+| 2026-12-29 | minor | Forbidden and control characters, a trailing dot or space: lookalikes instead of private-use codepoints, for `export` and the drive (decision 2026-12-29). Find and replace turns them back, but for a name that had a lookalike before |

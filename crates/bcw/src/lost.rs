@@ -3,7 +3,7 @@
 
 use crate::doubt::{Evidence, Verdict};
 use bcw_core::error::Error;
-use bcw_core::winname::split_to_fit;
+use bcw_core::winname::{HOST_WIDTH, Width, split_to_fit};
 
 /// What there is against a file.
 #[derive(Default)]
@@ -98,16 +98,11 @@ impl Lost {
 /// The name of what is saved of a damaged file called @name; the @n-th to be tried. One
 /// that would be too long for this host is shortened before its ending.
 pub fn part_name(name: &str, n: u32) -> String {
-    let width: fn(char) -> usize = if cfg!(windows) {
-        char::len_utf16
-    } else {
-        char::len_utf8
-    };
-    name_within(name, n, width)
+    name_within(name, n, HOST_WIDTH)
 }
 
 /// part_name() on a host where a character takes @width of MAX_NAME.
-fn name_within(name: &str, n: u32, width: fn(char) -> usize) -> String {
+fn name_within(name: &str, n: u32, width: Width) -> String {
     let add = match n {
         1 => ".incomplete".to_owned(),
         _ => format!(".incomplete-{n}"),
@@ -179,7 +174,7 @@ mod tests {
             let name = format!("a{}.jpg", c.to_string().repeat(count));
             let cut = |n: usize| format!("a{}.jpg.incomplete", c.to_string().repeat(n));
             for (width, want) in [
-                (char::len_utf8 as fn(char) -> usize, by_bytes),
+                (char::len_utf8 as Width, by_bytes),
                 (char::len_utf16, by_units),
             ] {
                 assert_eq!(name_within(&name, 1, width), cut(want));

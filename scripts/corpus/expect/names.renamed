@@ -1,18 +1,18 @@
-n/_ctrl: was \x01ctrl
+n/␁ctrl: was \x01ctrl
 n/CON_: was CON
 n/Readme (2): was Readme
-n/back_slash: was back\\slash
+n/back＼slash: was back\\slash
 n/bad-utf8-__: was bad-utf8-\xff\xfe
-n/colon_name: was colon:name
+n/colon：name: was colon:name
 n/com1_: was com1
-n/lt_gt_: was lt<gt>
-n/nl_name: was nl\x0aname
+n/lt＜gt＞: was lt<gt>
+n/nl␊name: was nl\x0aname
 n/nul_.txt: was nul.txt
-n/pipe_: was pipe|
-n/question_: was question?
-n/quote_: was quote"
-n/star_: was star*
-n/tab_name: was tab\x09name
-n/trailing_: was trailing 
-n/trailing_ (2): was trailing.
+n/pipe｜: was pipe|
+n/question？: was question?
+n/quote＂: was quote"
+n/star＊: was star*
+n/tab␉name: was tab\x09name
+n/trailing␠: was trailing 
+n/trailing．: was trailing.
 n/trunc-__: was trunc-\xe2\x82

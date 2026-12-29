@@ -49,13 +49,15 @@ read. The exit code stays 6.
 A file that reads well is copied under its own name also if the part of the disk's
 index that leads to it is damaged, so that nobody can tell whether it is right:
 probably it is. How many there are is said at the end, the list names them in a part
-of its own, and the exit code is 6. bcw repairs nothing: copy a dying disk with ddrescue first, then
-give bcw the copy.
+of its own, and the exit code is 6.
+bcw repairs nothing: copy a dying disk with ddrescue first, then give bcw the copy.
 A file that export was writing when it was killed is NAME.incomplete too.
 
 Export changes a name that Windows cannot hold, on every system alike: each such
-character or byte becomes _ (12:30.png is 12_30.png), as does a dot or space at the
-end; aux.c is aux_.c; what is longer than 255 characters is cut before its ending.
+character becomes one that looks almost the same, always the same one, so that find and
+replace can turn it back: 12:30.png is 12\u{ff1a}30.png, with the wide form of the colon. So
+does a dot or space at the end; a byte that is no character becomes _; aux.c is aux_.c;
+what is longer than 255 characters (outside Windows: bytes) is cut before its ending.
 Of names that count as equal all but one get a number: a_b (2).txt. Equal are names that
 differ only in case (Readme and README), or in letters that are nearly the same, as the
 two forms of the small sigma; so a name that this Windows could hold too can be changed.
@@ -70,8 +72,8 @@ check tells what export would skip and copies nothing: it reads each file, and t
 part of the index that leads to it, and ends with how many are whole, damaged, or
 could not be checked, and with how many names an export would change. It names the
 damaged ones as export does; --list FILE makes a new file with all that are not whole
-(empty if there are none). All subvolumes and
-snapshots are read: a file that is in several counts, and is read, once in each. One
+or could not be checked (empty if there are none). All subvolumes and snapshots are
+read: a file that is in several counts, and is read, once in each. One
 that no folder leads to is named, but cannot be read. It does not check free space,
 second copies, what no file leads to, or whether what a symlink points to is there. It
 writes nothing else, so large files do not stop it.
@@ -85,7 +87,8 @@ An image on several files is given as a list, separated as in PATH (`;` on
 Windows, `:` elsewhere). Paths inside the image are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
 or the image is damaged or a disk of it was not given (stderr says what that means for
-what was read), or bcw stopped unexpectedly, 7 a name Windows cannot hold (export --strict-names), 8 over the output limit: nothing written.
+what was read), or bcw stopped unexpectedly, 7 a name Windows cannot hold (export
+--strict-names), 8 over the output limit: nothing written.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6.";
 

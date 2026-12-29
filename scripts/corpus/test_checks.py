@@ -65,11 +65,12 @@ def checked(a, whole=None):
 
 
 # what the names of the row `names` become, by hand, beside expect/names.renamed: a mistake in one of them shows
-NEW_NAMES = {b"\x01ctrl": b"_ctrl", b"CON": b"CON_", b"Readme": b"Readme (2)", b"back\\slash": b"back_slash",
-             b"bad-utf8-\xff\xfe": b"bad-utf8-__", b"colon:name": b"colon_name", b"com1": b"com1_", b"lt<gt>": b"lt_gt_",
-             b"nl\nname": b"nl_name", b"nul.txt": b"nul_.txt", b"pipe|": b"pipe_", b"question?": b"question_", b'quote"': b"quote_",
-             b"star*": b"star_", b"tab\tname": b"tab_name", b"trailing ": b"trailing_", b"trailing.": b"trailing_ (2)",
-             b"trunc-\xe2\x82": b"trunc-__"}
+NEW_NAMES = {name: new.encode() for name, new in {
+    b"\x01ctrl": "\u2401ctrl", b"CON": "CON_", b"Readme": "Readme (2)", b"back\\slash": "back\uff3cslash",
+    b"bad-utf8-\xff\xfe": "bad-utf8-__", b"colon:name": "colon\uff1aname", b"com1": "com1_", b"lt<gt>": "lt\uff1cgt\uff1e",
+    b"nl\nname": "nl\u240aname", b"nul.txt": "nul_.txt", b"pipe|": "pipe\uff5c", b"question?": "question\uff1f",
+    b'quote"': "quote\uff02", b"star*": "star\uff0a", b"tab\tname": "tab\u2409name", b"trailing ": "trailing\u2420",
+    b"trailing.": "trailing\uff0e", b"trunc-\xe2\x82": "trunc-__"}.items()}
 
 
 def renamed(files):
@@ -315,7 +316,7 @@ class CheckImages(unittest.TestCase):
             files[b"n/README"], files[b"n/Readme (2)"] = files[b"n/Readme (2)"], files[b"n/README"]
         for what, change in (
                 ("another name", lambda files: move(files, b"n/CON_", b"n/_CON")),
-                ("a file missing", lambda files: files.pop(b"n/trailing_ (2)")),
+                ("a file missing", lambda files: files.pop("n/trailing\uff0e".encode())),
                 ("a file more", lambda files: files.__setitem__(b"n/x", "1")),
                 ("two that differ in case, swapped", swap),
                 ("another list", lambda files: files.__setitem__(corpus.RENAMED, corpus.sha(b""))),

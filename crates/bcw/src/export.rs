@@ -15,7 +15,7 @@ use crate::walk::{Entry, Tree, below, host_shown, pieces, shown};
 use crate::{advice, host, joined, within_limit};
 use bcw_core::error::Result;
 use bcw_core::listing::Kind;
-use bcw_core::winname::{folded, numbered};
+use bcw_core::winname::{HOST_WIDTH, folded, numbered};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io;
@@ -365,7 +365,7 @@ impl<'a> Export<'a> {
             return None;
         }
         for n in 2.. {
-            let new = numbered(name, n);
+            let new = numbered(name, n, HOST_WIDTH);
             let at = to.with_file_name(&new);
             if self.names.is_taken(&joined(above, &new)) {
                 continue;

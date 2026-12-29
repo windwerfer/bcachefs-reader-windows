@@ -9,7 +9,7 @@ use crate::{host, joined};
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::join;
 use bcw_core::names::escape;
-use bcw_core::winname::{self, folded};
+use bcw_core::winname::{self, HOST_WIDTH, folded};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -62,7 +62,11 @@ pub fn check<'a>(paths: impl Iterator<Item = &'a [u8]>) -> Result<()> {
 pub fn changed<'a>(paths: impl Iterator<Item = &'a [u8]>) -> HashSet<Vec<u8>> {
     let mut all = HashSet::new();
     for (dir, names) in by_folder(paths) {
-        all.extend(winname::changed(names).into_keys().map(|n| join(dir, n)));
+        all.extend(
+            winname::changed(names, HOST_WIDTH)
+                .into_keys()
+                .map(|n| join(dir, n)),
+        );
     }
     all
 }
@@ -87,7 +91,7 @@ impl Names {
         for (dir, all) in by_folder(paths) {
             let new = match strict {
                 true => HashMap::new(),
-                false => winname::changed(all.iter().copied()),
+                false => winname::changed(all.iter().copied(), HOST_WIDTH),
             };
             let to = names.of(dir).into_owned();
             let moved = to.as_bytes() != dir;
@@ -290,9 +294,9 @@ mod tests {
         );
         for (name, data) in [
             ("A_B", "A_B"),
-            ("a_b (2)", "a:b"),
-            ("a_b (3)", "a?b"),
-            ("a_b (4)", "a_b"),
+            ("a\u{ff1a}b", "a:b"),
+            ("a\u{ff1f}b", "a?b"),
+            ("a_b (2)", "a_b"),
             ("c", "c"),
         ] {
             assert_eq!(to.read(name), data.as_bytes(), "{name}");
@@ -300,7 +304,7 @@ mod tests {
         assert_eq!(to.holds().len(), 6);
         assert_eq!(
             text(&to, "bcw-renamed.txt"),
-            "a_b (2): was a:b\na_b (3): was a?b\na_b (4): was a_b\n"
+            "a\u{ff1a}b: was a:b\na\u{ff1f}b: was a?b\na_b (2): was a_b\n"
         );
     }
 
@@ -312,8 +316,8 @@ mod tests {
             .file("d:/aux.c", b"2")
             .dir("d:/e.")
             .file("d:/e./x*", b"3")
-            .file("d:/e./X_", b"4")
-            .file("d_", b"5");
+            .file("d:/e./X\u{ff0a}", b"4")
+            .file("d\u{ff1a}", b"5");
         let to = Scratch::new("renamed-folder");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 0, "{said}");
@@ -321,35 +325,41 @@ mod tests {
             to.holds(),
             [
                 "bcw-renamed.txt",
-                "d_",
-                "d_ (2)/",
-                "d_ (2)/aux_.c",
-                "d_ (2)/e_/",
-                "d_ (2)/e_/X_",
-                "d_ (2)/e_/x_ (2)",
-                "d_ (2)/plain",
+                "d\u{ff1a}",
+                "d\u{ff1a} (2)/",
+                "d\u{ff1a} (2)/aux_.c",
+                "d\u{ff1a} (2)/e\u{ff0e}/",
+                "d\u{ff1a} (2)/e\u{ff0e}/X\u{ff0a}",
+                "d\u{ff1a} (2)/e\u{ff0e}/x\u{ff0a} (2)",
+                "d\u{ff1a} (2)/plain",
             ]
         );
-        assert_eq!(to.read("d_ (2)/e_/x_ (2)"), b"3");
+        assert_eq!(to.read("d\u{ff1a} (2)/e\u{ff0e}/x\u{ff0a} (2)"), b"3");
         assert_eq!(
             text(&to, "bcw-renamed.txt"),
-            "d_ (2): was d:\nd_ (2)/aux_.c: was aux.c\nd_ (2)/e_: was e.\n\
-             d_ (2)/e_/x_ (2): was x*\n"
+            "d\u{ff1a} (2): was d:\nd\u{ff1a} (2)/aux_.c: was aux.c\nd\u{ff1a} (2)/e\u{ff0e}: was e.\n\
+             d\u{ff1a} (2)/e\u{ff0e}/x\u{ff0a} (2): was x*\n"
         );
         let to = Scratch::new("renamed-part");
         let (code, _) = exported_as(ALL, &img, &["d:", "e."], &to);
         assert_eq!(code, 0);
-        assert_eq!(to.holds(), ["X_", "bcw-renamed.txt", "x_ (2)"]);
+        assert_eq!(
+            to.holds(),
+            ["X\u{ff0a}", "bcw-renamed.txt", "x\u{ff0a} (2)"]
+        );
     }
 
     #[test]
     fn a_name_that_was_not_exported_is_made_way_for_too() {
         // so that the names are the same whatever could be read
         let to = Scratch::new("renamed-unread");
-        let img = TestTree::new().no_inode("a_").file("a:", b"1");
+        let img = TestTree::new().no_inode("a\u{ff1a}").file("a:", b"1");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["a_ (2)", "bcw-renamed.txt", "bcw-skipped.txt"]);
+        assert_eq!(
+            to.holds(),
+            ["a\u{ff1a} (2)", "bcw-renamed.txt", "bcw-skipped.txt"]
+        );
     }
 
     #[test]
@@ -357,7 +367,7 @@ mod tests {
         let whole = [7; 3 * PIECE];
         let img = TestTree::new()
             .file_cut("a:", &whole, PIECE)
-            .file("a?.incomplete", b"the image's own")
+            .file("a\u{ff1a}.incomplete", b"the image's own")
             .file("b*.txt", b"1")
             .unverified("b*.txt");
         for how in [
@@ -370,18 +380,21 @@ mod tests {
             let to = Scratch::new("renamed-parts");
             let (code, said) = exported_as(how, &img, &[], &to);
             assert_eq!(code, 6, "{said}");
-            assert_eq!(to.read("a_.incomplete-2")[..PIECE], whole[..PIECE]);
+            assert_eq!(to.read("a\u{ff1a}.incomplete-2")[..PIECE], whole[..PIECE]);
             let list = text(&to, "bcw-renamed.txt");
-            let parts = "a_.incomplete-2: was a:\n";
+            let parts = "a\u{ff1a}.incomplete-2: was a:\n";
             assert!(list.starts_with(parts), "{list}");
-            let own = [("a_.incomplete", "the image's own"), ("b_.txt", "1")];
+            let own = [
+                ("a\u{ff1a}.incomplete", "the image's own"),
+                ("b\u{ff0a}.txt", "1"),
+            ];
             for (name, data) in own {
                 match how.all {
                     true => assert_eq!(to.read(name), data.as_bytes()),
                     false => assert!(!to.0.join(name).exists()),
                 }
             }
-            assert_eq!(list.lines().count(), if how.all { 3 } else { 1 });
+            assert_eq!(list.lines().count(), if how.all { 2 } else { 1 });
         }
     }
 
@@ -398,9 +411,12 @@ mod tests {
         for (list, want) in [
             (
                 "bcw-renamed.txt",
-                "d_: was d:\nd_/bad_.incomplete: was bad*\n",
+                "d\u{ff1a}: was d:\nd\u{ff1a}/bad\u{ff0a}.incomplete: was bad*\n",
             ),
-            ("bcw-renamed-2.txt", "d_/bad_.incomplete-2: was bad*\n"),
+            (
+                "bcw-renamed-2.txt",
+                "d\u{ff1a}/bad\u{ff0a}.incomplete-2: was bad*\n",
+            ),
         ] {
             let (code, said) = exported_as(RESCUE, &img, &[], &to);
             assert_eq!(code, 6, "{said}");
@@ -431,7 +447,7 @@ mod tests {
         assert_eq!(
             text(&to, "bcw-renamed-4.txt"),
             "bcw-skipped-2 (2).txt: was bcw-skipped-2.txt\n\
-             bcw-skipped.txt_: was bcw-skipped.txt.\n"
+             bcw-skipped.txt\u{ff0e}: was bcw-skipped.txt.\n"
         );
         assert!(text(&to, "bcw-skipped-3.txt").starts_with("not read: /BCW-renamed-2.txt: "));
     }
@@ -444,7 +460,7 @@ mod tests {
         assert_eq!(code, 0, "{said}");
         assert_eq!(
             text(&to, "bcw-renamed.txt"),
-            "a_b_ was c_[2J\\xe2\\x80\\xae_: was a\\x0ab: was c\\x1b[2J\\xe2\\x80\\xae\\\\\n"
+            "a\u{240a}b\u{ff1a} was c\u{241b}[2J\\xe2\\x80\\xae\u{ff3c}: was a\\x0ab: was c\\x1b[2J\\xe2\\x80\\xae\\\\\n"
         );
     }
 
@@ -460,7 +476,7 @@ mod tests {
         let list = text(&to, "bcw-renamed.txt");
         let want = (0..MANY).map(|n| {
             let was = name(n);
-            format!("{}: was {was}\n", was.replace(':', "_"))
+            format!("{}: was {was}\n", was.replace(':', "\u{ff1a}"))
         });
         assert!(list == want.collect::<String>());
     }
@@ -486,16 +502,16 @@ mod tests {
     fn an_export_that_stopped_lists_what_it_made() {
         let to = Scratch::new("renamed-stopped");
         std::fs::create_dir(&to.0).unwrap();
-        std::fs::write(to.0.join("b_"), b"mine").unwrap();
+        std::fs::write(to.0.join("b\u{ff1a}"), b"mine").unwrap();
         let img = TestTree::new()
             .file("a:", b"1")
             .file("b:", b"2")
             .file("c:", b"3");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 3, "{said}");
-        assert_eq!(to.holds(), ["a_", "b_", "bcw-renamed.txt"]);
-        assert_eq!(to.read("b_"), b"mine");
-        assert_eq!(text(&to, "bcw-renamed.txt"), "a_: was a:\n");
+        assert_eq!(to.holds(), ["a\u{ff1a}", "bcw-renamed.txt", "b\u{ff1a}"]);
+        assert_eq!(to.read("b\u{ff1a}"), b"mine");
+        assert_eq!(text(&to, "bcw-renamed.txt"), "a\u{ff1a}: was a:\n");
     }
 
     #[test]
@@ -565,7 +581,7 @@ mod tests {
         assert!(names.is_made("d/e/F (3)"));
         assert_eq!(
             (names.of(b"d/a:"), names.of(b"dd/a")),
-            ("d/a_".into(), "dd/a".into())
+            ("d/a\u{ff1a}".into(), "dd/a".into())
         );
         assert!(names.is_renamed(b"d/e") && names.is_renamed(b"d/a:"));
         assert!(!names.is_renamed(b"d") && !names.is_renamed(b"dd/a"));
@@ -661,9 +677,15 @@ mod tests {
             assert_eq!(code, 0, "{said}");
             let one = |name: &str, data: &[u8]| (name.to_owned(), data.to_vec());
             assert_eq!(there(&to.0.join("A long folder")), [one("a", b"1")]);
-            assert_eq!(there(&to.0.join(&new)), [one("a", b"2"), one("b_", b"3")]);
+            assert_eq!(
+                there(&to.0.join(&new)),
+                [one("a", b"2"), one("b\u{ff1a}", b"3")]
+            );
             let list = std::fs::read_to_string(to.0.join("bcw-renamed.txt")).unwrap();
-            assert_eq!(list, format!("{new}: was {short}\n{new}/b_: was b:\n"));
+            assert_eq!(
+                list,
+                format!("{new}: was {short}\n{new}/b\u{ff1a}: was b:\n")
+            );
             assert!(to.0.join("z").is_file());
         }
 

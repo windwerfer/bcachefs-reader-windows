@@ -402,3 +402,6 @@ Entry shape:
 - 2026-12-29, session speak: `--rescue` alone saves damaged files only; what else there is counts as "left out that are not damaged". `--rescue --all` stays: all in one go, for an empty folder.
 - 2026-12-29, session speak: these checks changed because the behaviour was decided anew, none to let a fault pass: `untrue()` and `unexplained()` take a wrong or extra file only if the list names it as not checked, and now also compare
   the number said with the list; `lost-data` and `above-leaves` want every file of a damaged node so named instead of none there; `lost-journal`, `killed-early` and `unplugged` want no note where they wanted one with a time.
+- 2026-12-29, session speak: `_` stays where no character is lost: for each byte that is no UTF-8 (all would need a substitute of their own that looks like nothing), in the name of a device (`aux_.c`) and for an empty name.
+  A `/` or a zero byte in a damaged name becomes U+FF0F or U+2400, by the same rule as the others. The dot or space that a cut leaves at the end becomes a lookalike too.
+- 2026-12-29, session speak: a changed name is cut to what the host of the export allows, 255 UTF-16 units on Windows and 255 bytes elsewhere: a lookalike has 3 bytes, so a name of 255 bytes with a colon would else not be written on Linux.

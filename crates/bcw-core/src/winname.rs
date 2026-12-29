@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-//! Which names a Windows filesystem cannot hold, and what `export` makes of
-//! them: `_` for what is not possible, and a number where two would be equal.
-//! That cannot be reversed; the mapping of docs/contracts/windows-semantics.md,
-//! for a mount, is to be (phase 2).
+//! Which names a Windows filesystem cannot hold, and what they become: a lookalike for
+//! each character that is not possible, and a number where two would be equal
+//! (docs/contracts/windows-semantics.md).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -78,6 +77,20 @@ pub fn holds_path(path: &[u8]) -> bool {
 /// The most UTF-16 units of a name on Windows. Other hosts have as many bytes.
 pub const MAX_NAME: usize = 255;
 
+/// How much of MAX_NAME a character takes.
+pub type Width = fn(char) -> usize;
+
+/// That on this host.
+pub const HOST_WIDTH: Width = if cfg!(windows) {
+    char::len_utf16
+} else {
+    char::len_utf8
+};
+
+fn long(name: &str, width: Width) -> usize {
+    name.chars().map(width).sum()
+}
+
 /// An ending longer than this is none, if the name has to be shortened.
 const MAX_ENDING: usize = 32;
 
@@ -87,6 +100,17 @@ fn is_reserved(c: char) -> bool {
         c,
         '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\0'..='\u{1f}'
     )
+}
+
+/// What looks like @c, which no name on Windows has, or not at its end: the picture of a
+/// control character or a space, else the fullwidth form.
+fn lookalike(c: char) -> char {
+    let new = match c {
+        '\0'..=' ' => u32::from(c) + 0x2400,
+        '!'..='~' => u32::from(c) + 0xfee0,
+        _ => return c,
+    };
+    char::from_u32(new).unwrap_or('_')
 }
 
 /// Why Windows cannot hold @name, if it cannot.
@@ -146,8 +170,8 @@ fn split_ending(name: &str) -> (&str, &str) {
 /// @name in two parts for @add to come between or behind them, its ending apart. If that
 /// is too long where a character takes @width of MAX_NAME, the first part is cut between
 /// two characters; the ending stays if it is short.
-pub fn split_to_fit<'a>(name: &'a str, add: &str, width: fn(char) -> usize) -> (&'a str, &'a str) {
-    let long = |s: &str| s.chars().map(width).sum::<usize>();
+pub fn split_to_fit<'a>(name: &'a str, add: &str, width: Width) -> (&'a str, &'a str) {
+    let long = |s: &str| long(s, width);
     let (mut stem, mut ending) = split_ending(name);
     if long(name) + long(add) <= MAX_NAME {
         return (stem, ending);
@@ -164,18 +188,18 @@ pub fn split_to_fit<'a>(name: &'a str, add: &str, width: fn(char) -> usize) -> (
     (&stem[..end.map_or(stem.len(), |(at, _)| at)], ending)
 }
 
-/// @name with `_` for each character and byte that Windows cannot hold, and one more in
-/// the name of a device. It can still be too long.
+/// @name with a lookalike for each character that Windows cannot hold, `_` for each byte
+/// that is no character, and one more in the name of a device. It can still be too long.
 fn mended(name: &[u8]) -> String {
     let mut new = String::with_capacity(name.len() + 1);
     for chunk in name.utf8_chunks() {
         let valid = chunk.valid().chars();
-        new.extend(valid.map(|c| if is_reserved(c) { '_' } else { c }));
+        new.extend(valid.map(|c| if is_reserved(c) { lookalike(c) } else { c }));
         new.extend(chunk.invalid().iter().map(|_| '_'));
     }
-    if new.is_empty() || new.ends_with(['.', ' ']) {
-        new.pop();
-        new.push('_');
+    match new.pop() {
+        Some(c @ ('.' | ' ')) => new.push(lookalike(c)),
+        c => new.push(c.unwrap_or('_')),
     }
     if is_device(&new) {
         new.insert(new.find('.').unwrap_or(new.len()), '_');
@@ -184,8 +208,8 @@ fn mended(name: &[u8]) -> String {
 }
 
 /// @name, mended, with @add before its ending, and short enough.
-fn fitted(name: &str, add: &str) -> String {
-    let (stem, ending) = split_to_fit(name, add, char::len_utf16);
+fn fitted(name: &str, add: &str, width: Width) -> String {
+    let (stem, ending) = split_to_fit(name, add, width);
     let mut new = format!("{stem}{add}{ending}");
     // a cut can end at a dot or a space, or leave only spaces after a device's name
     let stem = new.find('.').unwrap_or(new.len());
@@ -197,14 +221,18 @@ fn fitted(name: &str, add: &str) -> String {
         None
     };
     if let Some(end) = bare {
-        new.replace_range(end - 1..end, "_");
+        let last = new[end - 1..].chars().next().map_or('_', lookalike);
+        new.replace_range(end - 1..end, last.encode_utf8(&mut [0; 4]));
+        if long(&new, width) > MAX_NAME {
+            return fitted(&new, "", width);
+        }
     }
     new
 }
 
 /// @name, which Windows can hold, with the number @n.
-pub fn numbered(name: &str, n: u64) -> String {
-    fitted(name, &format!(" ({n})"))
+pub fn numbered(name: &str, n: u64, width: Width) -> String {
+    fitted(name, &format!(" ({n})"), width)
 }
 
 /// The names in a directory while they are given out.
@@ -230,8 +258,8 @@ impl Given {
     }
 
     /// @name, mended; if it is taken, with the first number that makes it another one.
-    fn free(&mut self, name: &str) -> String {
-        let new = fitted(name, "");
+    fn free(&mut self, name: &str, width: Width) -> String {
+        let new = fitted(name, "", width);
         if self.take(&new) {
             return new;
         }
@@ -241,11 +269,12 @@ impl Given {
             let key = folded(&fitted(
                 name,
                 &format!(" ({})", "#".repeat(digits as usize)),
+                width,
             ));
             let mut n = self.next.get(&key).map_or(from, |&n| n);
             let mut found = None;
             while n < to && found.is_none() {
-                let new = numbered(name, n);
+                let new = numbered(name, n, width);
                 found = self.take(&new).then_some(new);
                 n += 1;
             }
@@ -261,16 +290,25 @@ impl Given {
 /// The new names of those in @names, all of one directory, that Windows cannot hold beside
 /// the others. One that it can hold is never among them, but if it differs from another such
 /// one only in case: the first in byte order keeps its name. The order of @names does not
-/// matter.
-pub fn changed<'a>(names: impl IntoIterator<Item = &'a [u8]>) -> HashMap<&'a [u8], String> {
-    given_out(names.into_iter().collect(), &mut Given::default())
+/// matter. None is longer than MAX_NAME by @width.
+pub fn changed<'a>(
+    names: impl IntoIterator<Item = &'a [u8]>,
+    width: Width,
+) -> HashMap<&'a [u8], String> {
+    given_out(names.into_iter().collect(), width, &mut Given::default())
 }
 
-fn given_out<'a>(mut names: Vec<&'a [u8]>, given: &mut Given) -> HashMap<&'a [u8], String> {
+fn given_out<'a>(
+    mut names: Vec<&'a [u8]>,
+    width: Width,
+    given: &mut Given,
+) -> HashMap<&'a [u8], String> {
     names.sort_unstable();
     names.dedup();
     names.retain(|n| problem(n).is_some() || !given.take(&String::from_utf8_lossy(n)));
-    let new = names.into_iter().map(|n| (n, given.free(&mended(n))));
+    let new = names
+        .into_iter()
+        .map(|n| (n, given.free(&mended(n), width)));
     new.collect()
 }
 
@@ -357,6 +395,10 @@ mod tests {
         }
     }
 
+    fn changed<'a>(names: impl IntoIterator<Item = &'a [u8]>) -> HashMap<&'a [u8], String> {
+        super::changed(names, char::len_utf16)
+    }
+
     /// What @names become, in their order.
     fn become_<'a>(names: &[&'a [u8]]) -> Vec<String> {
         let new = changed(names.iter().copied());
@@ -376,25 +418,34 @@ mod tests {
     }
 
     #[test]
-    fn what_windows_cannot_hold_becomes_an_underscore() {
+    fn what_windows_cannot_hold_becomes_a_lookalike() {
         for (name, new) in [
-            (&b"a:b"[..], "a_b"),
-            (b"<>:\"/\\|?*\x00\x1f", "___________"),
-            (b"???", "___"),
-            (b"dot.", "dot_"),
-            (b"dots...", "dots.._"),
-            (b"space ", "space_"),
-            (b" ", "_"),
+            (&b"a:b"[..], "a\u{ff1a}b"),
+            (
+                b"<>:\"|?*",
+                "\u{ff1c}\u{ff1e}\u{ff1a}\u{ff02}\u{ff5c}\u{ff1f}\u{ff0a}",
+            ),
+            (b"/\\", "\u{ff0f}\u{ff3c}"),
+            (
+                b"\x00\x01\n\x1f\x7f",
+                "\u{2400}\u{2401}\u{240a}\u{241f}\x7f",
+            ),
+            (b"dot.", "dot\u{ff0e}"),
+            (b"dots...", "dots..\u{ff0e}"),
+            (b"space ", "space\u{2420}"),
+            (b" ", "\u{2420}"),
             (b"", "_"),
-            (b".", "_"),
-            (b"..", "._"),
+            (b".", "\u{ff0e}"),
+            (b"..", ".\u{ff0e}"),
+            // what looks like one is a name like any other
+            ("a\u{ff1a}b".as_bytes(), "a\u{ff1a}b"),
             (b"aux.c", "aux_.c"),
             (b"CON", "CON_"),
             (b"con.tar.gz", "con_.tar.gz"),
             (b"AUX .x", "AUX _.x"),
             ("COM\u{b9}".as_bytes(), "COM\u{b9}_"),
-            (b"CON.", "CON_"),
-            (b"nul ", "nul_"),
+            (b"CON.", "CON\u{ff0e}"),
+            (b"nul ", "nul\u{2420}"),
             (b"bad-\xff\xfe", "bad-__"),
             (b"cut-\xe2\x82", "cut-__"),
             (b"\xed\xa0\x80.txt", "___.txt"),
@@ -405,14 +456,16 @@ mod tests {
 
     #[test]
     fn a_name_that_windows_can_hold_keeps_it_and_the_others_make_way() {
-        let names: [&[u8]; 6] = [b"a:b", b"a_b", b"a?b", b"A_B", b"a_b (2)", b"a*b"];
-        // in byte order: A_B keeps its name, then a*b, a:b, a?b and a_b
-        let new = ["a_b (4)", "a_b (6)", "a_b (5)", "A_B", "a_b (2)", "a_b (3)"];
+        let names: [&[u8]; 6] = [b"a\xffb", b"a_b", b"a\xfeb", b"A_B", b"a_b (2)", b"a\xfdb"];
+        // in byte order: A_B keeps its name, then a_b and those with a byte that is no character
+        let new = ["a_b (6)", "a_b (3)", "a_b (5)", "A_B", "a_b (2)", "a_b (4)"];
         assert_eq!(become_(&names), new);
         assert_eq!(become_(&[b"b.txt", b"B.TXT"]), ["b (2).txt", "B.TXT"]);
         assert_eq!(become_(&[b".x", b".X"]), [".x (2)", ".X"]);
         // a changed one does not take the name of a later one
-        assert_eq!(become_(&[b"a\x01", b"a_"]), ["a_ (2)", "a_"]);
+        assert_eq!(become_(&[b"a\x80", b"a_"]), ["a_ (2)", "a_"]);
+        let new = become_(&[b"a:", "a\u{ff1a}".as_bytes()]);
+        assert_eq!(new, ["a\u{ff1a} (2)", "a\u{ff1a}"]);
         let new = become_(&[b"CON", b"con", b"con_"]);
         assert_eq!(new, ["CON_ (2)", "con_ (3)", "con_"]);
     }
@@ -429,12 +482,20 @@ mod tests {
         let names = ["\u{e9}", "e\u{301}", "e"].map(str::as_bytes);
         assert!(changed(names).is_empty());
         let new = become_(&["e\u{301}?".as_bytes(), "\u{e9}?".as_bytes()]);
-        assert_eq!(new, ["e\u{301}_", "\u{e9}_"]);
+        assert_eq!(new, ["e\u{301}\u{ff1f}", "\u{e9}\u{ff1f}"]);
     }
 
     #[test]
     fn the_order_of_the_names_does_not_matter() {
-        let mut names: Vec<&[u8]> = vec![b"x?", b"X_", b"x*", b"x_", b"x: (2)", b"x_ (3)", b"x|"];
+        let mut names: Vec<&[u8]> = vec![
+            b"x\x80",
+            b"X_",
+            b"x\x81",
+            b"x_",
+            b"x\x82 (2)",
+            b"x_ (3)",
+            b"x\x83",
+        ];
         let want = changed(names.iter().copied());
         assert_eq!(want.len(), 5);
         for _ in 0..names.len() {
@@ -460,11 +521,17 @@ mod tests {
             // no ending is that long
             (format!("a.{}", x(300)), format!("a.{}", x(253))),
             // what the cut bares
-            (format!("{} {}", x(254), x(9)), format!("{}_", x(254))),
-            (format!("{}.{}", x(254), x(40)), format!("{}_", x(254))),
+            (
+                format!("{} {}", x(254), x(9)),
+                format!("{}\u{2420}", x(254)),
+            ),
+            (
+                format!("{}.{}", x(254), x(40)),
+                format!("{}\u{ff0e}", x(254)),
+            ),
             (
                 format!("CON{}.c", " ".repeat(300)),
-                format!("CON{}_.c", " ".repeat(249)),
+                format!("CON{}\u{2420}.c", " ".repeat(249)),
             ),
         ] {
             assert_eq!(become_(&[name.as_bytes()]), [new]);
@@ -484,10 +551,35 @@ mod tests {
     }
 
     #[test]
+    fn where_bytes_count_a_lookalike_takes_three() {
+        let x = |n| "x".repeat(n);
+        for (name, new) in [
+            (format!("{}:.c", x(252)), format!("{}.c", x(252))),
+            (format!("{}:.c", x(250)), format!("{}\u{ff1a}.c", x(250))),
+            (format!("{}.", x(254)), x(254)),
+            (
+                format!("{}{}", ".".repeat(255), x(40)),
+                format!("{}\u{ff0e}", ".".repeat(252)),
+            ),
+            (
+                format!("CON{}.c", " ".repeat(300)),
+                format!("CON{}\u{2420}.c", " ".repeat(247)),
+            ),
+        ] {
+            let was = [name.as_bytes()];
+            let got = super::changed(was, char::len_utf8);
+            assert_eq!(got[name.as_bytes()], new);
+            assert!(new.len() <= MAX_NAME && problem(new.as_bytes()).is_none());
+        }
+        let name = numbered(&format!("{}\u{ff1a}", x(252)), 2, char::len_utf8);
+        assert_eq!(name, format!("{} (2)", x(251)));
+    }
+
+    #[test]
     fn many_names_that_become_one_are_not_each_compared_with_all() {
         const MANY: usize = 5_000;
         // a number in digits that all become `_`
-        let digit = |n: usize, place| b"<>:\"\\|?*\x01\x02"[n / 10usize.pow(place) % 10];
+        let digit = |n: usize, place| 0x80 + (n / 10usize.pow(place) % 10) as u8;
         let short = |n: usize| (0..6).map(|place| digit(n, place)).collect();
         // long ones that differ only past the cut
         let long = |n: usize| format!("{}{n:06}", "y".repeat(255)).into_bytes();
@@ -506,7 +598,11 @@ mod tests {
             (near.collect(), format!("{}00 (2)", "z".repeat(249))),
         ] {
             let mut given = Given::default();
-            let new = given_out(names.iter().map(Vec::as_slice).collect(), &mut given);
+            let new = given_out(
+                names.iter().map(Vec::as_slice).collect(),
+                char::len_utf16,
+                &mut given,
+            );
             assert_eq!(given.taken.len(), names.len());
             assert!(new.values().any(|n| *n == last), "{last}");
             assert!(given.tries <= 3 * names.len(), "{}", given.tries);
