@@ -818,3 +818,18 @@ A message says what happened, not what we suspect, and what the user can do; it 
 On the owner's decision (Thomas, 2026-12-29). A character that Windows does not allow in a name is replaced by one that looks almost the same (`:` by its fullwidth form U+FF1A), as rclone does, in the drive and in
 `export`, no longer by `_`. Reason: the name still reads right, and as each has its own substitute, a user can turn it back with find and replace. Supersedes the `_` of 2026-12-27; the rest of that entry stays.
 A symlink shows in the drive as a Windows link.
+
+## 2026-12-29 (the owner): messages beyond Linux, and no output limit
+
+Of the list of all that `bcw` says beyond Linux the owner approved, as proposed, and the rest stays:
+
+- "Rescue your files first ..." only when the disk's index is damaged, not for single damaged files.
+- What is for an expert ("Damaged: btrees: inodes; journal entries: 1") goes to the list file, not on the screen.
+- "Export finished with errors." in place of "Export finished, but the image is damaged."; `check` likewise. The lines below say what.
+- "Part of its data is missing." in place of the counts of an inode; "Its list of names is damaged." for a folder.
+- Links and special files left out: their number on the screen, their names in the list file.
+- Lines of the engine itself are left out where nothing is lost.
+- A disk marked as having lost data earlier, on which all reads well now: as on Linux, one line on the terminal that says so, and no more an error (exit 0). It goes to the log too, once there is one.
+- A disk that was only opened again after its last shutdown: nothing is said on the screen.
+
+The output limit of 64 GiB goes (supersedes 2026-12-06, "an output limit for cat and export"): a sound big disk meets it first. `export` stops when the target is full.

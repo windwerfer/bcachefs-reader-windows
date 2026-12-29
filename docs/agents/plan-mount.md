@@ -39,7 +39,9 @@ In this order, each its own brief; the order may change after the trial.
 2. **Names:** as `export`, lookalikes for forbidden characters ([decision](decisions.md), 2026-12-29); equal names get a number. The drive cannot know where Explorer copies to, and need not.
 3. Symlinks as Windows links (same decision; what Explorer does when it copies one is to be tried), times, attributes, snapshots, folders with 100,000 entries, several questions at once.
 4. **Real disks,** which need an administrator's rights, encrypted ones, and several together. The Dell, if the owner makes partitions there.
-5. How somebody without a command line starts and ends it: a small window or a symbol beside the clock, with "stop".
+5. **A log:** the Windows Event Log, as Linux writes to the kernel's and NTFS to the system's (the owner, 2026-12-29). In it: damage, files that could not be read, with their names, a crash, the drive opened and closed; not the same error
+   again and again. WinFsp has a function for it (`FspEventLog`); to be tried whether it needs no registration of ours, and under whose name the entries stand. The commands go on writing to the terminal and their lists.
+6. How somebody without a command line starts and ends it: a small window or a symbol beside the clock, with "stop".
 
 ## Open, for the owner, after the trial
 
