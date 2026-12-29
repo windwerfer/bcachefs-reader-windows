@@ -161,7 +161,7 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         }),
         #[cfg(windows)]
         Command::Mount { source, letter } => reading(&source, err, |img, report| {
-            mount::mount(img, &source.image, letter, out, report)
+            mount::mount(img, (&source.image, img.serial()), letter, out, report)
         }),
         #[cfg(not(windows))]
         Command::Mount { .. } => Err(Error::new(

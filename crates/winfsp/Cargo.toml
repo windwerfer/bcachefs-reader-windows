@@ -10,6 +10,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# For the tests of whoever uses this crate: src/stand_in.rs.
+stand-in = []
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

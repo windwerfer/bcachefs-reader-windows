@@ -19,9 +19,9 @@ static STOP: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 /// Longer than Windows waits for a program whose window was closed.
 const LONGER: Duration = Duration::from_secs(60);
 
-/// From now on Ctrl+C, a closed window, a log-off and a shutdown call @act and do not end
-/// the process, which has to end by itself; in the last three cases Windows waits some
-/// seconds for that. The first call counts.
+/// From now on Ctrl+C and a closed window call @act and do not end the process, which has to
+/// end by itself; for a closed window Windows waits some seconds. What it does here at a
+/// log-off or a shutdown nobody has tried. The first call counts.
 pub fn on_stop(act: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
     if STOP.set(Box::new(act)).is_err() {
         return Ok(());
@@ -39,7 +39,7 @@ extern "system" fn stop(event: u32) -> BOOL {
         act();
     }
     if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
-        // these end the process as soon as this returns
+        // a closed window ends the process as soon as this returns
         std::thread::sleep(LONGER);
     }
     1

@@ -92,6 +92,10 @@ pub struct Dll {
 
 impl Dll {
     pub fn load() -> Result<Dll, Error> {
+        #[cfg(feature = "stand-in")]
+        if let Some(dll) = crate::stand_in::dll() {
+            return Ok(dll);
+        }
         let path = installed_at()
             .ok_or(Error::NotInstalled)?
             .join("bin")

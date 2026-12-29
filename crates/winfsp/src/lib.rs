@@ -11,10 +11,14 @@ mod layout;
 mod load;
 #[cfg(windows)]
 pub mod process;
+#[cfg(all(windows, feature = "stand-in"))]
+pub mod stand_in;
 #[cfg(windows)]
 mod volume;
 
 pub use layout::{ATTRIBUTE_DIRECTORY, ATTRIBUTE_NORMAL, FileInfo, Status, entry_size};
+#[cfg(windows)]
+pub use load::Error;
 #[cfg(windows)]
 pub use volume::Volume;
 

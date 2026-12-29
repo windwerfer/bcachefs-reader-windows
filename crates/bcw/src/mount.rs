@@ -109,10 +109,19 @@ fn size(image: &Path) -> u64 {
     files.map(|f| f.len()).fold(0, u64::saturating_add)
 }
 
-/// @img, from the file @image, as drive @letter, until the user ends it.
+/// A drive that is there, and what it asks. The fields are dropped in this order, however
+/// mount() ends: the volume waits for WinFsp's threads, and these for an answer, which they
+/// only stop to do when nobody can give one any more.
+struct Mounted {
+    questions: Receiver<Question>,
+    #[allow(dead_code)]
+    volume: Volume,
+}
+
+/// @img, from the file @image and with the number @serial, as drive @letter, until the user ends it.
 pub fn mount(
     img: &dyn Tree,
-    image: &Path,
+    (image, serial): (&Path, u32),
     letter: char,
     out: &mut dyn Write,
     report: &mut Report<'_>,
@@ -123,8 +132,9 @@ pub fn mount(
         let _ = stop.send(Question::Stop { by_user: true });
     })
     .map_err(|e| host("Ctrl+C", &e))?;
-    let volume = Volume::mount(letter, "bcachefs", size(image), Messenger(ask))
+    let volume = Volume::mount(letter, "bcachefs", size(image), serial, Messenger(ask))
         .map_err(|e| Error::new(Class::HostIo, e.to_string()))?;
+    let mounted = Mounted { questions, volume };
     let ready = format!(
         "{letter}: is there now, read-only. It stays until you press Ctrl+C here.\n{}\n",
         bcw_core::cli::WINFSP
@@ -133,11 +143,9 @@ pub fn mount(
     out.flush().map_err(|e| host("standard output", &e))?;
 
     let mut drive = Drive::new(img, report);
-    let by_user = serve(&mut drive, &questions);
+    let by_user = serve(&mut drive, &mounted.questions);
     let left_out = drive.left_out();
-    // who still waits for an answer gets none, so that the volume can end
-    drop(questions);
-    drop(volume);
+    drop(mounted);
     if left_out != 0 {
         report.say(format_args!(
             "left out of the drive: {left_out}, for a name that Windows cannot hold, or as \
@@ -150,4 +158,103 @@ pub fn mount(
         return Err(Error::new(Class::HostIo, why));
     }
     write_out(out, format!("{letter}: is gone.\n").as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_tree::TestTree;
+    use std::io;
+    use std::time::Duration;
+    use winfsp::stand_in::{Plan, Seen, play};
+
+    /// A screen that can be written to, or fails after a while: when WinFsp's threads wait
+    /// for an answer.
+    struct Screen(io::Result<String>);
+
+    impl Write for Screen {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            match &mut self.0 {
+                Ok(text) => text.push_str(&String::from_utf8_lossy(data)),
+                Err(why) => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    return Err(why.kind().into());
+                }
+            }
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What a mount that meets @plan leads to, what is on the screen, and what WinFsp's
+    /// stand-in has seen. One that does not end fails.
+    fn mounted(plan: Plan, fails: bool) -> (Result<()>, String, Seen) {
+        let (done, wait) = channel();
+        std::thread::spawn(move || {
+            let img = TestTree::new()
+                .dir("d")
+                .file("d/a", &[7; 5000])
+                .no_inode("d/gone")
+                .file("empty", b"");
+            let mut screen = Screen(match fails {
+                true => Err(io::ErrorKind::StorageFull.into()),
+                false => Ok(String::new()),
+            });
+            let (mut err, mut result) = (Vec::new(), Ok(()));
+            let seen = play(plan, || {
+                let mut report = Report::new(&mut err);
+                let from = (Path::new("no.img"), 0x1234_5678);
+                result = mount(&img, from, 'X', &mut screen, &mut report);
+            });
+            let _ = done.send((result, screen.0.unwrap_or_default(), seen));
+        });
+        wait.recv_timeout(Duration::from_secs(60)).unwrap()
+    }
+
+    #[test]
+    fn a_drive_answers_until_winfsp_ends_it() {
+        let (result, screen, seen) = mounted(Plan::Ends, false);
+        assert!(
+            result
+                .unwrap_err()
+                .msg
+                .contains("WinFsp has ended the drive X:")
+        );
+        assert!(
+            screen.starts_with("X: is there now, read-only."),
+            "{screen}"
+        );
+        let found = |path: &str, data| (path.to_owned(), data);
+        assert_eq!(
+            seen.found,
+            [
+                found("\\", Ok(vec![])),
+                found("\\d", Ok(vec![])),
+                found("\\d\\a", Ok(vec![7; 5000])),
+                found("\\d\\gone", Err(Status::IO_ERROR)),
+                found("\\empty", Ok(vec![])),
+            ]
+        );
+        assert_eq!(seen.refused, [Status::WRITE_PROTECTED; 15]);
+        assert_eq!(seen.serial_number, 0x1234_5678);
+        assert!(seen.stopped && seen.deleted);
+    }
+
+    #[test]
+    fn a_drive_ends_when_nobody_can_be_told_that_it_is_there() {
+        let (result, _, seen) = mounted(Plan::Stays, true);
+        assert_eq!(result.unwrap_err().class, Class::HostIo);
+        assert!(seen.stopped && seen.deleted);
+    }
+
+    #[test]
+    fn a_letter_in_use_is_said() {
+        let (result, screen, seen) = mounted(Plan::LetterTaken, false);
+        assert!(result.unwrap_err().msg.contains("in use already"));
+        assert_eq!((screen.as_str(), seen.found.len()), ("", 0));
+        assert!(seen.deleted);
+    }
 }

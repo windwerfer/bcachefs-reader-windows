@@ -206,6 +206,14 @@ impl Image {
         &self.fs
     }
 
+    /// A number for a volume of Windows, made from the UUID that a user sees.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn serial(&self) -> u32 {
+        let uuid = self.fs().sb.user_uuid().b;
+        let parts = uuid.as_chunks::<4>().0.iter();
+        parts.fold(0, |all, &part| all ^ u32::from_be_bytes(part))
+    }
+
     /// What the reads so far may have missed, the image being damaged or not
     /// all of it given.
     pub fn damage(&self) -> Option<Damage> {

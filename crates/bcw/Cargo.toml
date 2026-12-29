@@ -20,6 +20,10 @@ bcw-core = { path = "../bcw-core" }
 winfsp = { path = "../winfsp" }
 zeroize = "1"
 
+# For the tests a stand-in takes the place of WinFsp, which needs its driver.
+[target.'cfg(windows)'.dev-dependencies]
+winfsp = { path = "../winfsp", features = ["stand-in"] }
+
 # As bcachefs-tools' own workspace has it: funty 2.0, bitvec's, from upstream's fork.
 [patch.crates-io]
 funty = { git = "https://github.com/koverstreet/ferrilab.git", branch = "funty-2" }

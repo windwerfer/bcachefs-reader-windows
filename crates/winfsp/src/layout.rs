@@ -57,7 +57,7 @@ pub struct FileInfo {
     pub last_access_time: u64,
     pub last_write_time: u64,
     pub change_time: u64,
-    /// The same for two paths only if they are the same file.
+    /// The same for two paths only if they are the same file; 0 is no number.
     pub index_number: u64,
     /// WinFsp wants 0.
     pub hard_links: u32,
@@ -148,7 +148,7 @@ pub(crate) type Unused = Option<extern "C" fn()>;
 
 /// What WinFsp calls, in its order.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Interface {
     pub volume_info: Option<unsafe extern "C" fn(Fs, *mut VolumeInfo) -> Status>,
     pub set_label: Refusal,

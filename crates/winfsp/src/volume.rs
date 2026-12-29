@@ -23,8 +23,8 @@ const SECTOR: u16 = 4096;
 pub struct Volume {
     dll: Dll,
     fs: Fs,
-    /// What `fs` points to.
-    _state: Box<State>,
+    /// From a box, and freed when `fs` is gone. No reference: WinFsp's threads have it too.
+    state: *mut State,
 }
 
 struct State {
@@ -74,12 +74,13 @@ static INTERFACE: Interface = Interface {
 };
 
 impl Volume {
-    /// The drive @letter, called @label, of @total bytes, all in use. What is in it is
-    /// @answers' to say.
+    /// The drive @letter, called @label, of @total bytes, all in use, with the number
+    /// @serial. What is in it is @answers' to say.
     pub fn mount(
         letter: char,
         label: &str,
         total: u64,
+        serial: u32,
         answers: impl Answers + 'static,
     ) -> Result<Volume, Error> {
         let dll = Dll::load()?;
@@ -90,7 +91,7 @@ impl Volume {
             security: everybody_reads().map_err(|_| Error::NotStarted(Status::INTERNAL_ERROR))?,
             add_dir_info: dll.add_dir_info,
         });
-        let params = params();
+        let params = params(serial);
         let mut fs: Fs = std::ptr::null_mut();
         // SAFETY: the name ends in a zero, the structures are WinFsp's, and the interface
         // lives as long as the program.
@@ -105,15 +106,15 @@ impl Volume {
         if made.is_error() || fs.is_null() {
             return Err(Error::NoVolume(made));
         }
-        // SAFETY: WinFsp has made it, leaves this field to us, and asks nothing before the
-        // start below. What it points to is in a box that the Volume keeps to the end.
-        unsafe { (*fs).context = (&raw const *state).cast_mut().cast() };
         // from here on dropping it cleans up
         let volume = Volume {
             dll,
             fs,
-            _state: state,
+            state: Box::into_raw(state),
         };
+        // SAFETY: WinFsp has made it, leaves this field to us, and asks nothing before the
+        // start below. What it points to is there until the Volume is dropped.
+        unsafe { (*fs).context = volume.state.cast() };
         let point: Vec<u16> = format!("{letter}:\0").encode_utf16().collect();
         // SAFETY: `fs` is WinFsp's, and the name ends in a zero.
         match unsafe { (dll.set_mount_point)(fs, point.as_ptr()) } {
@@ -132,15 +133,17 @@ impl Volume {
 impl Drop for Volume {
     fn drop(&mut self) {
         // SAFETY: `fs` is WinFsp's until delete(). After stop(), which does nothing if it
-        // was not started, no function of the interface runs any more.
+        // was not started, no function of the interface runs any more, so that nobody has
+        // the state, which came from a box.
         unsafe {
             (self.dll.stop)(self.fs);
             (self.dll.delete)(self.fs);
+            drop(Box::from_raw(self.state));
         }
     }
 }
 
-fn params() -> VolumeParams {
+fn params(serial_number: u32) -> VolumeParams {
     let mut filesystem = [0; 16];
     for (to, from) in filesystem.iter_mut().zip("bcachefs".encode_utf16()) {
         *to = from;
@@ -151,7 +154,7 @@ fn params() -> VolumeParams {
         sectors_per_unit: 1,
         max_name: MAX_NAME as u16,
         creation_time: 0,
-        serial_number: 0,
+        serial_number,
         transact_timeout: 0,
         irp_timeout: 0,
         irp_capacity: 0,
