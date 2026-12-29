@@ -5,7 +5,7 @@
 # usage: scripts/port-tests.sh native [CARGO ARGS]   bcachefs-tools' tests on Linux
 #        scripts/port-tests.sh wine                  the engine's tests and the console test under Wine
 #        scripts/port-tests.sh bcw                   crates/bcw on Linux, clippy and tests
-#        scripts/port-tests.sh bcw-wine              crates/bcw's tests under Wine
+#        scripts/port-tests.sh bcw-wine              crates/bcw's and crates/winfsp's tests under Wine
 #        scripts/port-tests.sh fixture               bc-fixture (bcachefs-test-images fixture/) built against
 #                                                    our bcachefs-tools/, its path printed; with BCW_ORACLE
 #                                                    (a bcachefs binary) its tests run too
@@ -57,6 +57,7 @@ engine_tests() {
 }
 
 bcw_tests() {
+  (cd "$ROOT" && cargo test --locked --target "$1" -p winfsp)
   cd "$ROOT/crates/bcw"
   cargo test --locked --target "$1"
 }

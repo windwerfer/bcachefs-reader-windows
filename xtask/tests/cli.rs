@@ -133,6 +133,7 @@ fn unsafe_report_writes_a_summary_and_never_fails_on_findings() {
     assert!(cli::unsafe_report(r, &s(&["--bogus"]), None).is_err());
     assert!(cli::run_in(r, &s(&["unsafe-report", "--write"])).is_err());
     common::write(r, "xtask/a.rs", "fn a() {}\n");
+    common::write(r, "crates/winfsp/a.rs", "fn a() {}\n");
     common::write(
         r,
         "bcachefs-tools/os/windows_user/a.rs",

@@ -25,6 +25,7 @@ the manager after the first phase 1 session (2026-12-06), with no problem report
 | `toml` | `xtask` | `1.2.3` | 1.2.3+spec-1.1.0 | 1.2.3+spec-1.1.0 | yes | MIT OR Apache-2.0 | 1.85 | none |
 | `libfuzzer-sys` | `fuzz` (optional, `libfuzzer`) | `0.4` | 0.4.13 | 0.4.13 | yes | (MIT OR Apache-2.0) AND NCSA | none | none |
 | `windows-sys` | clone `fs/`, `futex/` (`cfg(windows)`), 0025 | `0.61` | 0.61.2 | 0.101.0 | no (0.x minor) | MIT OR Apache-2.0 | 1.71 (0.101: 1.85) | none |
+| `windows-sys` (added 2026-12-29) | `crates/winfsp` (`cfg(windows)`) | `0.61` | 0.61.2 | 0.101.0 | no (0.x minor) | MIT OR Apache-2.0 | 1.71 (0.101: 1.85) | none |
 | `miniz_oxide` | clone `fs/` (`cfg(windows)`), 0025 | `0.9`, no default features | 0.9.1 | 0.9.1 | yes | MIT OR Zlib OR Apache-2.0 | none | none |
 | `ruzstd` | clone `fs/` (`cfg(windows)`), 0025 | `0.9` | 0.9.1 | 0.9.1 | yes | MIT | 1.87 | none |
 | `zeroize` (added 2026-12-13) | `crates/bcw` | `1` | 1.9.0, as upstream's lock | 1.9.2 | yes | Apache-2.0 OR MIT | 1.85 | none |

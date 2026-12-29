@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 /// Default directories whose unsafe code is reported.
-pub const DEFAULT_DIRS: &[&str] = &["xtask", "bcachefs-tools/os/windows_user"];
+pub const DEFAULT_DIRS: &[&str] = &["xtask", "crates/winfsp", "bcachefs-tools/os/windows_user"];
 
 /// One `unsafe` site.
 #[derive(Debug, Clone, PartialEq, Eq)]

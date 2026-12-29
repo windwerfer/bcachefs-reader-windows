@@ -1,0 +1,38 @@
+# The one crate of ours with `unsafe`: what a drive needs of WinFsp's DLL and of Windows.
+# It knows nothing of bcachefs. Off Windows only its types are built.
+[package]
+name = "winfsp"
+version = "0.1.0"
+description = "bcachefs reader: a read-only WinFsp drive, by declarations of our own"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+# The workspace's, but that `unsafe` is allowed where it is explained.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+too_many_lines = "warn"
+too_many_arguments = "deny"

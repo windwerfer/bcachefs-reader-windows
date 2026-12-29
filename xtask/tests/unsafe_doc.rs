@@ -10,6 +10,7 @@ const PORT: &str = "bcachefs-tools/os/windows_user";
 fn port_tree(tag: &str) -> common::TempDir {
     let t = common::TempDir::new(tag);
     common::write(t.path(), "xtask/src/lib.rs", "#![forbid(unsafe_code)]\n");
+    common::write(t.path(), "crates/winfsp/src/lib.rs", "fn f() {}\n");
     common::write(
         t.path(),
         &format!("{PORT}/b.rs"),
@@ -65,7 +66,7 @@ fn run_writes_then_checks_and_finds_staleness() {
 #[test]
 fn without_the_port_tree_there_is_nothing_to_generate() {
     let t = common::TempDir::new("unsafedocnone");
-    assert_eq!(missing_dirs(t.path()), vec!["xtask", PORT]);
+    assert_eq!(missing_dirs(t.path()), vec!["xtask", "crates/winfsp", PORT]);
     assert!(run(t.path(), false).unwrap_err().contains("apply-patches"));
     assert!(!t.path().join(FILE).exists());
 }

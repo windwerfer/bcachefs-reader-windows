@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["xtask", "crates/bcw-core"]
+members = ["xtask", "crates/bcw-core", "crates/winfsp"]
 exclude = ["crates/bcw", "crates/rcu-model", "bcachefs-tools"]
 
 [workspace.package]
@@ -9,7 +9,8 @@ rust-version = "1.89"
 license = "GPL-2.0-only"
 repository = "https://github.com/windwerfer/bcachefs-reader-windows"
 
-# Our own Rust never panics and never uses unsafe (AGENTS.md §1.9).
+# Our own Rust never panics and never uses unsafe (AGENTS.md §1.9); crates/winfsp,
+# which calls foreign code, has a table of its own.
 # The bcachefs-tools clone (scripts/apply-patches.sh) is its own workspace.
 [workspace.lints.rust]
 unsafe_code = "forbid"

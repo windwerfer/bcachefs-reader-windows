@@ -290,6 +290,7 @@ fn a_stale_unsafe_doc_fails_once_the_port_tree_is_there() {
             .any(|n| n.contains("docs/unsafe.md: not checked"))
     );
     common::write(r, "xtask/src/lib.rs", "fn x() {}\n");
+    common::write(r, "crates/winfsp/src/lib.rs", "fn y() {}\n");
     common::write(
         r,
         "bcachefs-tools/os/windows_user/a.rs",
