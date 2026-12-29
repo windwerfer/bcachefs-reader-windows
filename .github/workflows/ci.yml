@@ -198,7 +198,7 @@ jobs:
         working-directory: crates/bcw
         run: cargo clippy --locked --target x86_64-pc-windows-gnu --all-targets -- -D warnings
       - name: WinFsp's interface (crates/winfsp), clippy for Windows
-        run: cargo clippy --locked --target x86_64-pc-windows-gnu -p winfsp --all-targets -- -D warnings
+        run: cargo clippy --locked --target x86_64-pc-windows-gnu -p winfsp --all-targets --all-features -- -D warnings
 
   # Windows binaries run under Wine: image reader tests only (phase 1). Wine has
   # no Windows kernel, so this says nothing about WinFsp or raw disks.

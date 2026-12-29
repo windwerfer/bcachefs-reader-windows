@@ -14,9 +14,9 @@ reason is its safety comment (AGENTS.md rule 1.9).
 | Directory | Sites | Lines | With a comment | Without |
 |---|---|---|---|---|
 | `xtask` | 0 | 0 | 0 | 0 |
-| `crates/winfsp` | 37 | 389 | 22 | 15 |
+| `crates/winfsp` | 49 | 483 | 29 | 20 |
 | `bcachefs-tools/os/windows_user` | 60 | 157 | 11 | 49 |
-| All | 97 | 546 | 33 | 64 |
+| All | 109 | 640 | 40 | 69 |
 
 ## Sites
 
@@ -88,34 +88,46 @@ reason is its safety comment (AGENTS.md rule 1.9).
 | crates/winfsp/src/load.rs | 73 | 1 | no | `type Start = unsafe extern "C" fn(fs: *mut FileSystem, threads: u32) -` |
 | crates/winfsp/src/load.rs | 74 | 1 | no | `type End = unsafe extern "C" fn(fs: *mut FileSystem);` |
 | crates/winfsp/src/load.rs | 75 | 6 | no | `pub type AddDirInfo = unsafe extern "C" fn(` |
-| crates/winfsp/src/load.rs | 106 | 1 | yes | `let found = unsafe { GetProcAddress(module, name.as_ptr().cast()) };` |
-| crates/winfsp/src/load.rs | 115 | 1 | no | `type Any = unsafe extern "system" fn() -> isize;` |
-| crates/winfsp/src/load.rs | 117 | 10 | yes | `unsafe {` |
-| crates/winfsp/src/load.rs | 135 | 1 | yes | `let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut` |
-| crates/winfsp/src/load.rs | 148 | 11 | yes | `let read = unsafe {` |
+| crates/winfsp/src/load.rs | 110 | 1 | yes | `let found = unsafe { GetProcAddress(module, name.as_ptr().cast()) };` |
+| crates/winfsp/src/load.rs | 119 | 1 | no | `type Any = unsafe extern "system" fn() -> isize;` |
+| crates/winfsp/src/load.rs | 121 | 10 | yes | `unsafe {` |
+| crates/winfsp/src/load.rs | 139 | 1 | yes | `let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut` |
+| crates/winfsp/src/load.rs | 152 | 11 | yes | `let read = unsafe {` |
 | crates/winfsp/src/process.rs | 30 | 1 | yes | `match unsafe { SetConsoleCtrlHandler(Some(stop), 1) } {` |
 | crates/winfsp/src/process.rs | 55 | 1 | yes | `let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()` |
 | crates/winfsp/src/process.rs | 60 | 1 | yes | `let job = Tie(unsafe { OwnedHandle::from_raw_handle(job) });` |
 | crates/winfsp/src/process.rs | 64 | 8 | yes | `let set = unsafe {` |
 | crates/winfsp/src/process.rs | 76 | 1 | yes | `match unsafe { AssignProcessToJobObject(job.0.as_raw_handle(), process` |
-| crates/winfsp/src/volume.rs | 97 | 8 | yes | `let made = unsafe {` |
-| crates/winfsp/src/volume.rs | 110 | 1 | yes | `unsafe { (*fs).context = (&raw const *state).cast_mut().cast() };` |
-| crates/winfsp/src/volume.rs | 119 | 1 | yes | `match unsafe { (dll.set_mount_point)(fs, point.as_ptr()) } {` |
-| crates/winfsp/src/volume.rs | 125 | 1 | yes | `match unsafe { (dll.start)(fs, 0) } {` |
-| crates/winfsp/src/volume.rs | 136 | 4 | yes | `unsafe {` |
-| crates/winfsp/src/volume.rs | 176 | 8 | yes | `let ok = unsafe {` |
-| crates/winfsp/src/volume.rs | 188 | 5 | yes | `unsafe {` |
-| crates/winfsp/src/volume.rs | 199 | 9 | yes | `unsafe fn ask(fs: Fs, answer: impl FnOnce(&State) -> Result<(), Status` |
-| crates/winfsp/src/volume.rs | 213 | 13 | yes | `unsafe fn units<'a>(name: Name) -> Option<&'a [u16]> {` |
-| crates/winfsp/src/volume.rs | 236 | 17 | yes | `unsafe extern "C" fn volume_info(fs: Fs, info: *mut VolumeInfo) -> Sta` |
-| crates/winfsp/src/volume.rs | 258 | 19 | yes | `unsafe fn give_security(state: &State, to: *mut c_void, len: *mut usiz` |
-| crates/winfsp/src/volume.rs | 278 | 22 | no | `unsafe extern "C" fn security_by_name(` |
-| crates/winfsp/src/volume.rs | 301 | 4 | no | `unsafe extern "C" fn security(fs: Fs, _: Context, to: *mut c_void, len` |
-| crates/winfsp/src/volume.rs | 306 | 22 | no | `unsafe extern "C" fn open(` |
-| crates/winfsp/src/volume.rs | 329 | 8 | no | `unsafe extern "C" fn close(fs: Fs, file: Context) {` |
-| crates/winfsp/src/volume.rs | 338 | 10 | no | `unsafe extern "C" fn file_info(fs: Fs, file: Context, info: *mut FileI` |
-| crates/winfsp/src/volume.rs | 349 | 21 | no | `unsafe extern "C" fn read(` |
-| crates/winfsp/src/volume.rs | 378 | 41 | no | `unsafe extern "C" fn read_directory(` |
-| crates/winfsp/src/volume.rs | 420 | 10 | no | `unsafe extern "C" fn stopped(fs: Fs, normally: u8) {` |
-| crates/winfsp/src/volume.rs | 478 | 1 | yes | `let got = unsafe { security(fs, none, to.as_mut_ptr().cast(), &raw mut` |
-| crates/winfsp/src/volume.rs | 485 | 1 | yes | `let got = unsafe { read(fs, none, to.as_mut_ptr().cast(), 0, 512, &raw` |
+| crates/winfsp/src/stand_in.rs | 87 | 17 | yes | `unsafe extern "C" fn create(` |
+| crates/winfsp/src/stand_in.rs | 105 | 6 | no | `unsafe extern "C" fn set_mount_point(_: Fs, _: *const u16) -> Status {` |
+| crates/winfsp/src/stand_in.rs | 112 | 9 | no | `unsafe extern "C" fn start(fs: Fs, _: u32) -> Status {` |
+| crates/winfsp/src/stand_in.rs | 122 | 7 | no | `unsafe extern "C" fn stop(_: Fs) {` |
+| crates/winfsp/src/stand_in.rs | 130 | 5 | no | `unsafe extern "C" fn delete(fs: Fs) {` |
+| crates/winfsp/src/stand_in.rs | 136 | 31 | no | `unsafe extern "C" fn add_dir_info(` |
+| crates/winfsp/src/stand_in.rs | 171 | 1 | yes | `unsafe impl Send for Asked {}` |
+| crates/winfsp/src/stand_in.rs | 183 | 1 | yes | `unsafe { stopped(volume.0, 0) };` |
+| crates/winfsp/src/stand_in.rs | 246 | 9 | yes | `unsafe {` |
+| crates/winfsp/src/stand_in.rs | 261 | 1 | yes | `unsafe { close(*fs, file) };` |
+| crates/winfsp/src/stand_in.rs | 281 | 3 | yes | `let one = said(interface.read, \|f\| unsafe {` |
+| crates/winfsp/src/stand_in.rs | 309 | 3 | yes | `said(interface.read_directory, \|f\| unsafe {` |
+| crates/winfsp/src/volume.rs | 98 | 8 | yes | `let made = unsafe {` |
+| crates/winfsp/src/volume.rs | 117 | 1 | yes | `unsafe { (*fs).context = volume.state.cast() };` |
+| crates/winfsp/src/volume.rs | 120 | 1 | yes | `match unsafe { (dll.set_mount_point)(fs, point.as_ptr()) } {` |
+| crates/winfsp/src/volume.rs | 126 | 1 | yes | `match unsafe { (dll.start)(fs, 0) } {` |
+| crates/winfsp/src/volume.rs | 138 | 5 | yes | `unsafe {` |
+| crates/winfsp/src/volume.rs | 179 | 8 | yes | `let ok = unsafe {` |
+| crates/winfsp/src/volume.rs | 191 | 5 | yes | `unsafe {` |
+| crates/winfsp/src/volume.rs | 202 | 9 | yes | `unsafe fn ask(fs: Fs, answer: impl FnOnce(&State) -> Result<(), Status` |
+| crates/winfsp/src/volume.rs | 216 | 13 | yes | `unsafe fn units<'a>(name: Name) -> Option<&'a [u16]> {` |
+| crates/winfsp/src/volume.rs | 239 | 17 | yes | `unsafe extern "C" fn volume_info(fs: Fs, info: *mut VolumeInfo) -> Sta` |
+| crates/winfsp/src/volume.rs | 261 | 19 | yes | `unsafe fn give_security(state: &State, to: *mut c_void, len: *mut usiz` |
+| crates/winfsp/src/volume.rs | 281 | 22 | no | `unsafe extern "C" fn security_by_name(` |
+| crates/winfsp/src/volume.rs | 304 | 4 | no | `unsafe extern "C" fn security(fs: Fs, _: Context, to: *mut c_void, len` |
+| crates/winfsp/src/volume.rs | 309 | 22 | no | `unsafe extern "C" fn open(` |
+| crates/winfsp/src/volume.rs | 332 | 8 | no | `unsafe extern "C" fn close(fs: Fs, file: Context) {` |
+| crates/winfsp/src/volume.rs | 341 | 10 | no | `unsafe extern "C" fn file_info(fs: Fs, file: Context, info: *mut FileI` |
+| crates/winfsp/src/volume.rs | 352 | 21 | no | `unsafe extern "C" fn read(` |
+| crates/winfsp/src/volume.rs | 381 | 41 | no | `unsafe extern "C" fn read_directory(` |
+| crates/winfsp/src/volume.rs | 423 | 10 | no | `unsafe extern "C" fn stopped(fs: Fs, normally: u8) {` |
+| crates/winfsp/src/volume.rs | 481 | 1 | yes | `let got = unsafe { security(fs, none, to.as_mut_ptr().cast(), &raw mut` |
+| crates/winfsp/src/volume.rs | 488 | 1 | yes | `let got = unsafe { read(fs, none, to.as_mut_ptr().cast(), 0, 512, &raw` |
