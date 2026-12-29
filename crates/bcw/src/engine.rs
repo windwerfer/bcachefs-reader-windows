@@ -340,6 +340,33 @@ impl Image {
         Ok(cuts)
     }
 
+    /// Where the first data of file @inum at @from or after it is, if there is any.
+    fn first_data(
+        &self,
+        inum: SubvolInum,
+        from: u64,
+    ) -> std::result::Result<Option<u64>, BchError> {
+        let fs = self.fs();
+        let trans = bcachefs_kernel::btree_trans!(fs);
+        let (start, flags) = (pos(inum.inum, from >> 9), BtreeIterFlags::empty());
+        let mut iter = BtreeIter::new(&trans, Btree::extents, start, flags);
+        let first = subvolume::for_each_in_subvolume_max(
+            &trans,
+            &mut iter,
+            pos(inum.inum, u64::MAX),
+            inum.subvol,
+            flags,
+            |_, _, k| {
+                Ok(match k.extent_is_reservation(fs) {
+                    true => ControlFlow::Continue(()),
+                    false => ControlFlow::Break(Some(k.k.start_offset())),
+                })
+            },
+        );
+        let first = self.noted(first)?;
+        Ok(first.map(|sector| from.max(sector.saturating_mul(512))))
+    }
+
     /// Whether an extent of @range of file @inum points to a place that is not its own by
     /// now, or that its device doesn't have: what `fs/` calls an inconsistency of the
     /// filesystem is that file's alone then.
@@ -635,10 +662,6 @@ impl Tree for Image {
         MAX_IO
     }
 
-    fn damaged(&self) -> bool {
-        self.damage().is_some_and(|d| d.met())
-    }
-
     fn live(&self) -> Result<Vec<SubvolInum>> {
         let (mut all, others) = self.subvolume_keys()?;
         others?;
@@ -682,27 +705,16 @@ impl Tree for Image {
     }
 
     fn data_from(&self, (inum, _): File<'_>, from: u64) -> Option<u64> {
-        let fs = self.fs();
-        let trans = bcachefs_kernel::btree_trans!(fs);
-        let (start, flags) = (pos(inum.inum, from >> 9), BtreeIterFlags::empty());
-        let mut iter = BtreeIter::new(&trans, Btree::extents, start, flags);
-        let first = subvolume::for_each_in_subvolume_max(
-            &trans,
-            &mut iter,
-            pos(inum.inum, u64::MAX),
-            inum.subvol,
-            flags,
-            |_, _, k| {
-                Ok(match k.extent_is_reservation(fs) {
-                    true => ControlFlow::Continue(()),
-                    false => ControlFlow::Break(Some(k.k.start_offset())),
-                })
-            },
-        );
-        match first {
-            Ok(first) => first.map(|sector| from.max(sector.saturating_mul(512))),
-            Err(_) => Some(from),
-        }
+        self.first_data(inum, from).unwrap_or(Some(from))
+    }
+
+    fn blind_to(&self, (inum, _): File<'_>, from: u64) -> Option<u64> {
+        self.first_data(inum, from).err()?;
+        let end = origin::unreadable_to(self.fs(), Btree::extents, spos(inum.inum, from >> 9, 0));
+        Some(match end.inode == inum.inum {
+            true => end.offset.saturating_mul(512),
+            false => u64::MAX,
+        })
     }
 
     fn evidence(&self, (inum, bi): File<'_>) -> Evidence {

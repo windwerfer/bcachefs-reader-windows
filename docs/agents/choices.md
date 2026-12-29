@@ -419,3 +419,6 @@ Entry shape:
 - 2026-12-29, session short: a pointer of a file to a place that was given to other data since, or that its device does not have, is that file's damage alone. `fs/` sets its flag `error` for it, which put every file read later in doubt;
   `bcw` takes the flag back if it was not set before the read, no other flag of an error was set with it, and an extent of just that range does point astray. Reason: the flag then says nothing of other files, and while it is set a later
   inconsistency would go unseen. In every other case it stays and no later file is vouched for. The corpus check `astray` failed before.
+- 2026-12-29, session short: without the output limit a size that is only claimed costs nothing: `export` skips to the next extent, over a part of the index that cannot be read to its end, and makes the file sparse (`FSCTL_SET_SPARSE` in
+  `crates/winfsp`, whose `unsafe` it is). A file against which nothing else speaks is given as Linux gives it, whatever its size. `cat` of a file whose size may be wrong ends with its last data and says so.
+  Reason: no limit under another name, and nothing that runs for ever. A size that the target takes for no file is `not written`, and the export goes on; a target that is full ends it.

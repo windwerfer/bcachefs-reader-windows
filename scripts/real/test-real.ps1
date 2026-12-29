@@ -365,7 +365,7 @@ function Hash-Files($entries, [string]$source, [string]$tmpRoot) {
         Say "note: %TEMP% is on disk $Disk, the disk read: no export, one cat a file"
     } elseif ($drive.Free -gt 2 * [double]$total + 1GB) {
         $dir = Join-Path $tmpRoot ('bcw-export-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        $r = Invoke-Bcw @('export', '--no-limit', '--strict-names', $source, $dir)
+        $r = Invoke-Bcw @('export', '--strict-names', $source, $dir)
         if ($r.Code -eq 0) {
             $how = 'export'
             foreach ($e in $files) {
@@ -384,7 +384,7 @@ function Hash-Files($entries, [string]$source, [string]$tmpRoot) {
         foreach ($e in $files) {
             $i++
             Write-Progress -Activity 'bcw cat' -Status "$i of $($files.Count)" -PercentComplete (100 * $i / [math]::Max(1, $files.Count))
-            $r = Invoke-Bcw @('cat', '--no-limit', $source, $e.Path) -Hash
+            $r = Invoke-Bcw @('cat', $source, $e.Path) -Hash
             $e.Sha256 = if ($r.Code -eq 0) { $r.Out } else { "cat-exit-$($r.Code)" }
         }
         Write-Progress -Activity 'bcw cat' -Completed
@@ -436,7 +436,7 @@ function Test-Source([string]$name, [string]$source, [string]$want, [string]$kee
     if ($want) { $native = Read-Manifest $want }
     $sample = @($entries | Where-Object { $_.Kind -eq 'f' } | Sort-Object -Property { [int64]$_.Size } | Select-Object -Last 3)
     foreach ($e in $sample) {
-        $r = Invoke-Bcw @('cat', '--no-limit', $source, $e.Path) -Hash
+        $r = Invoke-Bcw @('cat', $source, $e.Path) -Hash
         $ok = $r.Code -eq 0
         $detail = "exit $($r.Code), sha256 $($r.Out) $(Fail-Text $r)"
         if ($native -and $native.ContainsKey($e.Path)) {

@@ -4,6 +4,7 @@
 //! that the node is to be written anew: what it says may be wrong, however good
 //! it looks. A node of which another copy is good is not noted so.
 
+use bcachefs_kernel::btree::bkey::SPOS_MAX;
 use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags};
 use bcachefs_kernel::errcode::BchError;
 use bcachefs_kernel::format::Bpos;
@@ -50,6 +51,20 @@ fn level_damaged(
             },
         }
     }
+}
+
+/// Up to which key those of @btree cannot be read, @at being one of them: the last one of the
+/// node that holds it, as the lowest node above that can be read has it, or the last of all.
+pub fn unreadable_to(fs: &Fs, btree: Btree, at: Bpos) -> Bpos {
+    let above = |level| {
+        let trans = bcachefs_kernel::btree_trans!(fs);
+        let end = trans.lockrestart_do(|t| {
+            let mut iter = BtreeIter::new_level(t, btree, at, level, BtreeIterFlags::empty());
+            Ok(iter.peek(t)?.map(|k| k.k.p))
+        });
+        end.ok().flatten().filter(|&end| end >= at)
+    };
+    (1..BTREE_MAX_DEPTH).find_map(above).unwrap_or(SPOS_MAX)
 }
 
 /// After a good node that ends at @last, got for the key @at, if the keys up to

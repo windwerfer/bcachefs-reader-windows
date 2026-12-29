@@ -504,11 +504,6 @@ pub struct Damage {
 }
 
 impl Damage {
-    /// Whether anything of what was given is damaged.
-    pub fn met(&self) -> bool {
-        self.found.any()
-    }
-
     pub fn state(&self) -> State {
         match self.cause {
             Cause::DeviceMissing(given, devices) => State::DiskMissing(given, devices),
@@ -742,8 +737,6 @@ mod tests {
     fn r1_a_missing_device_is_said_though_nothing_is_damaged() {
         assert_eq!(without_a_device(2, 2), None);
         let missing = without_a_device(1, 2).unwrap();
-        assert!(!missing.met());
-        assert!(Damage::of_btrees(&["inodes"]).met());
         let said = missing.to_string();
         let sep = if cfg!(windows) { ';' } else { ':' };
         assert_eq!(

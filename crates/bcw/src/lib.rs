@@ -50,8 +50,9 @@ use out::creator;
 use report::Report;
 use std::ffi::OsString;
 use std::io::Write;
+use std::ops::Range;
 use std::path::Path;
-use walk::{Tree, kind, leaf, mode, of, resolve, shown, walk};
+use walk::{File, Tree, kind, leaf, mode, of, pieces, resolve, shown, walk};
 
 const UPSTREAM: &str = include_str!("../../../UPSTREAM");
 
@@ -124,22 +125,16 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         } => reading(&source, err, |img, report| {
             list(img, &path, recursive, out, report)
         }),
-        Command::Cat {
-            source,
-            path,
-            max_output,
-        } => reading(&source, err, |img, _| cat(img, &path, max_output, out)),
+        Command::Cat { source, path } => reading(&source, err, |img, _| cat(img, &path, out)),
         Command::Export {
             source,
             dir,
             path,
-            max_output,
             rescue,
             all,
             strict_names,
         } => reading(&source, err, |img, report| {
             let how = How {
-                max_output,
                 rescue,
                 all,
                 strict: strict_names,
@@ -224,49 +219,62 @@ fn list(
     .map(drop)
 }
 
-/// What to do about what a limit refuses, @sizes of an image that is @damaged or
-/// not: past the limit a wrong size would only fill the disk with zeroes.
-fn advice(damaged: bool, sizes: &str) -> String {
-    match damaged {
-        true => format!(
-            "the image is damaged or not all of it was given, so {sizes}, use a larger \
-             --max-output BYTES, or --no-limit"
-        ),
-        false => "raise it with --max-output BYTES, or --no-limit".into(),
-    }
+/// As many zeroes as @range has bytes, to stdout.
+fn write_zeroes(out: &mut dyn Write, range: Range<u64>) -> Result<()> {
+    let zeroes = [0; 1 << 16];
+    pieces(range.end - range.start, zeroes.len() as u64).try_for_each(|piece| {
+        let len = (piece.end - piece.start) as usize;
+        write_out(out, &zeroes[..len])
+    })
 }
 
-/// Refuses @bytes of output past @max, before anything is written.
-fn within_limit(what: &str, bytes: u64, max: u64, advice: &str) -> Result<()> {
-    if bytes <= max {
-        return Ok(());
+/// The file at @path, @file, to stdout, its holes as zeroes. If its size may be wrong it ends
+/// where its data does: else a damaged one could go on for years. How many bytes were given.
+fn write_file(
+    img: &dyn Tree,
+    path: &[Vec<u8>],
+    file: File<'_>,
+    out: &mut dyn Write,
+) -> Result<u64> {
+    let (size, piece) = (file.1.bi_size, img.piece());
+    let mut at = 0;
+    while at < size {
+        let end = size.min(at.saturating_add(piece));
+        write_out(out, &img.read(file, at..end)?)?;
+        at = match img.data_from(file, end).filter(|&data| data < size) {
+            _ if end == size => end,
+            Some(data) => data - data % piece,
+            None if evidence_at(img, path, file).of_the_size() => return Ok(end),
+            None => size,
+        }
+        .max(end);
+        write_zeroes(out, end..at)?;
     }
-    Err(Error::new(
-        Class::TooBig,
-        format!(
-            "{what}: {bytes} bytes (holes included), more than the output limit of {max}; \
-             nothing was written ({advice})"
-        ),
-    ))
+    Ok(size)
 }
 
-fn cat(img: &dyn Tree, path: &[Vec<u8>], max_output: u64, out: &mut dyn Write) -> Result<()> {
+fn cat(img: &dyn Tree, path: &[Vec<u8>], out: &mut dyn Write) -> Result<()> {
     let (inum, bi) = resolve(img, path)?;
     match kind(&bi).map_err(|e| of(path, e))? {
         Kind::File => {
-            let advice = advice(img.damaged(), "this size may be wrong; if it looks right");
-            within_limit(&shown(path), bi.bi_size, max_output, &advice)?;
-            img.read_file((inum, &bi), &mut |d| write_out(out, d))?;
+            let given = write_file(img, path, (inum, &bi), out)?;
             let lost = Lost {
                 evidence: evidence_at(img, path, (inum, &bi)),
                 disk_missing: img.disk_missing(),
                 ..Lost::default()
             };
-            let why = match lost.verdict() {
+            let mut why = match lost.verdict() {
                 None => return Ok(()),
                 Some(Verdict::Unverified) => format!("it could not be checked: {}", lost.reasons()),
                 Some(_) => lost.skipped(),
             };
+            if given != bi.bi_size {
+                why += &format!(
+                    "; its size of {} bytes may be wrong too, so only the first {given} are given: \
+                     no data comes after them",
+                    bi.bi_size
+                );
+            }
             Err(of(path, Error::new(Class::Read, why)))
         }
         k => Err(Error::new(
@@ -290,7 +298,7 @@ fn ended(command: impl FnOnce(&mut Report<'_>) -> Result<()>) -> (i32, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use test_tree::TestTree;
+    use test_tree::{PIECE, TestTree};
 
     /// @img listed whole: the exit code, stdout's last columns, and stderr.
     fn listed(img: &TestTree) -> (i32, Vec<String>, String) {
@@ -332,7 +340,7 @@ mod tests {
         let (code, paths, said) = listed(&img);
         assert_eq!((code, paths), (6, vec!["b".into()]), "{said}");
         assert!(said.starts_with("bcw: not read: /a: damaged: its folder says "));
-        let e = cat(&img, &[b"a".to_vec()], u64::MAX, &mut Vec::new()).unwrap_err();
+        let e = cat(&img, &[b"a".to_vec()], &mut Vec::new()).unwrap_err();
         assert_eq!(e.class, Class::Read);
     }
 
@@ -421,38 +429,60 @@ mod tests {
     }
 
     #[test]
-    fn output_over_the_limit_is_refused() {
+    fn cat_of_a_file_that_is_not_known_to_be_good_does_not_end_well() {
         let img = || TestTree::new().file("f", b"12345678901");
-        let cat = |img: &TestTree, max| cat(img, &[b"f".to_vec()], max, &mut Vec::new());
-        assert_eq!(cat(&img(), 11), Ok(()));
-        let e = cat(&img(), 10).unwrap_err();
-        assert_eq!(e.class, Class::TooBig);
-        assert!(
-            e.msg
-                .ends_with("(raise it with --max-output BYTES, or --no-limit)")
-        );
-
+        let cat = |img: &TestTree| {
+            let mut out = Vec::new();
+            (cat(img, &[b"f".to_vec()], &mut out), out)
+        };
+        let whole = b"12345678901".to_vec();
+        assert_eq!(cat(&img()), (Ok(()), whole.clone()));
         for img in [
             img().doubtful("f", 1),
             img().unverified("f"),
             img().moved("f"),
         ] {
-            let e = cat(&img, 11).unwrap_err();
-            assert_eq!(e.class, Class::Read);
+            let (e, out) = cat(&img);
+            let e = e.unwrap_err();
+            assert_eq!((e.class, &out), (Class::Read, &whole));
             assert!(e.msg.starts_with("/f: "), "{e}");
         }
-        let mut out = Vec::new();
-        let e = super::cat(&img().unverified("f"), &[b"f".to_vec()], 11, &mut out).unwrap_err();
         let why = "/f: it could not be checked: the index that leads to it is damaged (inodes)";
-        assert_eq!((&*out, &*e.msg), (&b"12345678901"[..], why));
-        let e = cat(&img().doubtful_dir(""), 11).unwrap_err();
+        assert_eq!(cat(&img().unverified("f")).0.unwrap_err().msg, why);
+        let e = cat(&img().doubtful_dir("")).0.unwrap_err();
         assert!(e.msg.ends_with(" damaged (names)"), "{e}");
-        let e = cat(&img().damaged(), 10).unwrap_err();
-        assert_eq!(e.class, Class::TooBig);
-        assert!(
-            e.msg
-                .contains("this size may be wrong; if it looks right, use a larger ")
-        );
-        assert!(e.msg.ends_with(" --max-output BYTES, or --no-limit)"));
+    }
+
+    #[test]
+    fn cat_gives_holes_as_zeroes_but_none_after_the_data_of_a_file_whose_size_may_be_wrong() {
+        let data = [7; 100];
+        let given = |img: &TestTree| {
+            let mut out = Vec::new();
+            (cat(img, &[b"f".to_vec()], &mut out), out)
+        };
+        let img = |size| TestTree::new().file("f", &data).size_is("f", size);
+        let size = 3 * PIECE as u64 + 5;
+        let mut want = data.to_vec();
+        want.resize(size as usize, 0);
+        assert_eq!(given(&img(size)), (Ok(()), want));
+
+        for img in [img(1 << 60).doubtful("f", 0), img(1 << 60).unverified("f")] {
+            let (e, out) = given(&img);
+            let e = e.unwrap_err();
+            assert_eq!(e.class, Class::Read);
+            assert_eq!((out.len(), &out[..100]), (PIECE, &data[..]));
+            assert!(
+                e.msg.ends_with(
+                    "; its size of 1152921504606846976 bytes may be wrong too, so only the first \
+                     4096 are given: no data comes after them"
+                ),
+                "{e}"
+            );
+        }
+
+        // nothing is against it: as on Linux it goes on until nobody takes any more
+        let mut room = [0; 10 * PIECE];
+        let e = cat(&img(1 << 60), &[b"f".to_vec()], &mut &mut room[..]).unwrap_err();
+        assert_eq!(e.class, Class::HostIo);
     }
 }

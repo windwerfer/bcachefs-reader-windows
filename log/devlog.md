@@ -210,3 +210,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-29 speak: after the review: an inconsistency nobody can attribute puts every file in doubt; a panic ends `bcw` while another thread has stdout; a second process is never run twice; files that could not be checked are named on stderr if their list cannot be written.
 - 2026-12-29 mount: a trial of `bcw mount IMAGE X:` with WinFsp (`crates/winfsp`, our own declarations): read-only, seen in Explorer in the VM; `scripts/winvm/mount.sh` checks it.
 - 2026-12-29 audit: tiny_http 0.12.2 in lock patch 0025 (RUSTSEC-2026-0729, -0730, published after the last green run); upstream's CLI only, `bcw` does not have it.
+- 2026-12-29 short: no output limit (exit 8, `--max-output` and `--no-limit` are gone), holes sparse on NTFS too; a pointer to an older use of its bucket is the damage of its file alone.

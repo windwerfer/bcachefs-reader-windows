@@ -1,6 +1,6 @@
 # Windows semantics contract
 
-> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-29 · **Change:** minor (names: lookalikes for forbidden characters, decision 2026-12-29; before that: subvolumes and snapshots; decision 2026-12-20) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft, owner review needed before freezing
+> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-29 · **Change:** minor (no output limit, exit 8 is gone, decision 2026-12-29; before that: names: lookalikes for forbidden characters, decision 2026-12-29; before that: subvolumes and snapshots; decision 2026-12-20) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft, owner review needed before freezing
 
 How a bcachefs file tree is presented to Windows. It applies to the image reader's export and to the
 WinFsp mount (phase 2); the engine underneath never changes. This is the part of the project most
@@ -49,7 +49,7 @@ against `fs/` and the `casefold` image).
 |---|---|---|
 | ns timestamps (atime, mtime, ctime, btime where present) | `FILETIME` (100 ns since 1601) | clamp, never wrap; times before 1601 clamp and are logged |
 | size, allocated size | `EndOfFile`, `AllocationSize` | sparse files stay sparse in the report |
-| holes, on export | zero blocks skipped, length set at the end | sparse where the host makes it so (Linux today; NTFS needs `FSCTL_SET_SPARSE`, not wired yet); content is exact either way. `cat` and `export` refuse more than an output limit (default 64 GiB, holes counted; `--max-output`, `--no-limit`) with exit 8 before writing |
+| holes, on export | zero blocks skipped, length set at the end | sparse where the host makes it so (Linux; NTFS by `FSCTL_SET_SPARSE`); content is exact either way. There is no limit on what is written: a full target ends the export with exit 3 |
 | mode, uid, gid | read-only attribute, plus a synthesized security descriptor | SDDL choice is open; start with "Everyone: read and execute", no uid mapping |
 | symlink | `IO_REPARSE_TAG_SYMLINK` reparse point, or the target's content, as the owner decides | needs a decision: Windows symlinks need privilege to create but not to read |
 | hardlink | same file, same file id | the file id derives from the inode number and subvolume |
@@ -72,3 +72,4 @@ written reason. Until those images exist, MNT-2 and MNT-5 stay `missing` in the 
 | 2026-12-18 | minor | Target: the pin is 66f0d49 (2026-12-15); the format range is unchanged (decision 2026-12-18) |
 | 2026-12-20 | minor | Subvolumes and snapshots: a directory at its dirent; a snapshot hides its source's nested subvolumes (decision 2026-12-20) |
 | 2026-12-29 | minor | Forbidden and control characters, a trailing dot or space: lookalikes instead of private-use codepoints, for `export` and the drive (decision 2026-12-29). Find and replace turns them back, but for a name that had a lookalike before |
+| 2026-12-29 | minor | No output limit: `--max-output`, `--no-limit` and exit 8 are gone, a full target ends the export with exit 3; holes are sparse on NTFS too (decision "2026-12-29: messages beyond Linux, and no output limit") |

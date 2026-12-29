@@ -1,4 +1,5 @@
-# The one crate of ours with `unsafe`: what a drive needs of WinFsp's DLL and of Windows.
+# The one crate of ours with `unsafe`: what a drive needs of WinFsp's DLL and of Windows, and
+# files with holes.
 # It knows nothing of bcachefs. Off Windows only its types are built.
 [package]
 name = "winfsp"
@@ -20,6 +21,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",

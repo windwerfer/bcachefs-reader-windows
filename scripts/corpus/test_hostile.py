@@ -69,8 +69,8 @@ class FakeBcw:
         if args[0] == "export":
             return corpus.Answer(code, b"", err, corpus.sha(b""), {f: corpus.sha(f) for f in files})
         if args == corpus.CHECK:
-            # the output limit is an export's
-            return check_answer(0 if code == corpus.Exit.TOO_BIG else code, self.whole(len(files)), err)
+            # what the target does not take is an export's
+            return check_answer(0 if code == corpus.Exit.HOST_IO else code, self.whole(len(files)), err)
         text = b"".join(b"f 0644 1 1.5 %s\n" % f for f in files if args[0] == "list")
         return corpus.Answer(code, text, err, corpus.sha(text), {})
 
@@ -324,7 +324,7 @@ class HostileOne(unittest.TestCase):
 
     def test_less_read_with_an_error_is_clean(self):
         self.wrong.append(4096)
-        self.code = corpus.Exit.TOO_BIG
+        self.code = corpus.Exit.HOST_IO
         self.assertEqual(self.one(4096), ("clean", None))
         self.assertEqual([c[0] for c in self.calls], ["list", "export", "export", "subvolumes", "check"])
 

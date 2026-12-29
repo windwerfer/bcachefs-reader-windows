@@ -251,7 +251,6 @@ mod tests {
     use crate::test_tree::{PIECE, Scratch, TestTree, disk_with};
 
     const ALL: How = How {
-        max_output: u64::MAX,
         rescue: false,
         all: false,
         strict: false,

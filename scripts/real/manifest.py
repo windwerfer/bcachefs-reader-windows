@@ -108,7 +108,7 @@ def bcw_run(bcw, args, stdout=subprocess.PIPE):
 def bcw_sha(bcw, opts, source, path):
     """The sha256 of what `bcw cat` gives for @path, read as it comes."""
     h = hashlib.sha256()
-    with subprocess.Popen([bcw, "cat", "--no-limit"] + opts + [source, path], stdout=subprocess.PIPE,
+    with subprocess.Popen([bcw, "cat"] + opts + [source, path], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as p:
         for block in iter(lambda: p.stdout.read(BLOCK), b""):
             h.update(block)

@@ -81,7 +81,7 @@ target = "A deterministic subset of the corpus differential runs in CI on every 
 status = "partial"
 phase = 1
 gap = "G6"
-note = "ci.yml job port-corpus: corpus.py check --subset (bti profile windi-subset, 8 rows, the refusal and damaged rows and the output limit; docs/development.md says which and why), the generator cloned at the CORPUS pin; never run on GitHub yet (needs bcachefs-test-images pushed); locally 6 rows, 347 of 347 checks in about 3 min under Wine (2026-12-06)"
+note = "ci.yml job port-corpus: corpus.py check --subset (bti profile windi-subset, 8 rows, the refusal and damaged rows; docs/development.md says which and why), the generator cloned at the CORPUS pin; never run on GitHub yet (needs bcachefs-test-images pushed); locally 6 rows, 347 of 347 checks in about 3 min under Wine (2026-12-06)"
 
 [[item]]
 id = "TEST-3"

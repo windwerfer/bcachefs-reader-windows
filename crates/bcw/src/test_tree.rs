@@ -41,6 +41,8 @@ struct Node {
     moved: bool,
     /// Where its extents are cannot be read here.
     blind: Range<usize>,
+    /// Without extents.
+    hole: Range<usize>,
     entries: Vec<(Vec<u8>, u64)>,
     doubtful_names: bool,
     /// What its directory says it is, if not what it is.
@@ -55,7 +57,6 @@ struct Node {
 pub struct TestTree {
     nodes: HashMap<u64, Node>,
     next: u64,
-    damaged: bool,
     /// The live subvolumes, and where each is.
     subvolumes: Vec<(SubvolInum, Place)>,
     disk_missing: bool,
@@ -73,7 +74,6 @@ impl TestTree {
         TestTree {
             nodes: HashMap::from([(SubvolInum::ROOT.inum, root)]),
             next: SubvolInum::ROOT.inum + 1,
-            damaged: false,
             subvolumes: vec![(SubvolInum::ROOT, Place::At(b"/".to_vec()))],
             disk_missing: false,
             reads: Cell::new(0),
@@ -213,9 +213,17 @@ impl TestTree {
         self.add(path, node)
     }
 
-    /// `fs/` lost something of it.
-    pub fn damaged(mut self) -> Self {
-        self.damaged = true;
+    /// The file at @path has no data in @hole.
+    pub fn hole(mut self, path: &str, hole: Range<usize>) -> Self {
+        let file = self.find(path);
+        self.nodes.get_mut(&file).unwrap().hole = hole;
+        self
+    }
+
+    /// The inode of the file at @path says that it has @size bytes.
+    pub fn size_is(mut self, path: &str, size: u64) -> Self {
+        let file = self.find(path);
+        self.nodes.get_mut(&file).unwrap().size = size;
         self
     }
 
@@ -340,10 +348,6 @@ impl Tree for TestTree {
         PIECE as u64
     }
 
-    fn damaged(&self) -> bool {
-        self.damaged
-    }
-
     fn live(&self) -> Result<Vec<SubvolInum>> {
         Ok(self.subvolumes.iter().map(|s| s.0).collect())
     }
@@ -362,7 +366,7 @@ impl Tree for TestTree {
         self.reads.set(self.reads.get() + 1);
         let node = self.node(file.0)?;
         let range = range.start as usize..range.end as usize;
-        let meets = |b: &Range<usize>| b.start < range.end && range.start < b.end;
+        let meets = |b: &Range<usize>| !b.is_empty() && b.start < range.end && range.start < b.end;
         unless(node.bad.iter().any(meets), "reading file data")?;
         // past its data it is a hole
         let there = node.data.iter().skip(range.start).copied();
@@ -382,7 +386,15 @@ impl Tree for TestTree {
 
     fn data_from(&self, file: Inode<'_>, from: u64) -> Option<u64> {
         let node = &self.nodes[&file.0.inum];
+        let hole = node.hole.start as u64..node.hole.end as u64;
+        let from = if hole.contains(&from) { hole.end } else { from };
         (from < node.data.len() as u64).then_some(from)
+    }
+
+    fn blind_to(&self, file: Inode<'_>, from: u64) -> Option<u64> {
+        let node = &self.nodes[&file.0.inum];
+        let blind = node.blind.start as u64..node.blind.end as u64;
+        blind.contains(&from).then_some(blind.end)
     }
 
     fn evidence(&self, file: Inode<'_>) -> Evidence {
@@ -423,6 +435,10 @@ impl Out for Limited {
         let left = self.room.get().checked_sub(data.len());
         self.room.set(left.ok_or(self.full)?);
         self.out.write(data)
+    }
+
+    fn skip(&mut self, len: u64) {
+        self.out.skip(len);
     }
 
     fn finish(self: Box<Self>) -> io::Result<File> {

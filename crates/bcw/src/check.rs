@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Reads the tree below @path and says in @report what an export would, but for
-/// what is only the target's: paths too long for Windows, and the output limit.
+/// what is only the target's: paths too long for Windows, and a full disk.
 /// The new file @list, if one is wanted, gets all that is named; it is made before the
 /// files are read, so that no long check ends without one.
 pub fn check(
@@ -151,7 +151,6 @@ mod tests {
             assert!(said.contains(&line), "{said}");
             let to = Scratch::new("check-names");
             let how = How {
-                max_output: u64::MAX,
                 rescue: false,
                 all: false,
                 strict: false,
@@ -203,7 +202,6 @@ mod tests {
     #[test]
     fn a_check_judges_as_an_export_does() {
         const HOW: How = How {
-            max_output: u64::MAX,
             rescue: false,
             all: false,
             strict: false,
@@ -221,7 +219,7 @@ mod tests {
             // a small file's reasons are all told, a large one's first alone
             new().file_cut("a", b"1", 0).doubtful("a", 1),
             new().file_cut("a", LARGE, PIECE).doubtful("a", 1),
-            new().file("a", LARGE).doubtful("a", 512).damaged(),
+            new().file("a", LARGE).doubtful("a", 512),
             new().dir("d").doubtful_dir("d").file("d/a", LARGE),
             new().file("a", b"1").doubtful_dir(""),
             new()
@@ -469,7 +467,7 @@ mod tests {
         let (code, said) = checked(&img);
         assert_eq!(code, 0, "{said}");
         // a size that is all hole takes one read
-        let img = img.file_of("huge", 1 << 60).damaged();
+        let img = img.file_of("huge", 1 << 60);
         let before = img.reads();
         let (code, said) = checked(&img);
         assert_eq!(code, 0, "{said}");

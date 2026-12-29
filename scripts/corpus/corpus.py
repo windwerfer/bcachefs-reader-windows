@@ -120,7 +120,6 @@ class Exit(enum.IntEnum):
     NOT_FOUND = 5
     READ = 6
     NAME = 7
-    TOO_BIG = 8
 
 
 CLEAN_CODES = {0, *Exit}
@@ -608,8 +607,6 @@ WHOLE = rb"(?m)^(?:  (\d+) files? whole|bcw: Check finished: no damage found in 
 # How many files could not be checked: on a line of its own if a disk is missing, else with the damaged index
 UNCHECKED = rb"(?m)^(?:  |(?:bcw: )?" + INDEX_DAMAGED + rb"\. )(\d+) files? (?:copied that |(?:was|were) copied that |that )?could not be checked"
 JUDGED = rb"(?m)^bcw: (?:not read|not finished|not reached|note: the last|the image is) ?.*$"  # what both say in the same words
-PAST_LIMIT = rb"(?m)^bcw: too large: (.*): \d+ bytes, more than "
-MORE = re.compile(rb"bcw: not (?:read|finished|reached): more, only counted from here on\r?$")
 
 
 def whole_files(a):
@@ -626,9 +623,9 @@ def unchecked_files(a):
 
 def disagreement(export, check):
     """What the answer @check, `bcw check`'s, says otherwise than @export, that of a plain export of the same image. An
-    export also ends for the target's sake: the output limit."""
-    if export.returncode == Exit.TOO_BIG:
-        return [] if check.returncode in (0, Exit.READ) else ["exit %d" % check.returncode]
+    export also fails for the target's sake: it may not take a file of a size that an inode can claim."""
+    if export.returncode == Exit.HOST_IO:
+        return [] if check.returncode in (0, Exit.READ, Exit.HOST_IO) else ["exit %d" % check.returncode]
     wrong = []
     if check.returncode != export.returncode:
         wrong.append("exit %d, the export's %d" % (check.returncode, export.returncode))
@@ -644,14 +641,6 @@ def disagreement(export, check):
     want = [sum(not is_list(export, f) for f in export.files) - unchecked, unchecked, *(number(export, words) for words, _ in COUNTED)]
     got = [whole_files(check), unchecked_files(check), *(number(check, words) for _, words in COUNTED)]
     said, says = (re.findall(JUDGED, a.stderr) + [INDEX_DAMAGED] * (re.search(MISSING, a.stderr) is not None) for a in (export, check))
-    large = number(export, rb"files? left out because of the output limit")
-    if large:  # the check has read them: they are of any kind, and named if they are not whole
-        want, got = [sum(want[:5]) + large], [sum(got[:5])]
-        left_out = tuple(b"bcw: not %s: %s: " % (kind, path) for path in re.findall(PAST_LIMIT, export.stderr)
-                         for kind in (b"read", b"finished", b"reached"))
-        says = [line for line in says if not line.startswith(left_out)]
-        if any(map(MORE.match, said + says)):  # with them it comes to the most lines sooner
-            says = said
     if said != says:
         wrong.append("it says %s, the export %s" % (sorted(set(says) - set(said))[:3], sorted(set(said) - set(says))[:3]))
     if want != got:
@@ -1369,9 +1358,9 @@ def unchecked_part(a):
 
 def list_of(a):
     """The sha256 of the list that bcw's answer @a must have written: every line that names an unread entry or one that was being
-    changed, then those past the output limit, then the symlinks and special files, last those that could not be checked. For at
+    changed, then the symlinks and special files, last those that could not be checked. For at
     most 100 of each, as past that stderr names no more."""
-    lines = (line + b"\n" for kind in (rb"not (?:read|finished|reached)", rb"too large", rb"not supported")
+    lines = (line + b"\n" for kind in (rb"not (?:read|finished|reached)", rb"not supported")
              for line in re.findall(rb"(?m)^bcw: (%s: .*?)\r?$" % kind, a.stderr))
     return sha(b"".join(lines) + unchecked_part(a))
 
@@ -1398,7 +1387,7 @@ def ending(copied, damaged, rescue=False, left_out=0, others=0):
 
 
 @functools.lru_cache(maxsize=8)
-def unread_paths(text, before=b"", kinds=b"not read|not finished|too large"):
+def unread_paths(text, before=b"", kinds=b"not read|not finished"):
     """The paths that the lines of bcw's @text that start with @before name as not there, or by @kinds, their bytes: bcw
     writes only what cannot be printed as \\xHH. No name on Windows has a colon."""
     shown = re.findall(rb"(?m)^%s(?:%s): /(.*?): " % (before, kinds), text)
@@ -1655,6 +1644,85 @@ def check_astray(t, img, p, scratch):
     return good
 
 
+# Sizes that an inode may claim, in bytes: one that every target takes, and the largest there is, which none does
+SPARSE, NO_SIZE = 256 << 20, (1 << 64) - 1
+
+
+def zeroes_after(data, size):
+    """The sha256 of @data and zeroes up to @size bytes."""
+    h, block = hashlib.sha256(data), bytes(1 << 20)
+    for at in range(len(data), size, len(block)):
+        h.update(block[:size - at])
+    return h.hexdigest()
+
+
+def check_sizes(t, img, p, scratch):
+    """Copies of the image @img of v1.40-plain in which the inode of BIG claims far more than its data. There is no limit: if
+    nothing else is against the file it is given whole, its hole too, as Linux gives it, or if the target takes no such file
+    that is said, and all others are given. If its size may be wrong `cat` ends with its data, and a rescue leaves it out if
+    the target does not take it. None of it takes longer for the size."""
+    with open(img, "rb") as f:
+        whole = f.read()
+    base = p.native(EXPORT, [img], out=os.path.join(scratch, "base"))
+    text = p.native(["cat", IMGS, BIG.decode()], [img]).stdout
+    sectors, copy, good = (len(text) + 511) // 512, os.path.join(scratch, "sizes.img"), True
+    rest, cat = {f: s for f, s in base.files.items() if f != BIG}, ["cat", IMGS, BIG.decode()]
+    part, no_room = {BIG + b".incomplete": zeroes_after(text, SPARSE)}, b" bytes may be wrong too, and has no room in the target "
+    for size, more, args, code, want, said in (
+            (SPARSE, 0, EXPORT, 0, {**rest, BIG: zeroes_after(text, SPARSE)}, b"Export finished. "),
+            (SPARSE, 8, RESCUE, Exit.READ, {**rest, **part}, b""),
+            (NO_SIZE, 0, EXPORT, Exit.HOST_IO, rest, b"\nbcw: not written: /%s: " % BIG),
+            (NO_SIZE, 0, CHECK, 0, {}, b"no damage found"),
+            (NO_SIZE, 8, RESCUE, Exit.READ, rest, no_room),
+            (NO_SIZE, 8, cat, Exit.READ, {}, b"; its size of %d bytes may be wrong too, so only the first " % NO_SIZE)):
+        data = bytearray(whole)
+        changed = damage.change_inodes(data, sectors, len(text), new_sectors=sectors + more, new_size=size)
+        with open(copy, "wb") as f:
+            f.write(data)
+        for who, a in zip(("bcw.exe", "native"), run_both(args, [copy], copy, p)):
+            files = {f: s for f, s in a.files.items() if not is_list(a, f)}
+            right = files == want and (args != cat or a.stdout.startswith(text) and not a.stdout[len(text):].strip(b"\0"))
+            good &= t.check(changed == 1 and a.returncode == code and right and said in a.stderr,
+                            "sizes: %d bytes, %d sectors too many: %s: %s: exit %d, want %d and %r; %d inodes changed; files not as "
+                            "wanted: %s: %s" % (size, more, asked(args), who, a.returncode, code, said, changed,
+                                                sorted(set(files.items()) ^ set(want.items()))[:5], a.stderr[-300:]))
+    print("%-14s %s" % ("sizes", ok(good)))
+    return good
+
+
+def check_unreadable_index(t, p, scratch):
+    """A filesystem with a file of so many extents that a part of the index holds nothing else, and that part cannot be read: a
+    rescue gives all of the file that is around it, each byte at its place, and zeroes there; and if its inode claims the
+    largest size there is too, the rescue comes to its end all the same."""
+    img, = format_own(p.oracle, scratch, ["--encoded_extent_max=4k"], ["index.img"], ("large", "small"))
+    with open(img, "rb") as f:
+        whole = f.read()
+    text, copy, good, part = own_data("large"), os.path.join(scratch, "part.img"), True, b"large.incomplete"
+    for size in (len(text), NO_SIZE):
+        data = bytearray(whole)
+        changed = damage.change_inodes(data, len(text) // 512, len(text), new_size=size)
+        broken = damage.break_later_leaves(data, damage.EXTENTS, damage.MAGIC)
+        with open(copy, "wb") as f:
+            f.write(data)
+        for (who, out), a in zip((("bcw.exe", ".wine.out"), ("native", ".native.out")), run_both(RESCUE, [copy], copy, p)):
+            right = named(a, b"large") and a.files.get(b"small") == sha(own_data("small"))
+            if size == NO_SIZE:
+                right &= part not in a.files and b" has no room in the target " in a.stderr
+            elif right and part in a.files:
+                with open(os.path.join(long_path(copy + out), part.decode()), "rb") as f:
+                    saved = f.read()
+                lost = sum(saved[i:i + 4096] != text[i:i + 4096] for i in range(0, len(text), 4096))
+                right = len(saved) == len(text) and 0 < lost < len(text) // 4096 * 2 // 3 and all(
+                    saved[i:i + 4096] in (text[i:i + 4096], bytes(4096)) for i in range(0, len(text), 4096))
+            else:
+                right = False
+            good &= t.check(changed == 1 and broken > 0 and a.returncode == Exit.READ and right,
+                            "unreadable index: %d bytes: %s: exit %d, want %d; the files %s; %d inodes, %d nodes changed: %s"
+                            % (size, who, a.returncode, Exit.READ, "right" if right else "wrong", changed, broken, a.stderr[-300:]))
+    print("%-14s %s" % ("part-of-index", ok(good)))
+    return good
+
+
 EARLY = b"big/entry-00000-"
 
 
@@ -1795,7 +1863,7 @@ def check_above(t, img, p, scratch):
 
 
 # The files of format_own()'s filesystems. Upstream's format writes no inline data, whatever the size
-OWN = {"data": 1500000, "small": 9000, "empty": 0}
+OWN = {"data": 1500000, "small": 9000, "empty": 0, "large": 12 << 20}
 HOLE = 1 << 20  # and "hole", without any data
 
 
@@ -1803,7 +1871,7 @@ def own_data(name):
     return random.Random("own " + name).randbytes(OWN[name])
 
 
-def format_own(oracle, scratch, options, images, names=tuple(OWN), linked=False):
+def format_own(oracle, scratch, options, images, names=("data", "small", "empty"), linked=False):
     """New @images in @scratch, one filesystem formatted with @options that holds the files @names of OWN and "hole"; their paths.
     If @linked, "small" has a second name, "hard", and "soft" is a symlink to it."""
     src, imgs = os.path.join(scratch, "own"), [os.path.join(scratch, i) for i in images]
@@ -2177,7 +2245,7 @@ def check_losses(t, built, p, work, fixture=None):
         return lambda t, img, p, scratch: check(t, p, scratch)
     checks = [(DAMAGED_BASE, check_lost), (DAMAGED_BASE, check_rescue), (DAMAGED_BASE, check_unreached),
               *((row, functools.partial(check_parts, row=row)) for row in PARTS),
-              ("v1.40-plain", check_counts), ("v1.40-plain", check_astray), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
+              ("v1.40-plain", check_counts), ("v1.40-plain", check_astray), ("v1.40-plain", check_sizes), ("v1.40-plain", own(check_unreadable_index)), ("v1.40-plain", check_unfinished), ("v1.40-plain", check_repaired), ("big-dir", check_above), ("big-dir", check_order),
               ("unclean", check_journal),
               ("unclean", own(check_early)), ("v1.40-plain", own(check_unchecked)), ("v1.40-plain", own(check_links)),
               ("multi-2dev", own(check_one_disk)),
@@ -2193,23 +2261,6 @@ def check_losses(t, built, p, work, fixture=None):
             except STOPS as e:
                 t.check(False, "lost data: %s: %s: %s" % (row, type(e).__name__, e))
     return passed
-
-
-def check_limits(t, work, p, counts):
-    """The output cap (bcw --max-output): over it, cat and export exit 8 and write nothing."""
-    imgs = [os.path.join(work, "v1.40-plain", "v1.40-plain.img")]
-    if not t.check(os.path.exists(imgs[0]), "output limit: %s was not built" % imgs[0]):
-        return
-    good = True
-    for cmd in (["cat", "--max-output", "1", IMGS, "files/size-4096.bin"],
-                ["export", "--max-output", "1", IMGS, OUT]):
-        w, n, out = run_both(cmd, imgs, imgs[0] + ".limit", p)
-        good &= t.check(w.returncode == Exit.TOO_BIG == n.returncode and not w.stdout and not os.path.exists(out)
-                        and b"output limit" in w.stderr,
-                        "output limit: %s: exit %d (native %d), want %d and nothing written: %s"
-                        % (cmd[0], w.returncode, n.returncode, Exit.TOO_BIG, w.stderr[-300:]))
-    counts["output_limited"] += good
-    print("%-14s %s" % ("output-limit", ok(good)))
 
 
 class Images:
@@ -2352,13 +2403,13 @@ STOPS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)
 
 def check_images(t, source, p, work, blocked_ok=True):
     """Every check of @source's rows: the image rows, the refusals, the damaged rows (with snapshots among
-    them) and the output limit: the counts. A BLOCKED row is counted, or with @blocked_ok false, fails."""
+    them): the counts. A BLOCKED row is counted, or with @blocked_ok false, fails."""
     counts = {"images": 0, "list_match": 0, "hash_match": 0, "show_super_match": 0, "refused_correctly": 0,
               "compressed_rows_verified": 0, "blocked_rows": 0, "images_unchanged": 0, "old_version_rows": 0,
               "unclean_rows": 0, "casefold_rows": 0, "big_dir_rows": 0, "multi_device_rows": 0, "encrypted_rows": 0,
               "snapshot_rows": 0, "damaged_subvol": 0,
               "refused_future": 0, "future_compatible_read": 0,
-              "refused_damaged": 0, "output_limited": 0}
+              "refused_damaged": 0}
     blocked = source.blocked()
     counts["blocked_rows"] = len(blocked)
     manifests = {}
@@ -2383,7 +2434,6 @@ def check_images(t, source, p, work, blocked_ok=True):
             counts["damaged_subvol"] += check_damaged(t, name, source.changed(name), p, manifests[DAMAGED_BASE])
         except STOPS as e:
             t.check(False, "%s: %s: %s" % (name, type(e).__name__, e))
-    check_limits(t, work, p, counts)
     counts["checks"], counts["passes"] = t.checks, t.passes
     return counts
 

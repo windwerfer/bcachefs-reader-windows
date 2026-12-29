@@ -13,6 +13,9 @@ pub trait Out {
     /// @data at the end of what was written so far.
     fn write(&mut self, data: &[u8]) -> io::Result<()>;
 
+    /// @len zeroes there, in no time.
+    fn skip(&mut self, len: u64);
+
     /// The file, all of it written.
     fn finish(self: Box<Self>) -> io::Result<File>;
 }
@@ -20,6 +23,10 @@ pub trait Out {
 impl Out for SparseFile {
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
         SparseFile::write(self, data)
+    }
+
+    fn skip(&mut self, len: u64) {
+        SparseFile::skip(self, len);
     }
 
     fn finish(self: Box<Self>) -> io::Result<File> {
@@ -33,8 +40,18 @@ pub type Create<'a> = dyn Fn(&Path) -> io::Result<Box<dyn Out>> + 'a;
 /// A new file at @path; one that is there is left alone, an error.
 pub fn create(path: &Path) -> io::Result<Box<dyn Out>> {
     let f = File::options().write(true).create_new(true).open(path)?;
-    Ok(Box::new(SparseFile::new(f)))
+    Ok(Box::new(SparseFile::new(f, will_have_holes)))
 }
+
+/// Without this a hole takes room on NTFS. A disk that has no holes refuses it, and then the
+/// file is as large there as it says.
+#[cfg(windows)]
+fn will_have_holes(file: &File) {
+    let _ = winfsp::sparse::set(file);
+}
+
+#[cfg(not(windows))]
+fn will_have_holes(_: &File) {}
 
 /// create() for what goes to @to. A write to a network drive can fail as late as at the
 /// close of the file, and `File`'s drop says nothing of that: there each file is flushed
@@ -71,6 +88,10 @@ impl Out for Flushed {
         self.0.write(data)
     }
 
+    fn skip(&mut self, len: u64) {
+        self.0.skip(len);
+    }
+
     fn finish(self: Box<Self>) -> io::Result<File> {
         let f = self.0.finish()?;
         taken(f.sync_all())?;
@@ -94,6 +115,13 @@ pub fn is_full(e: &io::Error) -> bool {
     matches!(e.kind(), QuotaExceeded | StorageFull)
 }
 
+/// Whether @e means that a file of that size cannot be there: the disk is full, or never
+/// takes one so large.
+pub fn has_no_room(e: &io::Error) -> bool {
+    use io::ErrorKind::{FileTooLarge, InvalidInput};
+    is_full(e) || matches!(e.kind(), FileTooLarge | InvalidInput)
+}
+
 /// Where a file goes that is only looked at.
 pub struct Nowhere;
 
@@ -101,6 +129,8 @@ impl Out for Nowhere {
     fn write(&mut self, _: &[u8]) -> io::Result<()> {
         Ok(())
     }
+
+    fn skip(&mut self, _: u64) {}
 
     fn finish(self: Box<Self>) -> io::Result<File> {
         Err(io::ErrorKind::Unsupported.into())

@@ -37,9 +37,6 @@ pub trait Tree {
     /// The most one read() is asked for.
     fn piece(&self) -> u64;
 
-    /// Whether what was read so far may be wrong: also sizes, then.
-    fn damaged(&self) -> bool;
-
     /// The roots of the subvolumes and snapshots that hold files.
     fn live(&self) -> Result<Vec<SubvolInum>>;
 
@@ -61,6 +58,10 @@ pub trait Tree {
     /// Where the first data of @file at @from or after it is, if there is any: what
     /// is before it reads as zeroes. @from if that cannot be read.
     fn data_from(&self, file: File<'_>, from: u64) -> Option<u64>;
+
+    /// If where the data of @file at @from is cannot be read: up to where that is so. It can be
+    /// past the end of the file.
+    fn blind_to(&self, file: File<'_>, from: u64) -> Option<u64>;
 
     /// Why @file cannot be trusted though all of it could be read.
     fn evidence(&self, file: File<'_>) -> Evidence;

@@ -14,9 +14,9 @@ reason is its safety comment (AGENTS.md rule 1.9).
 | Directory | Sites | Lines | With a comment | Without |
 |---|---|---|---|---|
 | `xtask` | 0 | 0 | 0 | 0 |
-| `crates/winfsp` | 49 | 483 | 29 | 20 |
+| `crates/winfsp` | 50 | 495 | 30 | 20 |
 | `bcachefs-tools/os/windows_user` | 60 | 157 | 11 | 49 |
-| All | 109 | 640 | 40 | 69 |
+| All | 110 | 652 | 41 | 69 |
 
 ## Sites
 
@@ -98,6 +98,7 @@ reason is its safety comment (AGENTS.md rule 1.9).
 | crates/winfsp/src/process.rs | 60 | 1 | yes | `let job = Tie(unsafe { OwnedHandle::from_raw_handle(job) });` |
 | crates/winfsp/src/process.rs | 64 | 8 | yes | `let set = unsafe {` |
 | crates/winfsp/src/process.rs | 76 | 1 | yes | `match unsafe { AssignProcessToJobObject(job.0.as_raw_handle(), process` |
+| crates/winfsp/src/sparse.rs | 16 | 12 | yes | `let done = unsafe {` |
 | crates/winfsp/src/stand_in.rs | 87 | 17 | yes | `unsafe extern "C" fn create(` |
 | crates/winfsp/src/stand_in.rs | 105 | 6 | no | `unsafe extern "C" fn set_mount_point(_: Fs, _: *const u16) -> Status {` |
 | crates/winfsp/src/stand_in.rs | 112 | 9 | no | `unsafe extern "C" fn start(fs: Fs, _: u32) -> Status {` |

@@ -285,7 +285,7 @@ Without `--damage` such a line is refused (exit 2). `bcw subvolumes IMAGE` lists
 Linux and the series' Linux `bcachefs` (as format and show-super oracle: the series leaves Linux
 behaviour unchanged, so a second, pure upstream build would cost a build for nothing), on the rows
 of bti's profile `windi-subset` (`v1.40-plain`, `compress-zstd`, `names`, `v1.37-empty`, `casefold`, `multi-2dev`, `encrypted`,
-`snapshots`) plus every refusal row, the damaged rows and the output-limit check. `snapshots` takes its subvolumes and
+`snapshots`) plus every refusal row, and the damaged rows. `snapshots` takes its subvolumes and
 snapshots from the fixture writer, which the job builds (`port-tests.sh fixture`) and passes as `FIXTURE` (WRITER
 `""`); the canary passes none, so there the row and its damaged copies are BLOCKED. Each job that needs the generator
 clones it beside the checkout with `scripts/corpus-fetch.sh`. Left out, each for a reason: `compress-lz4` and

@@ -8,6 +8,7 @@ usage: python3 -I scripts/corpus/test_checks.py
 """
 
 import contextlib
+import dataclasses
 import io
 import os
 import re
@@ -32,12 +33,7 @@ GOOD = {"images": 7, "list_match": 7, "hash_match": 7, "show_super_match": 7, "r
         "compressed_rows_verified": 1, "blocked_rows": 0, "images_unchanged": 7, "old_version_rows": 1,
         "unclean_rows": 0, "casefold_rows": 1, "big_dir_rows": 0, "multi_device_rows": 1, "encrypted_rows": 1,
         "snapshot_rows": 0, "damaged_subvol": 0, "refused_future": 4, "future_compatible_read": 1,
-        "refused_damaged": 2, "output_limited": 1}
-
-
-def snapshot_failures(t):
-    """@t's failures but the output limit's, whose row (v1.40-plain) the snapshot tests do not build."""
-    return [f for f in t.failures if not f.startswith("output limit: ")]
+        "refused_damaged": 2}
 
 
 def answer(code, out=b"", err=b"", files=None, sha=None):
@@ -112,8 +108,6 @@ class World:
             base = os.path.join(self.work, corpus.DAMAGED_BASE, "manifest.tsv")
             return damaged_reply(what, args, corpus.read_manifest(base))
         row, m = what, corpus.read_manifest(os.path.join(self.work, what, "manifest.tsv"))
-        if "--max-output" in args:
-            return answer(Exit.TOO_BIG, err=b"over the output limit")
         if SPECS[row]["locked"]:
             refused = self.locked(args, key, places)
             if refused:
@@ -194,7 +188,6 @@ class CheckImages(unittest.TestCase):
         self.assert_counts(counts)
         self.assertEqual((counts["checks"], counts["passes"]), (t.checks, t.checks))
         self.assertIn("names          list ok  data ok  show-super ok  unchanged ok  strict names refused ok\n", out)
-        self.assertIn("output-limit   ok\n", out)
         self.assertIn("scrypt-huge    refused ok\n", out)
 
     def test_bti_s_self_checks_are_checks(self):
@@ -205,7 +198,7 @@ class CheckImages(unittest.TestCase):
 
     def test_the_snapshot_rows_pass_with_their_self_checks(self):
         t, counts, out = self.run_checks(rows=("snapshots", "snapshots-deep"))
-        self.assertEqual(snapshot_failures(t), [])
+        self.assertEqual(t.failures, [])
         self.assertEqual((counts["images"], counts["snapshot_rows"], counts["list_match"]), (2, 2, 2))
         self.assertIn("snapshots      list ok  data ok  show-super ok  unchanged ok\n", out)
         self.assertEqual(counts["damaged_subvol"], len(corpus.DAMAGED))
@@ -220,14 +213,14 @@ class CheckImages(unittest.TestCase):
         checks = dict(fakebti.ROWS["snapshots"][3], **{"fsck -n": False})
         t, counts, _ = self.run_checks(rows=("snapshots",), checks={"snapshots": checks})
         self.assertEqual(counts["snapshot_rows"], 0)
-        self.assertEqual(snapshot_failures(t), ["snapshots: bti's self-check fsck -n: False"])
+        self.assertEqual(t.failures, ["snapshots: bti's self-check fsck -n: False"])
 
     def test_too_few_dirent_nodes_fail_the_big_dir_row(self):
         for got, rows in ((3, 1), (1, 0)):
             checks = {"big-dir": {"dirent btree nodes": {"min": 2, "got": got}}}
             t, counts, _ = self.run_checks(rows=("big-dir",), checks=checks)
             self.assertEqual(counts["big_dir_rows"], rows)
-            self.assertEqual(snapshot_failures(t), [] if rows else [
+            self.assertEqual(t.failures, [] if rows else [
                 "big-dir: bti's self-check dirent btree nodes: {'got': 1, 'min': 2}"])
 
     def test_an_image_built_without_self_checks_fails(self):
@@ -241,8 +234,8 @@ class CheckImages(unittest.TestCase):
         self.world.flaw = flaw
         t, counts, _ = self.run_checks(rows=("snapshots",))
         self.assertEqual(counts["snapshot_rows"], 0)
-        self.assertEqual(len(snapshot_failures(t)), 1, t.failures)
-        self.assertTrue(snapshot_failures(t)[0].startswith(
+        self.assertEqual(len(t.failures), 1, t.failures)
+        self.assertTrue(t.failures[0].startswith(
             "snapshots: bcw subvolumes: exit 0 (native 0), not expect/snapshots.subvolumes: "), t.failures)
 
     def flawed(self, flaw, **changed):
@@ -370,12 +363,6 @@ class CheckImages(unittest.TestCase):
         t, _, _ = self.run_checks(rows=("names",), manifests=False)
         self.assertIn("names: the manifest differs from bcachefs-test-images' manifests/names", t.failures)
 
-    def test_no_output_limit_check_without_the_plain_row(self):
-        t, counts, _ = self.run_checks(rows=("names",))
-        self.assertEqual(counts["output_limited"], 0)
-        self.assertIn("output limit: %s was not built" % os.path.join(self.dir.name, "v1.40-plain", "v1.40-plain.img"),
-                      t.failures)
-
     def test_where_the_images_are(self):
         built = self.world.build(("v1.40-plain", "multi-2dev"))
         with self.assertRaisesRegex(RuntimeError, "not in index.json"):
@@ -432,16 +419,7 @@ class CheckAgrees(unittest.TestCase):
 
     def test_what_only_the_target_refuses(self):
         for got, wrong in ((0, []), (Exit.READ, []), (Exit.OPEN, ["exit 4"])):
-            self.assertEqual(corpus.disagreement(answer(Exit.TOO_BIG), answer(got)), wrong)
-        # of a damaged image a file past the limit is left out, but checked
-        a = answer(6, files={b"a": "1"}, err=b"bcw: too large: /b: 9 bytes, more than the output limit of 5\nbcw: Export\n  1 file copied\n"
-                                              b"  1 file left out because of the output limit\n")
-        for words, wrong in ((b"  2 files whole\n", 0), (b"  1 file whole\n  1 damaged file\n", 0), (b"  1 file whole\n", 1),
-                             (b"bcw: not read: /b: damaged: EIO\n  1 file whole\n  1 damaged file\n", 0),
-                             (b"bcw: not read: /c: damaged: EIO\n  1 file whole\n  1 damaged file\n", 1),
-                             (b"  1 file whole\nPart of the disk's index is damaged. 1 file could not be checked.\n", 0),
-                             (b"bcw: not read: /b: x\nbcw: not read: more, only counted from here on\n  2 files whole\n", 0)):
-            self.assertEqual(len(corpus.disagreement(a, answer(6, err=words))), wrong, words)
+            self.assertEqual(corpus.disagreement(answer(Exit.HOST_IO), answer(got)), wrong)
 
     def test_it_is_asked_after_each_plain_export(self):
         asked, t = [], corpus.Tally()
@@ -475,6 +453,8 @@ class CmdCheck(unittest.TestCase):
                     mock.patch.object(corpus, "check_parts", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_counts", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_astray", lambda *a, **kw: True), \
+                    mock.patch.object(corpus, "check_sizes", lambda *a, **kw: True), \
+                    mock.patch.object(corpus, "check_unreadable_index", lambda *a: True), \
                     mock.patch.object(corpus, "check_unfinished", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_repaired", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unchecked", lambda *a: True), \
@@ -773,12 +753,6 @@ class Unexplained(unittest.TestCase):
             b"not read: /a: EIO; nothing of it was exported\nnot supported: /l: a symlink\n"
             b"These files were copied, but could not be checked:\nnot verified: /d/b: the index\n"))
 
-    def test_a_file_past_the_output_limit_is_named_too(self):
-        said = b"bcw: not supported: /l: a symlink\n" + not_read(b"d/b").replace(b"not read", b"too large")
-        self.assertEqual(self.of({b"a": "1", b"d/c": "3"}, said), [])
-        self.assertEqual(corpus.list_of(answer(6, err=said)), corpus.sha(
-            b"too large: /d/b: EIO; nothing of it was exported\nnot supported: /l: a symlink\n"))
-
     def test_what_a_rescued_file_was(self):
         for saved, was in ((b"d/a.x.incomplete", b"d/a.x"), (b"a.incomplete-2", b"a"), (b"a.unverified.x", b"a.unverified.x"),
                            (b"d.incomplete/a", b"d.incomplete/a"), (b"a.x", b"a.x")):
@@ -846,7 +820,7 @@ class Unexplained(unittest.TestCase):
     def test_names_are_read_as_bcw_writes_them(self):
         name = "d e/Stra\u00dfe \U0001f600.txt".encode() + b"\xff\\\x01"
         shown = "d e/Stra\u00dfe \U0001f600.txt".encode() + rb"\xff\\\x01"
-        for kind in (b"not read", b"not finished", b"too large"):
+        for kind in (b"not read", b"not finished"):
             line = kind + b": /" + shown + b": why: that\n"
             self.assertEqual(corpus.untrue(answer(6, err=b"bcw: " + line), answer(0, files={name: "1"})), [])
             a = answer(6, err=b"bcw: %s: more, only counted from here on\n" % kind)
@@ -1176,6 +1150,102 @@ class Astray(unittest.TestCase):
         self.assertEqual(self.check(rest="2"), both)
         self.assertEqual(self.check(damaged_line(b"an inconsistency, see above", b". 1 file was copied that could not be checked"), "1"), both)
         self.assertEqual(len(self.check(rest="1", found=0)), 4)
+
+
+class Sizes(unittest.TestCase):
+    """The copies in which an inode claims far more than its data: images that hold what was changed."""
+    TEXT = b"t" * 8192
+
+    def check(self, changed=1, late=b"", **flaw):
+        """check_sizes()'s failures with a bcw.exe that has @flaw: of the answers right() gives, these are others."""
+        def change(data, sectors, size, new_sectors, new_size):
+            data[:] = b"%d %d" % (new_size, new_sectors - sectors)
+            return changed
+
+        def right(size, more, args):
+            cat = b"bcw: x; its size of %d bytes may be wrong too, so only the first 8192 are given" % size
+            if args[0] == "cat":
+                return answer(6, self.TEXT + late, cat)
+            if args == corpus.CHECK:
+                return answer(0, err=b"bcw: Check finished: no damage found in 2 files.\n")
+            text = corpus.sha(self.TEXT + bytes(corpus.SPARSE - 8192)) if size == corpus.SPARSE else None
+            name = corpus.BIG + b".incomplete" * bool(more)
+            files, err = {b"a": "1", **({name: text} if text else {})}, b"bcw: Export finished. 2 files copied.\n"
+            if more:
+                err = b"bcw: not read: /x: y bytes may be wrong too, and has no room in the target (z)\n"
+            elif not text:
+                err = b"bcw: x\nbcw: not written: /%s: too large\n" % corpus.BIG
+            return answer(6 if more else 0 if text else 3, files=files, err=err)
+
+        def bcw(**flaw):
+            def read(args, imgs, key=b"", timeout=600, **places):
+                with open(imgs[0], "rb") as f:
+                    size, _, more = f.read().partition(b" ")
+                if not size:
+                    return answer(0, self.TEXT) if args[0] == "cat" else answer(0, files={b"a": "1", corpus.BIG: "b"})
+                return dataclasses.replace(right(int(size), int(more), args), **flaw)
+            return read
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(corpus.damage, "change_inodes", change):
+            img = os.path.join(d, "a.img")
+            open(img, "wb").close()
+            good = corpus.check_sizes(t, img, corpus.Programs(None, bcw(), bcw(**flaw), False), d)
+        self.assertEqual((t.checks, good), (12, not t.failures))
+        return len(t.failures)
+
+    def test_each_is_given_as_far_as_it_can_be(self):
+        self.assertEqual(self.check(), 0)
+        for flaw, wrong in (({"changed": 0}, 12), ({"late": b"x"}, 2), ({"returncode": 8}, 6), ({"stderr": b""}, 5),
+                            ({"files": {}}, 4), ({"stdout": b""}, 1)):
+            self.assertEqual(self.check(**flaw), wrong, flaw)
+
+
+class UnreadableIndex(unittest.TestCase):
+    """The filesystem with a file of whose extents a part cannot be read."""
+    def check(self, saved=None, big=False, code=6, broken=1, small=corpus.sha(corpus.own_data("small"))):
+        """check_unreadable_index()'s failures with a bcw.exe that saves the file as @saved makes it of its data."""
+        text = corpus.own_data("large")
+        hole = text[:4096] + bytes(4096) + text[8192:]
+
+        def change(data, sectors, size, new_size):
+            data[:] = b"%d" % new_size
+            return 1
+
+        def bcw(saved, big, code, small):
+            def read(args, imgs, key=b"", timeout=600, **places):
+                with open(imgs[0], "rb") as f:
+                    no_size = f.read() == b"%d" % corpus.NO_SIZE
+                os.makedirs(places["out"], exist_ok=True)
+                files = {b"small": small}
+                if not no_size or big:
+                    files[b"large.incomplete"] = "1"
+                    with open(os.path.join(places["out"], "large.incomplete"), "wb") as f:
+                        f.write(saved(text) if saved else hole)
+                return answer(code, err=not_read(b"large") + b" has no room in the target " * no_size, files=files)
+            return read
+
+        def format_own(oracle, scratch, options, images, names=()):
+            path = os.path.join(scratch, images[0])
+            open(path, "wb").close()
+            return [path]
+        t = corpus.Tally()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(corpus, "format_own", format_own), \
+                mock.patch.object(corpus.damage, "change_inodes", change), \
+                mock.patch.object(corpus.damage, "break_later_leaves", lambda *a: broken):
+            good = corpus.check_unreadable_index(
+                t, corpus.Programs(None, bcw(None, False, 6, corpus.sha(corpus.own_data("small"))),
+                                   bcw(saved, big, code, small), False), d)
+        self.assertEqual((t.checks, good), (4, not t.failures))
+        return len(t.failures)
+
+    def test_what_is_around_it_is_saved(self):
+        self.assertEqual(self.check(), 0)
+        for flaw, wrong in (({"saved": lambda text: text}, 1), ({"saved": lambda text: text[:4096]}, 1),
+                            ({"saved": lambda text: bytes(4096) + text[:-4096]}, 1), ({"saved": lambda text: bytes(len(text))}, 1),
+                            ({"big": True}, 1), ({"code": 0}, 2), ({"broken": 0}, 4), ({"small": "0"}, 2)):
+            self.assertEqual(self.check(**flaw), wrong, flaw)
 
 
 class Unreached(unittest.TestCase):
@@ -1524,7 +1594,7 @@ class Links(unittest.TestCase):
 
 class Losses(unittest.TestCase):
     """That cmd_check runs the checks of lost data, on the rows that were built."""
-    CHECKS = ("lost rescue parts counts astray order links unreached unfinished repaired "
+    CHECKS = ("lost rescue parts counts astray sizes unreadable_index order links unreached unfinished repaired "
               "above journal early unchecked one_disk unplugged deep").split()
 
     def run_check(self, rows, blocked=(), passes=True):
@@ -1553,12 +1623,12 @@ class Losses(unittest.TestCase):
 
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
-        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "astray", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
+        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "astray", "sizes", "unreadable index", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
                  "unplugged", "deep"]
-        self.assertEqual(self.run_check(rows), (every, 0, "18"))
+        self.assertEqual(self.run_check(rows), (every, 0, "20"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-2], 0, "13"))
-        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "astray", "unfinished", "repaired", "unchecked", "links"], 0, "7"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-2], 0, "15"))
+        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "astray", "sizes", "unreadable index", "unfinished", "repaired", "unchecked", "links"], 0, "9"))
 
 
 class BtiCalls(unittest.TestCase):

@@ -11,6 +11,8 @@ mod layout;
 mod load;
 #[cfg(windows)]
 pub mod process;
+#[cfg(windows)]
+pub mod sparse;
 #[cfg(all(windows, feature = "stand-in"))]
 pub mod stand_in;
 #[cfg(windows)]

@@ -568,7 +568,7 @@ class Console(unittest.TestCase):
 # A bcw for manifest.py's --bcw: lists one file, one symlink and lost+found, and cats the file.
 FAKE_BCW = r"""
 import sys
-args = [a for a in sys.argv[1:] if a not in ("--no-limit", "-R")]
+args = [a for a in sys.argv[1:] if a != "-R"]
 if args[0] == "list":
     print("d 0755 0 1.000000000 d\\x01 x")
     print("f 0644 5 2.500000000 d\\x01 x/f\\\\g")

@@ -287,7 +287,7 @@ mod tests {
     fn only_a_crash_is_called_one() {
         let exit = |code: i32| End::of(status(code << 8));
         let signal = |signal: i32| End::of(status(signal));
-        for code in [0, 2, 3, 4, 5, 6, 7, 8] {
+        for code in [0, 2, 3, 4, 5, 6, 7] {
             assert_eq!(exit(code), End::Ours(code));
         }
         assert_eq!(exit(101), End::Panicked);
@@ -303,7 +303,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn only_a_crash_is_called_one() {
-        for code in [0, 2, 3, 4, 5, 6, 7, 8] {
+        for code in [0, 2, 3, 4, 5, 6, 7] {
             assert_eq!(End::of(status(code)), End::Ours(code as i32));
         }
         assert_eq!(End::of(status(101)), End::Panicked);
@@ -313,7 +313,7 @@ mod tests {
             assert_eq!(End::of(status(code)), End::Fault(name));
         }
         // the Task Manager, Ctrl+C, a program that does not start
-        for code in [1, 0xC000_013A, 0xC000_0142] {
+        for code in [1, 8, 0xC000_013A, 0xC000_0142] {
             assert_eq!(End::of(status(code)), End::Stopped(code as i32));
         }
     }

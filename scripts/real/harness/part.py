@@ -27,7 +27,7 @@ def rows(kit, *names):
     texts = {"hostile.tsv": header + "".join(lines), "hostile.json": json.dumps({n: linux[n] for n in names}, indent=1)}
     with open(os.path.join(bundle, "bundle.json")) as f:
         content = json.load(f)
-    content["order"] = [n for n in content["order"] if n in (*names, "v1.40-plain")]  # the output limit is tried on that one
+    content["order"] = [n for n in content["order"] if n in (*names, "v1.40-plain")]
     for name, text in texts.items():
         with open(os.path.join(bundle, name), "w", encoding="ascii", newline="\n") as f:
             f.write(text)
