@@ -231,8 +231,8 @@ class Btrees(unittest.TestCase):
         at = image.index(struct.pack("<II", 1 + 2 + 3 * len(item(ROOT, 1)) // 8, damage.FIELD_CLEAN))
         with self.assertRaises(StopIteration):
             damage.break_clean_item(image)
-        image[at + damage.CLEAN_START + 2] = damage.XATTRS
-        image[32768 - 4096 + at + damage.CLEAN_START + 2] = damage.XATTRS
+        image[at + damage.CLEAN_START + 2] = damage.LOGGED_OPS
+        image[32768 - 4096 + at + damage.CLEAN_START + 2] = damage.LOGGED_OPS
         self.assertEqual(damage.break_clean_item(image), 2)
         self.assertEqual([k for *_, k in damage.items(image, at + damage.CLEAN_START, at + 100)][0], KEYS)
 

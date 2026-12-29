@@ -21,7 +21,7 @@ CSUM, MAGIC, SEQ, FLAGS, U64S, LAST_SEQ, START = 0, 16, 24, 36, 40, 48, 56
 NO_FLUSH = 1 << 5
 SET_U64S, SET_KEYS = 22, 24  # in a set of keys: how long they are; the first one, which starts with its size
 SECTORS_DIRTY = 1 << 6  # an inode's flag: its count of sectors is not to be believed
-EXTENTS, INODES, DIRENTS, XATTRS, DT_REG = 0, 1, 2, 3, 8  # btrees; a dirent's type, which its inode number is before and its name after
+EXTENTS, INODES, DIRENTS, LOGGED_OPS, DT_REG = 0, 1, 2, 17, 8  # btrees; a dirent's type, which its inode number is before and its name after
 UNSEEN = (10, 11, 12, 13, 20)  # btrees for writing only: lru, freespace, need_discard, backpointers, accounting
 KEY_TYPE, KEY_OFFSET, KEY_VALUE, DIRENT = 2, 24, 40, 10  # in an unpacked key; the type of a dirent's
 UNPACKED, MOST_SECTORS = 1, 2**32 - 1  # a key's format; the most that an extent can have
@@ -268,10 +268,11 @@ def drop_root(image, number):
 
 
 def break_clean_item(image):
-    """The root of the btree of xattrs in the clean field said to be keys, which it is not: the open drops it and
-    says so by nothing but that it repaired something; in how many places."""
+    """The root of the btree of logged operations in the clean field said to be keys, which it is not: the open drops it and
+    says so by nothing but that it repaired something; in how many places. Every image has this btree; that of xattrs only one
+    made of files with xattrs, as SELinux gives to each."""
     def change(at, end):
-        i = next(i for i, btree, _, kind in items(image, at + CLEAN_START, end) if (btree, kind) == (XATTRS, ROOT))
+        i = next(i for i, btree, _, kind in items(image, at + CLEAN_START, end) if (btree, kind) == (LOGGED_OPS, ROOT))
         image[i + 4] = KEYS
         return 1
     return change_fields(image, FIELD_CLEAN, change)
