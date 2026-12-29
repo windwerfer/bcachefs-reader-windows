@@ -466,7 +466,7 @@ class CmdCheck(unittest.TestCase):
                     mock.patch.object(corpus, "check_sizes", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unreadable_index", lambda *a: True), \
                     mock.patch.object(corpus, "check_long_extents", lambda *a: True), \
-                    mock.patch.object(corpus, "check_old_mark", lambda *a: True), \
+                    mock.patch.object(corpus, "check_old_mark", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unfinished", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_repaired", lambda *a, **kw: True), \
                     mock.patch.object(corpus, "check_unchecked", lambda *a: True), \
@@ -1672,7 +1672,7 @@ class Links(unittest.TestCase):
 
 class Losses(unittest.TestCase):
     """That cmd_check runs the checks of lost data, on the rows that were built."""
-    CHECKS = ("lost rescue parts counts astray sizes unreadable_index order links unreached unfinished repaired "
+    CHECKS = ("lost rescue parts counts astray sizes unreadable_index long_extents old_mark order links unreached unfinished repaired "
               "above journal early unchecked one_disk unplugged deep").split()
 
     def run_check(self, rows, blocked=(), passes=True):
@@ -1701,12 +1701,12 @@ class Losses(unittest.TestCase):
 
     def test_each_runs_on_its_row(self):
         rows = ("v1.40-plain", "compress-zstd", "snapshots", "big-dir", "unclean", "multi-2dev")
-        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "astray", "sizes", "unreadable index", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
+        every = ["lost", "rescue", "unreached", "parts", "parts", "counts", "astray", "sizes", "unreadable index", "long extents", "old mark", "unfinished", "repaired", "above", "order", "journal", "early", "unchecked", "links", "one disk",
                  "unplugged", "deep"]
-        self.assertEqual(self.run_check(rows), (every, 0, "20"))
+        self.assertEqual(self.run_check(rows), (every, 0, "22"))
         self.assertEqual(self.run_check(rows, passes=False), (every, 1, "0"))
-        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-2], 0, "15"))
-        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "astray", "sizes", "unreadable index", "unfinished", "repaired", "unchecked", "links"], 0, "9"))
+        self.assertEqual(self.run_check(rows, blocked=("snapshots",)), (every[3:-2], 0, "17"))
+        self.assertEqual(self.run_check(rows[:1]), (["parts", "counts", "astray", "sizes", "unreadable index", "long extents", "old mark", "unfinished", "repaired", "unchecked", "links"], 0, "11"))
 
 
 class BtiCalls(unittest.TestCase):

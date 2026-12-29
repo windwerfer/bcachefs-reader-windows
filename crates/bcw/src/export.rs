@@ -56,8 +56,8 @@ impl How {
 /// the end all that is not there, or not whole, goes to a list.
 /// A damaged file is not exported, or to be rescued under the name of a part. One that
 /// only cannot be checked is, and the list names it.
-/// Nothing is said about sizes before: what does not fit is named, and it goes on, as `cp` does. Holes are not read, so the
-/// time grows with the data and not with what an inode claims.
+/// Nothing is said about sizes before: what does not fit is named, and it goes on, as `cp`
+/// does. Holes are not read, so the time grows with the data and not with what an inode claims.
 pub fn export(
     img: &dyn Tree,
     create: &Create<'_>,
