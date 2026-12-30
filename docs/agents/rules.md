@@ -26,7 +26,7 @@ If the two differ, the newest dated decision wins and this page is the mistake: 
 - Later, not built (2026-12-30): `--ignore-checksums`, a previous version, undelete ([backlog](backlog.md), *Later*).
 
 ## Names and copying
-- A character that Windows cannot hold becomes a lookalike (`:` becomes `：`), in `export` and in the drive; names that become equal get a number. `--strict-names` keeps them or stops.
+- A character that Windows cannot hold becomes a lookalike (`:` becomes `：`), in `export` and in the drive (there not built yet: such a file is left out); names that become equal get a number. `--strict-names` keeps them or stops.
 - `export` never writes over a file, names a file that does not fit and goes on. No output limit. Holes stay holes on NTFS.
 
 ## The drive

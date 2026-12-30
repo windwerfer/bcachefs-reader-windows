@@ -29,7 +29,7 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 
 **The trial with a real disk goes first; it is half done** ([results](docs/real-windows-results.md), 2026-12-30). On the second PC the USB stick was read, checked and exported without a fault. All 1022 exported files are equal; the result file is in `/var/tmp/usb-stick`.
 The drive starts from the stick too (`bcw mount '\\.\Harddisk1Partition1' X:`, as administrator, WinFsp installed), but the normal Explorer does not show it, as [plan-mount](docs/agents/plan-mount.md), part 2,
-expected. `dell-windy` does not find it without the rights either. In a second administrator window it lists and reads rightly. Open: copying from X:, the folder `Names` there, and the end with Ctrl+C. At the end, on Linux: the sha256 of the stick's partition 1 against
+expected. `dell-windy` does not find it without the rights either. In a second administrator window it lists and reads rightly. 19 of 19 files copied from X: are equal; a name with a colon is left out there, known (plan-mount, part 2, point 3). Open: the end with Ctrl+C. At the end, on Linux: the sha256 of the stick's partition 1 against
 `/var/tmp/usb-stick/stick.img.sha256`, which shows whether Windows changed anything; it counts for W13.
 
 ## Open questions to the owner
