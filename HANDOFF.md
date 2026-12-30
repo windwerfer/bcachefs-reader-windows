@@ -10,7 +10,7 @@ Current state only, at most 60 lines, rewritten by the manager. History is in gi
 - Merged on 2026-12-29 (branch `short`, reviewed): shorter messages, no output limit and no exit code 8, `export` goes on after a file that does not fit.
 - Merged on 2026-12-30 (branch `ownproc`, reviewed): the engine of the drive in a process of its own ([G9](docs/gaps.md#g9-read-only-winfsp-mount-and-its-licence)). The Windows VM: `mount.sh`, 57 PASS, no FAIL, on ed92d8c; its images are in `/var/tmp/ownproc/images`.
   Last full gate: `scripts/verify.sh 1` on ed92d8c, exit 0: 27089 of 27089 checks, hostile 640 of 640 clean.
-- GitHub was green at 7e529f6, on Windows too. The nightly canary is red until the series applies on upstream master (backlog, section 0); the fuzz job is red
+- GitHub was green at f3c8b5e, on Windows too. The nightly canary is red until the series applies on upstream master (backlog, section 0); the fuzz job is red
   for E21 of the shared list. A Wine program that hung once in `port-corpus`: docs/gaps.md G17.
 - The kit that passed on the second PC on 2026-12-28: `/var/tmp/kit-names/out/bcachefs-reader-run-kit-a850787.zip` (built by `build.sh` there); names on real NTFS passed too; the results as they came are beside it.
 - The test images are pinned by `CORPUS` at 0a67790; newer rows wait in `../bcachefs-test-images` (backlog, section 1).
