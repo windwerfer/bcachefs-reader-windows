@@ -224,6 +224,11 @@ impl<'a, 'r> Front<'a, 'r> {
                 since, told: false, ..
             }) => {
                 let left = self.patience.saturating_sub(since.elapsed());
+                // also if there are always notes, which are no answer
+                if left.is_zero() {
+                    self.say_slow();
+                    return Ok(());
+                }
                 self.events.recv_timeout(left)
             }
             _ => self
@@ -581,10 +586,15 @@ impl<'a, 'r> Front<'a, 'r> {
     /// the path @asked first.
     fn last_answer(&mut self, nth: u32, mut asked: Option<String>) -> Last {
         let until = Instant::now() + LAST_WORDS;
-        while let Ok(event) = self
-            .events
-            .recv_timeout(until.saturating_duration_since(Instant::now()))
-        {
+        loop {
+            // also if there is always another message
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Last::Nothing(asked);
+            }
+            let Ok(event) = self.events.recv_timeout(left) else {
+                continue;
+            };
             match event {
                 Event::Heard(n, Heard::Said(said)) if n == nth => match said {
                     Said::Note(note) => self.noted.note(note, &mut self.report),
@@ -597,7 +607,6 @@ impl<'a, 'r> Front<'a, 'r> {
                 _ => {}
             }
         }
-        Last::Nothing(asked)
     }
 }
 

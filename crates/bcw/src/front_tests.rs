@@ -3,7 +3,7 @@
 //! the test wants.
 
 use super::*;
-use crate::messages::Wrong;
+use crate::messages::{Note, What, Wrong};
 use crate::second::{Engine, Process};
 use crate::serve::{Ends, answer};
 use crate::test_tree::TestTree;
@@ -24,6 +24,8 @@ enum Does {
     /// It does not even end when it is killed.
     HangsForGood,
     Says(Vec<u8>),
+    /// The same until it is killed.
+    Repeats(Vec<u8>),
 }
 
 /// By the number of the engine and what is asked, as `read /d/a`; at its start `start`.
@@ -81,6 +83,12 @@ impl Watched {
             Does::HangsForGood => {
                 self.made.for_good.store(true, Ordering::SeqCst);
                 self.made.wait_to_be_killed();
+            }
+            Does::Repeats(bytes) => {
+                while !self.made.killed.load(Ordering::SeqCst) {
+                    let _ = self.to.write_all(&bytes);
+                }
+                self.made.ends(End::Stopped(137));
             }
             Does::Says(bytes) => {
                 let _ = self.to.write_all(&bytes);
@@ -621,6 +629,38 @@ fn a_hang_is_said_once_and_the_drive_can_be_stopped() {
                     at the end, so what it knew of damage may not all be said.\n";
         assert_eq!((end.by_user, end.said.as_str()), (Ok(true), line));
         assert_eq!((end.engines, end.all_read), (1, Ok(())));
+    }
+}
+
+#[test]
+fn notes_without_end_hide_no_hang_and_do_not_keep_the_drive() {
+    let note = bytes(&Said::Note(Note {
+        what: What::LeftOut,
+        of: ((1, 1), None),
+        path: "/x".into(),
+        why: "a test".into(),
+    }));
+    for at in ["read /z", "damage"] {
+        let note = note.clone();
+        let mut setup = Setup::new(move |_, asked| match asked == at {
+            true => Does::Repeats(note.clone()),
+            false => Does::Answers,
+        });
+        setup.patience = Duration::from_secs(1);
+        let ((), end) = drive(setup, move |user| {
+            if at == "damage" {
+                return;
+            }
+            let other = user.clone();
+            let asking = thread::spawn(move || read(&other, "\\z"));
+            thread::sleep(Duration::from_secs(2));
+            user.stop();
+            assert_eq!(asking.join().unwrap(), Err(Status::REMOVED));
+        });
+        assert_eq!((end.by_user, end.all_read), (Ok(true), Ok(())));
+        let slow = end.said.contains("No answer for 1 seconds: /z.");
+        assert_eq!(slow, at == "read /z", "{}", end.said);
+        assert!(end.said.contains("did not answer any more at the end"));
     }
 }
 
