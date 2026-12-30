@@ -27,11 +27,13 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 ## Exact next step
 **`branches: [main, 'test/**']` in the workflows** ([backlog](docs/agents/backlog.md), 1), once the owner has given a limit for it. The order after it: the *Now* list of the [ROADMAP](ROADMAP.md#now-later-dropped).
 
-If the owner names a disk first: a trial on the second PC, with a fresh build and a list of steps: `list`, `check`, `export`, then `bcw mount` from an administrator's window. By reading
-the code `mount` takes a disk as well as an image; nobody has tried it. Without the owner's word on the disk nothing is done.
+**The trial with a real disk goes first as soon as the owner has named a disk** (the owner wants it, 2026-12-30). Ready: `/var/tmp/disk-trial/out/bcachefs-reader-real-kit-629739d.zip`, built, not tried.
+Seen on the second PC that day, by reading only: its one disk holds Windows and two Linux partitions, what is on them was not read; `test-real.ps1` refuses such a disk. WinFsp was not found there, and that
+session has no administrator's rights: the owner starts what needs them. Steps: `list`, `check`, `export`, then `bcw mount` from an administrator's window. By reading the code `mount` takes a disk as well
+as an image; nobody has tried it.
 
 ## Open questions to the owner
-1. Which disk for that trial, and is it encrypted or on several disks?
+1. Which disk for that trial: a USB disk with test data (recommended), or a Linux partition of the second PC (needs a dated exception to AGENTS.md 1.1)? Is it encrypted?
 2. The old plans for rescue: `--ignore-checksums`, a previous version, undelete: now, later or dropped?
 3. Does the drive go on with real disks in the normal Explorer (ROADMAP, *Now*, 4)?
 4. Not urgent: which drive replaces the retired first test drive as the correctness drive?
