@@ -101,6 +101,7 @@ impl Watched {
             Question::Read { file, .. } => format!("read {}", opened(file)),
             Question::List { file, .. } => format!("list {}", opened(file)),
             Question::Close(_) => "close".into(),
+            Question::Damage => "damage".into(),
             _ => "other".into(),
         }
     }
@@ -212,7 +213,7 @@ struct Ended {
     /// All that was said, with that at the end.
     said: String,
     left_out: u64,
-    refused: Vec<String>,
+    all_read: Result<()>,
     engines: u32,
 }
 
@@ -246,11 +247,11 @@ fn drive<T: Send + 'static>(
         served.wait();
         let made = setup.made.lock().unwrap();
         assert!(made.iter().all(|m| m.killed.load(Ordering::SeqCst)));
+        let all_read = served.all_read();
         let Served {
             by_user,
             mut report,
             left_out,
-            refused,
             damage,
             cut_off,
             ..
@@ -262,7 +263,7 @@ fn drive<T: Send + 'static>(
             by_user,
             said,
             left_out,
-            refused,
+            all_read,
             engines: engines.into_inner(),
         };
         let _ = done.send((got, ended));
@@ -289,6 +290,12 @@ fn list(user: &Messenger, path: &str) -> Answer<Vec<String>> {
     Ok(names
         .map(|e| String::from_utf16(&e.name).unwrap())
         .collect())
+}
+
+/// The end of a drive whose engine crashed at @path.
+fn not_read(path: &str) -> Result<()> {
+    let why = format!("not read, as the part that reads the disk stopped at it: {path}");
+    Err(Error::new(Class::Read, why))
 }
 
 /// How often each engine was asked each thing.
@@ -375,7 +382,7 @@ fn a_file_at_which_the_engine_crashed_is_not_read_again_and_the_drive_goes_on() 
         assert_eq!(read(user, "\\z"), Ok(b"last".to_vec()));
     });
     assert_eq!((end.by_user, end.engines), (Ok(true), 2));
-    assert_eq!(end.refused, ["/d/a"]);
+    assert_eq!(end.all_read, not_read("/d/a"));
     let words = format!(
         "bcw: {CRASHED} It was asked for /d/a. This file gives an error from now on. To try it \
          again, end the drive with Ctrl+C and make it again. The rest of the drive goes on.\nFor \
@@ -572,14 +579,14 @@ fn an_engine_that_ended_while_nobody_asked_takes_no_file_with_it() {
         });
         let served = front.serve();
         asking.join().unwrap();
-        let Served {
-            by_user, refused, ..
-        } = served;
-        assert!(refused.is_empty());
-        let _ = done.send((by_user, String::from_utf8(err).unwrap()));
+        let all_read = served.all_read();
+        let Served { by_user, .. } = served;
+        let _ = done.send((by_user, all_read, String::from_utf8(err).unwrap()));
     });
-    let (by_user, said) = wait.recv_timeout(Duration::from_secs(60)).unwrap();
+    let (by_user, all_read, said) = wait.recv_timeout(Duration::from_secs(60)).unwrap();
     assert_eq!(by_user, Ok(true));
+    let why = "the part that reads the disk stopped before the drive ended";
+    assert_eq!(all_read, Err(Error::new(Class::Read, why)));
     assert!(
         said.contains("was changed. The rest of the drive goes on."),
         "{said}"
@@ -610,10 +617,57 @@ fn a_hang_is_said_once_and_the_drive_can_be_stopped() {
         });
         assert!(began.elapsed() < Duration::from_secs(20));
         let line = "bcw: No answer for 1 seconds: /d/a. A slow disk can take that long. Ctrl+C \
-                    ends the drive.\n";
+                    ends the drive.\nbcw: The part that reads the disk did not answer any more \
+                    at the end, so what it knew of damage may not all be said.\n";
         assert_eq!((end.by_user, end.said.as_str()), (Ok(true), line));
-        assert_eq!(end.engines, 1);
+        assert_eq!((end.engines, end.all_read), (1, Ok(())));
     }
+}
+
+#[test]
+fn a_crash_at_the_end_is_said() {
+    let stopped = "The part that reads the disk was stopped from outside. Nothing on the disk \
+                   was changed.";
+    for (does, words) in [
+        ((|| fault()) as fn() -> Does, CRASHED),
+        (|| Does::Ends(End::Stopped(1)), stopped),
+        (
+            || Does::Says(b"printed by something else\n".to_vec()),
+            CRASHED,
+        ),
+        (|| Does::Says(bytes(&Said::Data(Vec::new()))), CRASHED),
+    ] {
+        let setup = Setup::new(move |_, asked| match asked {
+            "damage" => does(),
+            _ => Does::Answers,
+        });
+        let (data, end) = drive(setup, |user| read(user, "\\z"));
+        assert_eq!((data, end.by_user), (Ok(b"last".to_vec()), Ok(true)));
+        let words = format!("bcw: {words} That was at the end of the drive: ");
+        assert!(end.said.starts_with(&words), "{}", end.said);
+        assert_eq!(end.all_read.unwrap_err().class, Class::Read);
+    }
+}
+
+#[test]
+fn a_crash_after_the_user_ended_the_drive_names_what_was_asked() {
+    let setup = Setup::new(|_, asked| match asked {
+        "read /z" => {
+            thread::sleep(Duration::from_millis(500));
+            fault()
+        }
+        _ => Does::Answers,
+    });
+    let ((), end) = drive(setup, |user| {
+        let other = user.clone();
+        let asking = thread::spawn(move || read(&other, "\\z"));
+        thread::sleep(Duration::from_millis(200));
+        user.stop();
+        assert_eq!(asking.join().unwrap(), Err(Status::REMOVED));
+    });
+    assert_eq!((end.by_user, end.all_read), (Ok(true), not_read("/z")));
+    let words = format!("bcw: {CRASHED} It was asked for /z. That was at the end");
+    assert!(end.said.starts_with(&words), "{}", end.said);
 }
 
 #[test]
@@ -766,7 +820,7 @@ fn a_file_that_is_another_one_after_a_new_start_is_not_read() {
     });
     // and that was no crash
     assert_eq!((end.by_user, end.engines), (Ok(true), 2));
-    assert_eq!(end.refused, ["/z"]);
+    assert_eq!(end.all_read, not_read("/z"));
 }
 
 #[test]

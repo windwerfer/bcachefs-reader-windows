@@ -1,6 +1,6 @@
 # Windows semantics contract
 
-> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-29 · **Change:** minor (the drive when the engine crashes or hangs, decision 2026-12-29; before that: a file that does not fit is skipped, decision 2026-12-29; before that: no output limit, exit 8 is gone, decision 2026-12-29; before that: names: lookalikes for forbidden characters, decision 2026-12-29; before that: subvolumes and snapshots; decision 2026-12-20) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft, owner review needed before freezing
+> **Last reviewed:** 2026-12-20 · **Last updated:** 2026-12-30 · **Change:** minor (the drive when the engine crashes or hangs, also at its end, decision 2026-12-29; before that: a file that does not fit is skipped, decision 2026-12-29; before that: no output limit, exit 8 is gone, decision 2026-12-29; before that: names: lookalikes for forbidden characters, decision 2026-12-29; before that: subvolumes and snapshots; decision 2026-12-20) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15) · **Status:** draft, owner review needed before freezing
 
 How a bcachefs file tree is presented to Windows. It applies to the image reader's export and to the
 WinFsp mount (phase 2); the engine underneath never changes. This is the part of the project most
@@ -68,6 +68,8 @@ For the drive ([decision](../agents/decisions.md) "2026-12-29 (the owner): the e
 | Anything else | the engine is started again at the next question, and the drive goes on |
 | The third crash, one at the root, one while the disk is opened again, or any of an encrypted disk | the drive ends, `bcw` says why, exit 6 |
 | The engine is ended from outside | the same, but it is called stopped, and nothing is said of damage |
+| The engine has crashed or was ended, and the user ends the drive | also when it is noticed only then: said, and exit 6 |
+| No answer within 2 seconds when the user ends the drive | `bcw` ends the engine and says that what it knew of damage may not all be said; that is no crash and alone no exit 6 |
 | No answer for 2 minutes | said once, with the file; there is no time limit, as a slow disk looks the same |
 | Ctrl+C, or the window closed | the drive is gone, also while the engine hangs or starts; whoever waits gets an error |
 
@@ -89,3 +91,4 @@ written reason. Until those images exist, MNT-2 and MNT-5 stay `missing` in the 
 | 2026-12-29 | minor | No output limit: `--max-output`, `--no-limit` and exit 8 are gone, a full target ends the export with exit 3; holes are sparse on NTFS too (decision "2026-12-29: messages beyond Linux, and no output limit") |
 | 2026-12-29 | minor | A file that does not fit is named and left out, and the export goes on, exit 3 (decision "2026-12-29: a file that does not fit is skipped"); before, a full target ended it |
 | 2026-12-29 | minor | The drive when the engine crashes or hangs: errors for what was asked, the drive stays, the third crash ends it (decision "2026-12-29 (the owner): the engine of the drive in a process of its own") |
+| 2026-12-30 | minor | The end of a drive: a crash that is noticed only then is said, exit 6 (decision "2026-12-29 (the owner): the engine of the drive in a process of its own") |

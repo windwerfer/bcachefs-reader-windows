@@ -441,3 +441,4 @@ Entry shape:
 - 2026-12-29, session ownproc: the index numbers that an engine makes up for files of snapshots get the engine's number in their upper half, as two engines would give one number to two files.
 - 2026-12-30, session ownproc: the front keeps what the engine found at the last 1000 paths, and one question answers what Windows asks as two (the attributes, then the open). Reason: Explorer asks 33 times for each file that it copies, each question goes through
   two processes now, and copying 10,000 small files took 62 % longer than before. Nothing changes on the disk while the drive is there. What is refused since a crash is looked at first; what failed is asked again.
+- 2026-12-30, session ownproc: any end of an engine before the drive's own gives exit 6, also without a file to name; an engine that is only slow when the drive ends does not, as nothing says that anything was missed but its last words.

@@ -59,6 +59,14 @@ enum Over {
     Failed(Error),
 }
 
+/// What came of asking an engine for its last words; with the path that it still had to
+/// answer for.
+enum Last {
+    Said,
+    Ended(Option<String>, End),
+    Nothing(Option<String>),
+}
+
 /// Why there is no drive.
 pub enum NotOpened {
     /// No process could be started.
@@ -196,6 +204,7 @@ impl<'a, 'r> Front<'a, 'r> {
             },
             report: self.report,
             left_out: self.noted.left_out,
+            crashed: self.crashes != 0,
             refused: self.refused.shown,
             damage: self.noted.damage,
             cut_off: self.facts.is_some_and(|f| f.cut_off),
@@ -533,14 +542,44 @@ impl<'a, 'r> Front<'a, 'r> {
         over(Class::Read, crashed(end, &(asked + last)))
     }
 
-    /// The drive is to end: what the engine still has to say, if it does so soon.
+    /// The drive is to end: what the engine still has to say, if it does so soon. That it
+    /// crashed until then is said too.
     fn last_words(&mut self) {
-        self.current = None;
         self.waiting.clear();
-        let Some(nth) = self.engine.as_ref().filter(|l| l.ready).map(|l| l.nth) else {
+        let asked = self.current.take().map(|current| shown(&current.path));
+        let Some(live) = self.engine.as_ref().filter(|live| live.ready) else {
             return;
         };
+        let (nth, process) = (live.nth, live.process.clone());
         self.send(Question::Damage);
+        let (asked, end) = match self.last_answer(nth, asked) {
+            Last::Said | Last::Ended(_, End::Stopped(End::CTRL_C)) => return,
+            Last::Ended(asked, end) => (asked, Some(end)),
+            // perhaps nobody has heard yet that it has ended
+            Last::Nothing(asked) => (asked, locked(&process).ended()),
+        };
+        let Some(end) = end else {
+            let line = "The part that reads the disk did not answer any more at the end, so \
+                        what it knew of damage may not all be said.";
+            return self.report.say(line);
+        };
+        self.crashes += 1;
+        let end = match end {
+            End::Ours(code) => End::Fault(format!("exit code {code}")),
+            end => end,
+        };
+        let at = asked
+            .as_ref()
+            .map(|path| format!(" It was asked for {path}."));
+        let more = " That was at the end of the drive: what it knew of damage may not all be said.";
+        self.report
+            .say(crashed(&end, &(at.unwrap_or_default() + more)));
+        self.refused.shown.extend(asked);
+    }
+
+    /// What engine @nth does when it is asked for its last words. It may have to answer for
+    /// the path @asked first.
+    fn last_answer(&mut self, nth: u32, mut asked: Option<String>) -> Last {
         let until = Instant::now() + LAST_WORDS;
         while let Ok(event) = self
             .events
@@ -550,13 +589,15 @@ impl<'a, 'r> Front<'a, 'r> {
                 Event::Heard(n, Heard::Said(said)) if n == nth => match said {
                     Said::Note(note) => self.noted.note(note, &mut self.report),
                     Said::Damage(damage) => self.noted.damage(damage),
-                    Said::NoMore => return,
-                    _ => {}
+                    _ if asked.is_some() => asked = None,
+                    Said::NoMore => return Last::Said,
+                    _ => return Last::Ended(None, End::Fault(NOT_UNDERSTOOD.into())),
                 },
-                Event::Heard(n, Heard::Gone(_)) if n == nth => return,
+                Event::Heard(n, Heard::Gone(end)) if n == nth => return Last::Ended(asked, end),
                 _ => {}
             }
         }
+        Last::Nothing(asked)
     }
 }
 
@@ -567,14 +608,29 @@ pub struct Served<'r> {
     pub report: Report<'r>,
     /// How many entries of the directories that somebody looked at the drive did not show.
     pub left_out: u64,
-    /// What was asked for when an engine crashed, for a message.
-    pub refused: Vec<String>,
+    /// Whether an engine has ended before the drive did.
+    crashed: bool,
+    /// What was asked for then, for a message.
+    refused: Vec<String>,
     pub damage: Option<Damage>,
     pub cut_off: bool,
     process: Option<Shared>,
 }
 
 impl Served<'_> {
+    /// An error if an engine has crashed: not all may have been read.
+    pub fn all_read(&self) -> Result<()> {
+        let why = match &self.refused[..] {
+            [] if !self.crashed => return Ok(()),
+            [] => "the part that reads the disk stopped before the drive ended".to_owned(),
+            all => format!(
+                "not read, as the part that reads the disk stopped at it: {}",
+                all.join(", ")
+            ),
+        };
+        Err(Error::new(Class::Read, why))
+    }
+
     /// Waits for the end of the engine, which was killed, but not for ever.
     pub fn wait(&self) {
         if let Some(process) = &self.process {

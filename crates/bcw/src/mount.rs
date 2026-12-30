@@ -82,11 +82,11 @@ fn show(front: Front<'_, '_>, facts: Facts, letter: char, out: &mut dyn Write) -
     drop(volume);
     served.wait();
 
+    let all_read = served.all_read();
     let Served {
         by_user,
         mut report,
         left_out,
-        refused,
         damage,
         cut_off,
         ..
@@ -99,18 +99,7 @@ fn show(front: Front<'_, '_>, facts: Facts, letter: char, out: &mut dyn Write) -
         ));
     }
     let done = match by_user {
-        Ok(true) => {
-            write_out(out, format!("{letter}: is gone.\n").as_bytes()).and(match &refused[..] {
-                [] => Ok(()),
-                all => {
-                    let why = format!(
-                        "not read, as the part that reads the disk stopped at it: {}",
-                        all.join(", ")
-                    );
-                    Err(Error::new(Class::Read, why))
-                }
-            })
-        }
+        Ok(true) => write_out(out, format!("{letter}: is gone.\n").as_bytes()).and(all_read),
         Ok(false) => {
             let why = format!("WinFsp has ended the drive {letter}:. Was it removed or updated?");
             Err(Error::new(Class::HostIo, why))
