@@ -8,11 +8,11 @@ repository: if `../bcachefs-shared/windows-setup/manager.md` exists beside the m
 else, and follow it too. The rules here hold with or without it.
 
 - **One manager at a time** changes files, commits or starts workers in a checkout.
-- **Start** from [HANDOFF](../../HANDOFF.md), the [backlog](backlog.md), [pitfalls](pitfalls.md) and `git status`,
-  `git log` and `git worktree list`. If they disagree, the repository is right: fix HANDOFF first. Uncommitted changes or a
+- **Start** from [HANDOFF](../../HANDOFF.md), the [rules](rules.md), the *Now* list of the [ROADMAP](../../ROADMAP.md#now-later-dropped), [worker](worker.md) and `git status`,
+  `git log` and `git worktree list`. The rest only when the work touches it, and only the entry: what you read is loaded again with every step. If they disagree, the repository is right: fix HANDOFF first. Uncommitted changes or a
   leftover worktree mean a worker was cut off: find out what it is before you build on it or drop it.
 - **The owner decides** what AGENTS.md section 5 lists; record each decision in [decisions.md](decisions.md), at the bottom,
-  at once. You decide the rest and say what you chose.
+  and in [rules.md](rules.md), at once. You decide the rest and say what you chose.
 - **You push,** what passed the gates (AGENTS.md section 4): `bcachefs-test-images` first whenever `CORPUS` pins a commit GitHub does not
   have yet. A push is public at once: look for secrets and private data before it, and at GitHub's checks after it (`scripts/ci-findings.py`).
 - **Before you end,** HANDOFF is up to date, the tree is clean and `cargo xtask verify` passes.

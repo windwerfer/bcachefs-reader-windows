@@ -1,35 +1,31 @@
 # Backlog
 
-The work queue, in order. Keep items short, link the plan or gap, delete an item once it is merged. Every known
-shortfall, queued or not, is in [gaps](../gaps.md).
+The work queue. *Now* is in the order of the [ROADMAP](../../ROADMAP.md#now-later-dropped), which only the owner changes; [HANDOFF](../../HANDOFF.md) names the one next step. Keep items short,
+link the plan or gap, delete an item once it is merged. Every known shortfall, queued or not, is in [gaps](../gaps.md).
 
-## 00. Next: the drive in Explorer
+# Now
 
-The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks. The plan: [plan-mount](plan-mount.md). The trial is done and merged (2026-12-29); part 2, point 1, the engine in a process of its own, on 2026-12-30. Next is point 2, real disks, which waits for the owner's word. Beta needs it.
-
-## 0f. Finished work on a test branch first
+## 1. Finished work on a test branch first
 
 The [decision](decisions.md) of 2026-12-30; the steps are rule 14 of the README of bcachefs-shared. To do: `branches: [main, 'test/**']` in `ci.yml`, `build.yml` and `codeql.yml`, SonarCloud on `main` only, caches saved on `main` only (they are at GitHub's
-limit), a script that waits for the end and says so if nothing has started; then `scripts/verify.sh 1` split into jobs that run side by side, each below GitHub's limit of 6 hours. Before the real disks.
+limit), a script that waits for the end and says so if nothing has started; then `scripts/verify.sh 1` split into jobs that run side by side, each below GitHub's limit of 6 hours.
 
-## 0e. The advice "Rescue your files first ..." goes from the screen
+## 2. The advice "Rescue your files first ..." goes from the screen
 
 The owner, 2026-12-30, for all three readers; replaces what was approved on 2026-12-29. "Part of the disk's index is damaged ..." and the exit code stay, and the README may still explain it. In `damage.rs`, `ending.rs`, `report.rs`, their tests, `corpus.py`
 (`ADVICE`, `LOST_LINE`), `test_checks.py` and the contract of the test images; with a dated entry in the decisions.
 
-## 0d. How much fuzzing
+## 3. What of our findings may be public
 
-How much fuzzing of the engine is still of use, as it finds mostly upstream's faults.
+Each entry of `engine-findings.md` in bcachefs-shared is looked at once with the table of the [decision](decisions.md) of 2026-12-30.
 
-## 0a. A check against encoded files
+## 4. The drive with real disks
 
-`cargo xtask verify` should refuse encoded or binary files, `GIT binary patch` in `patches/` included, that are not on a
-short list with reasons (AGENTS.md 1.8). On that list today: the three codec samples
-([why](../contracts/test-images.md#codec-fixtures)).
+[G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence), [plan-mount](plan-mount.md), part 2, point 2. **Waits for the owner's word.** Beta needs it. The trial with images and the engine in a process of its own are merged.
 
-## 0. The patch series on upstream master
+## 5. The patch series on upstream master
 
-After section 2. The canary is red, and mails the owner every night, until the series applies on upstream's newest code.
+The canary is red, and mails the owner every night, until the series applies on upstream's newest code.
 A trial first: what does not apply, and what it takes ([how](upstream-update.md)). Known on 2026-12-22: of patch 0005,
 one hunk of five fails on upstream `testing` too; the report on E2 needs a version that applies there. Moving the pin needs the owner. The canary
 may need a second set of patches for master if the pin stays.
@@ -39,7 +35,14 @@ they are dropped with the move of the pin, but for 0014 (a disk unplugged while 
 Of 0010 (a damaged root) the owner decides then: 46 lines in `fs/init/recovery.rs` and a helper of 9 from 0007; damage of its kind with a right checksum is unlikely. What is taken out is kept outside this
 repository, not thrown away (the owner, 2026-12-29). The hostile run was passed for alpha with them in: what it asks for after that is the owner's decision.
 
-## 1. Adopt the new test images
+# Waiting for the owner: now, later or dropped
+
+- **`export --rescue --ignore-checksums`** ([decision](decisions.md) of 2026-12-22; [what was found out](plan-rescue.md), b): also copy data whose checksum is wrong. The engine gives such data out without a change.
+- **A previous version of a damaged file**, and **undelete:** one trial with `journal_rewind` for both.
+
+# Later
+
+## New test images
 
 S5 is merged in `../bcachefs-test-images` (85b09c3): `symlinks`, `damaged-dirent`, `partition-gpt`, `partition-mbr`,
 profile `android-next`. It is pushed: move the `CORPUS` pin and adopt the rows we want;
@@ -56,21 +59,12 @@ the manifests. The image files themselves always differ, by their UUIDs and time
 
 androidbcachefs switches its image script to `bti` itself. That is that project's work, not ours.
 
-## 2. Damage must not look like success
+## `export`
 
-[G7](../gaps.md#g7-hostile-images); before the kit, because it changes `bcw.exe`.
+- **A file made between the look and the rename is overwritten** ([gaps](../gaps.md)): `hard_link` to the name, then the part removed, refuses a taken name; today's way where the target has no hard links.
+- **`export` and `check` keep every entry in memory**, some 600 bytes each ([G5](../gaps.md#g5-image-reader)): a bound needs a second walk (`judge.rs`).
 
-The rules: [decisions](decisions.md), 2026-12-23. In this order:
-
-1. **`export --rescue --ignore-checksums`.** First find out in what pieces the engine gives out data with a wrong checksum.
-2. **A file made between the look and the rename is overwritten** ([gaps](../gaps.md)): `hard_link` to the name, then the part removed, refuses a taken name; today's way where the target has no hard links.
-3. **`export` and `check` keep every entry in memory**, some 600 bytes each ([G5](../gaps.md#g5-image-reader)): a bound needs a second walk (`judge.rs`).
-
-## 2b. Alpha: one kit for one run on the real Windows PC
-
-Done on 2026-12-28 ([results](../real-windows-results.md)); W1, W5 and W7 are closed. The [plan](plan-alpha-kit.md) can be deleted, with the links to it.
-
-Done on 2026-12-28, the first change after the kit: `export` changes names that Windows cannot hold, `--strict-names` keeps them or stops ([decision](decisions.md), 2026-12-27; [G8](../gaps.md#g8-windows-semantics)).
+### Many small files are slow on Windows
 
 **`export` of many small files is slow on Windows.** In the VM on 2026-12-27 (2 processors, Defender on, the computer otherwise idle), 2,000 small files, two runs each: `tar.exe` of
 Windows 3.6 to 3.8 s, `bcw export` 14 to 15 s, whether Defender had seen the content or not. No measurement for [performance](../performance.md). What it is:
@@ -83,13 +77,25 @@ Windows 3.6 to 3.8 s, `bcw export` 14 to 15 s, whether Defender had seen the con
 
 **On a real PC** (2026-12-28, i7-4790, 4 cores, Defender on, idle, two runs each): `bcw export` 4.0 and 4.5 s, `tar.exe` 1.0 and 1.2 s, its copy elsewhere 2.3 to 2.6 s, robocopy 1.4 to 1.9 s, the test
 program 1.7 to 4.0 s, whichever way it writes; its renames alone 1.3 to 2.0 s; several files at once 2.1 to 3.1 s. So still some four times `tar`, but 2 ms a file: left as it is for now
-(the manager, 2026-12-28), after what is in section 2. Then first: an export without the rename for small files, and `C:\Program Files`. Telling users to make an exception in Defender is no solution.
+(the manager, 2026-12-28), behind the *Now* list. First then: an export without the rename for small files, and `C:\Program Files`. Telling users to make an exception in Defender is no solution.
 
-## 3. Small and independent
+In the VM on 2026-12-29 it took about three times as long as robocopy from the trial drive: 23.0 s against 6.7 s for 2,000 files, 86.7 s against 26.9 s for 10,000 (medians of 3); one file of 1 GiB took the same.
+Where the time goes is not known; a VM says little of a real computer, so measure there first.
 
+### Into one tar file
+
+The owner, 2026-12-29: a useful extra, not important, after the drive. `bcw export --tar FILE`: names stay as they are on the disk, and only there; links, permissions and owners can be kept too. What becomes of the names when
+it is unpacked on Windows is the unpacking program's matter, as with every archive made on Linux: no renaming and no warning of ours (the owner, same day). To be measured: whether many small files are faster so, as Defender looks at each new file.
+
+## Small and independent
+
+- **A check against encoded files:** `cargo xtask verify` should refuse encoded or binary files, `GIT binary patch` in `patches/` included, that are not on a
+  short list with reasons (AGENTS.md 1.8). On that list today: the three codec samples
+  ([why](../contracts/test-images.md#codec-fixtures)).
+- **A line limit for rules.md:** `cargo xtask verify` should hold [rules](rules.md) to 80 lines, as it does for HANDOFF.
+- **How much fuzzing** of the engine is still of use, as it finds mostly upstream's faults.
 - **Fuzzing:** the `extent` and `dirent` targets do not make the checksums again yet ([G7](../gaps.md#g7-hostile-images)). See the
-  first runs of the new `fuzz.yml` on GitHub. What the newest run found is being looked into;
-  the details are kept outside until upstream has them ([decision](decisions.md), 2026-12-24).
+  first runs of the new `fuzz.yml` on GitHub. What it finds goes into the shared list; what of it may be public: [decision](decisions.md), 2026-12-30.
 - **Mounted-disk check:** `scripts/corpus/prepare_nvme.py` does not see a mounted btrfs partition
   ([pitfalls](pitfalls.md#real-devices)); it should also compare the mount's source device. With a test.
 - **Canary:** it runs on GitHub now; record a result in row CANARY-1 (`cargo xtask canary-record`).
@@ -97,20 +103,8 @@ program 1.7 to 4.0 s, whichever way it writes; its renames alone 1.3 to 2.0 s; s
   that exist; [test-images](../contracts/test-images.md) names the retired SD card as the correctness drive. Both
   need a dated decision, the second also the owner's word on what replaces the card.
 
-## 4. Later
+## Tests that need hardware
 
 - **D1:** cross-check `snapshots.img` against the kernel's bcachefs, on a Linux host that has it.
 - **W12, W13:** `replicas=2` with all members and 4096-byte sectors on a real PC
   ([how](../real-windows-test.md#the-nvme-4k-test)). It erases the test drive: needs the owner.
-- **A previous version of a file, and undelete** ([ROADMAP](../../ROADMAP.md#phases)): one trial with `journal_rewind` for both.
-- **Phase 2, the read-only mount** ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)): after alpha.
-
-## Later: `export` into one tar file
-
-The owner, 2026-12-29: a useful extra, not important, after the drive. `bcw export --tar FILE`: names stay as they are on the disk, and only there; links, permissions and owners can be kept too. What becomes of the names when
-it is unpacked on Windows is the unpacking program's matter, as with every archive made on Linux: no renaming and no warning of ours (the owner, same day). To be measured: whether many small files are faster so, as Defender looks at each new file.
-
-## Later: `export` of many small files
-
-In the VM on 2026-12-29 it took about three times as long as robocopy from the trial drive: 23.0 s against 6.7 s for 2,000 files, 86.7 s against 26.9 s for 10,000 (medians of 3); one file of 1 GiB took the same.
-Where the time goes is not known; a VM says little of a real computer, so measure there first.

@@ -1,6 +1,6 @@
 # Plan: the drive in Explorer
 
-Of 2026-12-29, for [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence). The owner wants it next ([backlog](backlog.md), section 00). First a trial that shows whether the way works and how fast it is; only
+Of 2026-12-29, for [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence). The owner wants it next ([backlog](backlog.md), 4). First a trial that shows whether the way works and how fast it is; only
 then the finished drive. **Part 1 is done** (2026-12-29); of part 2 the owner has ordered point 1 (2026-12-29).
 
 ## What a user gets at the end

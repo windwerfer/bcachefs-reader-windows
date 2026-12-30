@@ -1,96 +1,78 @@
 # Decisions
 
-Dated, append-only. New entries are appended at the bottom, oldest first. The entries
-from the top down to the last 2026-12-05 entry were written newest first and keep that
-order; from "the mount layer uses WinFsp" (2026-12-07) on, the file reads oldest first. Do not reopen an
-entry without a new one that supersedes it. Agents may *propose* a decision; only the owner (Thomas) or the
-manager recording the owner's answer may add an entry here.
+The owner's decisions with their reasons, oldest first. **What holds today is on one page: [rules](rules.md)**; open an entry here when the work
+touches it (`grep '^## '`). New entries go to the bottom and change [rules](rules.md) in the same commit. An entry that is replaced as a whole, or
+carried out with nothing left to follow, moves unchanged to [decisions-old](decisions-old.md); one replaced in part stays and says so in one line.
+Do not reopen an entry without a new one that supersedes it. Only the owner (Thomas), or the manager recording the owner's answer, adds one.
 
-Entries below were proposed in the 2026-12-05 research session and
-adopted by Thomas the same day.
+## 2026-12-05 (adopted): the port is a patch series in this repository, not a fork
 
-## 2026-12-07 (adopted under the phase 1 polish brief): one copy of the Win32 wait and clock calls
+On the owner's decision (via the manager): the port stays a patch series inside winbcachefs, applied
+on top of a pinned upstream `koverstreet/bcachefs-tools` commit (today `11c35f7`, recorded in
+`UPSTREAM`). `bcachefs-tools/` stays a gitignored clone of upstream; patches are exported with
+`git format-patch` into `patches/` and are the tracked source of truth. No fork and no submodule for
+now. This supersedes "two-tree layout, bcachefs-tools fork branch for port code" and the fork and
+submodule sections of `docs/agents/layout.md`. Reason: it is the cheapest shape to start with and it
+converts to a fork or an upstream PR series later without loss. Revisit when the patch series gets
+hard to rebase, or when we offer it upstream (phase 4).
 
-Audit D1, quality review M3/M4. The futex crate's port (`os/windows_user/futex.rs`) and
-`os/windows_user/sys.rs` both called `WaitOnAddress`/`WakeByAddress*` and read the performance
-counter. They live in two crates (futex is below `fs/`, as on Linux, where the same split is
-`futex/user.rs`'s syscalls and rustix's), so the brief's candidate fix was a `pub mod sys` exported
-from `futex/lib.rs`, one more upstream line and a public API on an upstream crate for Windows' sake.
-Taken instead: `os/windows_user/win32.rs`, compiled into both crates by `#[path]` (the port's
-existing reuse mechanism), with `wait`, `wake` and `monotonic`.
+## 2026-12-05 (adopted): contracts and coding style
 
-- Cost upstream: none; the better-design exception was not needed. Each crate carries its own
-  copy of the compiled code (a few functions), which is what two crates calling Win32 means anyway.
-- Why better: one place for the timeout clamp, the `GetLastError()` read and the counter scaling;
-  the counter's frequency is read once (M4).
-- D2 (`prompt.rs`'s copies of `fs_name`, `Given`, `without_line_ending`) stays open: moving them
-  into `fs/util/prompt.rs` is about 30 upstream lines moved across two files, and `prompt.rs` is
-  also built for the kernel, so the move needs new `cfg(not(kernel))` gates there. Not "slightly
-  larger"; left for the manager (docs/agents/shortcut-audit.md).
+Contracts (`docs/contracts/`) change only with a decision entry. Style: upstream-bound code follows
+upstream; our own code follows the workspace lints (AGENTS.md §9). Stubs in the OS port fail loudly.
 
-## 2026-12-06 (adopted): an output limit for cat and export, sparse export
+## 2026-12-05 (adopted): phases renumbered 0-5
 
-Review finding 14. `cat` and `export` refuse to write more than an output limit, counted in logical
-bytes (holes included), checked before anything is written: `export` sums every file of the plan.
-Default 64 GiB: above any test image and most single exports from a removable disk, below the free
-space of a typical system disk; `--max-output BYTES` and `--no-limit` raise it. The refusal is
-exit code 8 (`Class::TooBig`), stable like the others. `export` skips zero blocks (4 KiB) and sets
-the length at the end, so holes stay holes on Linux. On Windows the same code writes correct but
-allocated files: NTFS makes a file sparse only through `FSCTL_SET_SPARSE` (`DeviceIoControl`), FFI
-that our crates, being `unsafe`-free (AGENTS.md 1.9), do not do. Open in G7 until a safe binding
-or the owner's leave for one FFI call in the front end.
+0 spike, 1 image reader (Wine), 2 read-only mount (Windows VM), 3 real devices and hard features,
+4 upstream (#983), 5 write support. Earlier text listed upstream as phase 3 and write as phase 4;
+real-device and encryption work now has its own phase.
 
-## 2026-12-06 (adopted): doc bookkeeping cut
+## 2026-12-05 (adopted): two oracles, corpus outside the repository, floors only rise
 
-Review finding 9 (brief phase1-slice3, item 7). Revision tables are dropped from every progress
-document except the contracts (and this file's dated entries); a status line stays on each. The
-ROADMAP stage-gate table is generated from `scorecard/stage-gates.toml` by `cargo xtask roadmap`
-(checked by `cargo xtask verify`). Bookkeeping per session is capped at one HANDOFF section and one
-devlog entry. Partly supersedes "progress-documents standard" (2026-12-05) below.
+The Linux build of the same engine and a seeded generator are the oracles
+(`docs/contracts/test-images.md`). Images live in a separate corpus repository pinned by commit with
+a sha256 manifest, never here. Corpus floors never go down.
 
-## 2026-12-06 (adopted): the `sys` shim replaces the copied linux_user modules
+## 2026-12-05 (adopted): no invented numbers; estimates are labelled
 
-A better-design exception under the code-quality contract (rule 2). `os/windows_user` carried
-copies of six linux_user modules (`kernel`, `percpu`, `sched`, `shrinker`, `spinlock`,
-`workqueue`, about 2,050 lines) that differed only in their rustix imports, kept honest by a drift
-check. Instead, patch 0001 now edits those six upstream files to name their OS calls through
-`super::sys` (one import line each, two `gettid()` calls), adds an inline `mod sys` of rustix
-re-exports and a `gettid()` to `os/linux_user/mod.rs` (13 lines), and gives `workqueue.rs`'s
-`mod queues` a `#[path]` (a file reused by path resolves its submodules from its own directory).
-`os/windows_user/sys.rs` provides the same names; windows_user reuses the six files by `#[path]`.
+Performance figures need a recorded method (`docs/performance.md`). An unmeasurable scenario is
+`not measurable yet`. Hour estimates are agent wall-clock hours, labelled uncalibrated until phase 0
+supplies real session data.
 
-- Cost upstream: about 23 added and 9 changed lines in seven existing files; Linux builds and
-  behaviour unchanged (the shim is re-exports).
-- Why better: no copy to fall behind upstream, so an upstream fix reaches Windows on the next
-  rebase; a new rustix call in a reused file breaks the windows-gnu build (and the nightly canary)
-  instead of silently diverging; the OS boundary of these modules is one visible list.
-- The inline module rather than a new `os/linux_user/sys.rs` keeps patch 0001 "edits to existing
-  files only" (the three-kind series of slice 3) and keeps the whole shim in one hunk.
-- The drift check (`cargo xtask drift`, row TOOL-12) is removed: nothing is left to drift.
-- Same day, same reasoning: percpu's chunk mmap goes through `sys::mm::reserve()` and the arena's
-  growth through `sys::mm::commit()` (13 more lines in the inline module, about 10 in percpu.rs).
-  On Linux they are the NORESERVE mmap it was and a no-op; on Windows a reservation and a commit of
-  what is used. The alternative, a vectored exception handler committing pages on first touch,
-  needs no upstream edit but hides a page-fault handler behind every percpu access; the explicit
-  commit under the allocator's lock is the design upstream can read.
+## 2026-12-05 (adopted): statuses live only in the generated scorecard
 
-## 2026-12-06 (adopted): the code-quality contract
+Row statuses are kept in `scorecard/*.toml`; `docs/scorecard.md` is generated and CI checks it is
+current. Hand-written documents link row ids and never copy a status. A `done` row names its
+evidence. Reason: another project's parity documents and its scorecard disagreed in places; one source
+cannot.
 
-The owner's direction of 2026-12-06 (brief prompts/phase1-slice3b.md), recorded by the session:
-"We prefer good code, no shortcuts. Upstream (Kent Overstreet) is an experienced low-level
-programmer and will reject sloppy work. Keep the upstream diff minimal and easy to maintain as a
-fork. But when a slightly larger upstream change gives a clearly better design that is easy to
-watch, take the better design. Rewriting something beats keeping messy code."
+## 2026-12-05 (adopted): progress-documents standard, taken from another project
 
-1. [docs/contracts/code-quality.md](../contracts/code-quality.md) (frozen) turns it into rules:
-   what a shortcut is, the comment rule, and how the minimal-diff rule is weighed against a better
-   design.
-2. Each better-design exception to the minimal upstream diff gets its own dated entry here, saying
-   what it adds upstream and why it is better than the smaller edit.
-3. The comment rule covers our own code and the files the series adds, never upstream files.
-   Rationale removed from code comments moves to this file or the topic document in docs/agents.
-4. It supersedes the narrower 1. of the 2026-12-06 entry below only where a better-design
-   exception is recorded; "small and cfg-only" stays the default.
+On the owner's request after a study of another project: `ROADMAP.md`, `docs/gaps.md`, `docs/parity.md`,
+`docs/architecture.md`, `docs/performance.md`, `docs/hardening.md` and `docs/contracts/*` carry a
+dated status line and a revision history, checked by `cargo xtask verify`. Reason: a project worked
+by many fresh sessions needs documents whose staleness is visible and whose gaps are ranked, or each
+session re-derives the plan.
+
+## 2026-12-05 (adopted): Wine for phase 1, real Windows VM for phase 2
+
+`cargo test --target x86_64-pc-windows-gnu` may run through Wine on this
+box. WinFsp is a Windows kernel driver; Wine cannot host it. Phase 2
+needs a headless Windows VM (QEMU + KVM, SSH, disk or image passed
+through) on a machine with enough disk.
+
+## 2026-12-05 (adopted): userspace port, not a kernel driver
+
+The Windows work is a userspace OS port (`os/windows_user`) plus, in
+phase 2, a FUSE-style mount (WinFsp or a licence-compatible
+equivalent). No IFS/kernel driver, no Disk Management integration as a
+goal.
+
+## 2026-12-05 (adopted): GPL-2.0, no clean-room
+
+The project is derived from bcachefs-tools and is GPL-2.0 (not
+or-later, matching upstream SPDX). Reading upstream is required.
+Another project's clean-room rule does not apply here.
 
 ## 2026-12-06 (adopted): upstream diff, compression and RCU route, CLI shape
 
@@ -126,118 +108,76 @@ four checked: `cargo deny check` on the front end's graph (all targets) passes w
 `crates/bcw/deny.toml`; `cargo audit` on both lockfiles passes with the two upstream ignores of G17.
 Release dates: the manager is asked to confirm both are within 18 months (answered: see 2026-12-19).
 
-## 2026-12-05 (adopted): Claude Code does the programming; the manager pushes to main
+## 2026-12-06 (adopted): the code-quality contract
 
-Claude Code writes the code in headless sessions (see
-`docs/agents/claude-loop.md`) and may commit locally with the identity in
-AGENTS.md. The manager pushes over HTTPS with
-`env -u GITHUB_TOKEN git push origin HEAD:main`. Thomas decided: push
-straight to `main`, no pull requests. No force-push, no rewritten pushed
-history, no tags or releases from an agent session. Repository:
-https://github.com/windwerfer/winbcachefs.
+The owner's direction of 2026-12-06 (brief prompts/phase1-slice3b.md), recorded by the session:
+"We prefer good code, no shortcuts. Upstream (Kent Overstreet) is an experienced low-level
+programmer and will reject sloppy work. Keep the upstream diff minimal and easy to maintain as a
+fork. But when a slightly larger upstream change gives a clearly better design that is easy to
+watch, take the better design. Rewriting something beats keeping messy code."
 
-## 2026-12-05 (adopted): image files until phase 2
+1. [docs/contracts/code-quality.md](../contracts/code-quality.md) (frozen) turns it into rules:
+   what a shortcut is, the comment rule, and how the minimal-diff rule is weighed against a better
+   design.
+2. Each better-design exception to the minimal upstream diff gets its own dated entry here, saying
+   what it adds upstream and why it is better than the smaller edit.
+3. The comment rule covers our own code and the files the series adds, never upstream files.
+   Rationale removed from code comments moves to this file or the topic document in docs/agents.
+4. It supersedes the narrower 1. of the 2026-12-06 entry below only where a better-design
+   exception is recorded; "small and cfg-only" stays the default.
 
-Phases 0–1 use disposable `*.img` files only. A real USB / SSD and the
-devcontainer udev rule wait for a read-only WinFsp mount on a dedicated
-scratch drive, on Thomas's machine, with an explicit go-ahead.
+## 2026-12-06 (adopted): the `sys` shim replaces the copied linux_user modules
 
-## 2026-12-05 (adopted): GPL-2.0, no clean-room
+A better-design exception under the code-quality contract (rule 2). `os/windows_user` carried
+copies of six linux_user modules (`kernel`, `percpu`, `sched`, `shrinker`, `spinlock`,
+`workqueue`, about 2,050 lines) that differed only in their rustix imports, kept honest by a drift
+check. Instead, patch 0001 now edits those six upstream files to name their OS calls through
+`super::sys` (one import line each, two `gettid()` calls), adds an inline `mod sys` of rustix
+re-exports and a `gettid()` to `os/linux_user/mod.rs` (13 lines), and gives `workqueue.rs`'s
+`mod queues` a `#[path]` (a file reused by path resolves its submodules from its own directory).
+`os/windows_user/sys.rs` provides the same names; windows_user reuses the six files by `#[path]`.
 
-The project is derived from bcachefs-tools and is GPL-2.0 (not
-or-later, matching upstream SPDX). Reading upstream is required.
-Another project's clean-room rule does not apply here.
+- Cost upstream: about 23 added and 9 changed lines in seven existing files; Linux builds and
+  behaviour unchanged (the shim is re-exports).
+- Why better: no copy to fall behind upstream, so an upstream fix reaches Windows on the next
+  rebase; a new rustix call in a reused file breaks the windows-gnu build (and the nightly canary)
+  instead of silently diverging; the OS boundary of these modules is one visible list.
+- The inline module rather than a new `os/linux_user/sys.rs` keeps patch 0001 "edits to existing
+  files only" (the three-kind series of slice 3) and keeps the whole shim in one hunk.
+- The drift check (`cargo xtask drift`, row TOOL-12) is removed: nothing is left to drift.
+- Same day, same reasoning: percpu's chunk mmap goes through `sys::mm::reserve()` and the arena's
+  growth through `sys::mm::commit()` (13 more lines in the inline module, about 10 in percpu.rs).
+  On Linux they are the NORESERVE mmap it was and a no-op; on Windows a reservation and a commit of
+  what is used. The alternative, a vectored exception handler committing pages on first touch,
+  needs no upstream edit but hides a page-fault handler behind every percpu access; the explicit
+  commit under the allocator's lock is the design upstream can read.
 
-## 2026-12-05 (adopted): userspace port, not a kernel driver
+## 2026-12-06 (adopted): doc bookkeeping cut
 
-The Windows work is a userspace OS port (`os/windows_user`) plus, in
-phase 2, a FUSE-style mount (WinFsp or a licence-compatible
-equivalent). No IFS/kernel driver, no Disk Management integration as a
-goal.
+Review finding 9 (brief phase1-slice3, item 7). Revision tables are dropped from every progress
+document except the contracts (and this file's dated entries); a status line stays on each. The
+ROADMAP stage-gate table is generated from `scorecard/stage-gates.toml` by `cargo xtask roadmap`
+(checked by `cargo xtask verify`). Bookkeeping per session is capped at one HANDOFF section and one
+devlog entry. Partly supersedes "progress-documents standard" (2026-12-05) below.
 
-## 2026-12-05 (superseded below): two-tree layout, bcachefs-tools fork branch for port code
+## 2026-12-07 (adopted under the phase 1 polish brief): one copy of the Win32 wait and clock calls
 
-Control plane in this repo (winbcachefs). Port code on a `windows-user`
-branch of a bcachefs-tools fork (submodule or sibling clone at
-`bcachefs-tools/`). The upstream hook is a `cfg` path in `fs/mod.rs`
-plus target-specific Cargo deps. See `LAYOUT.md`.
+Audit D1, quality review M3/M4. The futex crate's port (`os/windows_user/futex.rs`) and
+`os/windows_user/sys.rs` both called `WaitOnAddress`/`WakeByAddress*` and read the performance
+counter. They live in two crates (futex is below `fs/`, as on Linux, where the same split is
+`futex/user.rs`'s syscalls and rustix's), so the brief's candidate fix was a `pub mod sys` exported
+from `futex/lib.rs`, one more upstream line and a public API on an upstream crate for Windows' sake.
+Taken instead: `os/windows_user/win32.rs`, compiled into both crates by `#[path]` (the port's
+existing reuse mechanism), with `wait`, `wake` and `monotonic`.
 
-## 2026-12-05 (adopted): read-only first; write support later and experimental
-
-Write support is out of scope until the read-only image reader and a
-read-only mount are useful. When it starts, it is experimental and only
-on scratch images or owner-named scratch devices.
-
-## 2026-12-05 (adopted): Wine for phase 1, real Windows VM for phase 2
-
-`cargo test --target x86_64-pc-windows-gnu` may run through Wine on this
-box. WinFsp is a Windows kernel driver; Wine cannot host it. Phase 2
-needs a headless Windows VM (QEMU + KVM, SSH, disk or image passed
-through) on a machine with enough disk.
-
-## 2026-12-05 (adopted): WinFsp licence must be checked before phase 2
-
-WinFsp is commonly GPLv3-licensed, and this tree is GPL-2.0-only.
-Linking them may be incompatible. Before writing a mount layer, confirm
-the licence (or use a Windows-native API such as ProjFS / Cloud Filter,
-or a process boundary). If unclear, `NEED_MANAGER`.
-
-## 2026-12-05 (adopted): commit identity and no AI attribution
-
-Author: `Thomas Grok Bot Barth <windwerfer@gmail.com>`. No
-`Co-Authored-By` AI trailers, no "Generated with" lines.
-`.claude/settings.json` sets `includeCoAuthoredBy: false` and empty
-attribution strings.
-
-## 2026-12-05 (adopted): progress-documents standard, taken from another project
-
-On the owner's request after a study of another project: `ROADMAP.md`, `docs/gaps.md`, `docs/parity.md`,
-`docs/architecture.md`, `docs/performance.md`, `docs/hardening.md` and `docs/contracts/*` carry a
-dated status line and a revision history, checked by `cargo xtask verify`. Reason: a project worked
-by many fresh sessions needs documents whose staleness is visible and whose gaps are ranked, or each
-session re-derives the plan.
-
-## 2026-12-05 (adopted): statuses live only in the generated scorecard
-
-Row statuses are kept in `scorecard/*.toml`; `docs/scorecard.md` is generated and CI checks it is
-current. Hand-written documents link row ids and never copy a status. A `done` row names its
-evidence. Reason: another project's parity documents and its scorecard disagreed in places; one source
-cannot.
-
-## 2026-12-05 (adopted): no invented numbers; estimates are labelled
-
-Performance figures need a recorded method (`docs/performance.md`). An unmeasurable scenario is
-`not measurable yet`. Hour estimates are agent wall-clock hours, labelled uncalibrated until phase 0
-supplies real session data.
-
-## 2026-12-05 (adopted): two oracles, corpus outside the repository, floors only rise
-
-The Linux build of the same engine and a seeded generator are the oracles
-(`docs/contracts/test-images.md`). Images live in a separate corpus repository pinned by commit with
-a sha256 manifest, never here. Corpus floors never go down.
-
-## 2026-12-05 (adopted): phases renumbered 0-5
-
-0 spike, 1 image reader (Wine), 2 read-only mount (Windows VM), 3 real devices and hard features,
-4 upstream (#983), 5 write support. Earlier text listed upstream as phase 3 and write as phase 4;
-real-device and encryption work now has its own phase.
-
-## 2026-12-05 (adopted): contracts and coding style
-
-Contracts (`docs/contracts/`) change only with a decision entry. Style: upstream-bound code follows
-upstream; our own code follows the workspace lints (AGENTS.md §9). Stubs in the OS port fail loudly.
-
-## 2026-12-05 (adopted): the port is a patch series in this repository, not a fork
-
-On the owner's decision (via the manager): the port stays a patch series inside winbcachefs, applied
-on top of a pinned upstream `koverstreet/bcachefs-tools` commit (today `11c35f7`, recorded in
-`UPSTREAM`). `bcachefs-tools/` stays a gitignored clone of upstream; patches are exported with
-`git format-patch` into `patches/` and are the tracked source of truth. No fork and no submodule for
-now. This supersedes "two-tree layout, bcachefs-tools fork branch for port code" and the fork and
-submodule sections of `docs/agents/layout.md`. Reason: it is the cheapest shape to start with and it
-converts to a fork or an upstream PR series later without loss. Revisit when the patch series gets
-hard to rebase, or when we offer it upstream (phase 4).
-
+- Cost upstream: none; the better-design exception was not needed. Each crate carries its own
+  copy of the compiled code (a few functions), which is what two crates calling Win32 means anyway.
+- Why better: one place for the timeout clamp, the `GetLastError()` read and the counter scaling;
+  the counter's frequency is read once (M4).
+- D2 (`prompt.rs`'s copies of `fs_name`, `Given`, `without_line_ending`) stays open: moving them
+  into `fs/util/prompt.rs` is about 30 upstream lines moved across two files, and `prompt.rs` is
+  also built for the kernel, so the move needs new `cfg(not(kernel))` gates there. Not "slightly
+  larger"; left for the manager (docs/agents/shortcut-audit.md).
 
 ## 2026-12-07 (adopted): the mount layer uses WinFsp under its FLOSS exception
 
@@ -250,11 +190,6 @@ linked or shipped with it. We write our own FFI in a front-end crate and do not 
 `winfsp-sys` crates (GPL-3.0, no exception). The owner considers the exception sufficient and asks no
 written confirmation from the author. A WinFsp replacement of our own (a signed kernel driver) is out
 of scope unless WinFsp stops being maintained.
-
-## 2026-12-13 (adopted): a weekly usage cap
-
-On the owner's decision (via the manager): the session launcher keeps a weekly usage cap. The numbers were removed on
-2026-12-22 on the owner's instruction (last entry of that date).
 
 ## 2026-12-13 (adopted): real-device tests on the dedicated test partitions
 
@@ -328,6 +263,8 @@ writer of our own is involved. The passphrase is a constant in `scripts/corpus/c
 a generated tree.
 
 ## 2026-12-13 (adopted): the cleanup plan, agreed by the manager for the owner
+
+*Replaced in part: Point 8, "he pushes", and the assistant Proto are replaced (2026-12-22, 2026-12-24).*
 
 The plan is [cleanup-plan.md](cleanup-plan.md). Its nine owner decisions:
 
@@ -448,14 +385,6 @@ start without the NVMe drive. Mechanism and open proofs: nvme-testdrive.md. Exte
 "real-device tests on the dedicated test partitions" and "`scripts/realdev.sh` hands out device paths"
 (both 2026-12-13): a partition is now named by `N` or `nvmeN`.
 
-## 2026-12-14 (done): the names of other projects are gone from the old entries
-
-Point 5 of the cleanup plan's decisions (2026-12-13), finished. In the append-only files (this one,
-`log/devlog.md`, `HANDOFF.md`, `prompts/*.md`) the names of the owner's other projects, and paths that only
-pointed at one, were replaced by a neutral word, and nothing else in an old entry was changed. The
-briefs that asked for the search, `prompts/cleanup-a.md` and `prompts/cleanup-review.md`, keep the list. Old
-commits keep the names.
-
 ## 2026-12-14 (adopted under the C3 brief): images reach Windows as a bundle with recorded answers
 
 Point 9 of the cleanup plan. The Windows runner cannot make the images (the oracle is Linux-only) and git may not hold
@@ -504,6 +433,8 @@ is the one `UPSTREAM` records.
 
 ## 2026-12-19 (adopted, owner): HANDOFF.md is a session baton, not a reference
 
+*Replaced in part: The three sections of point 1 are replaced (2026-12-22): one current state, at most 60 lines.*
+
 On the owner's decisions (Thomas, 2026-12-19, on the audit `docs-handoff-audit` of the same day):
 
 1. **`HANDOFF.md` carries only what the next session needs**: state, half-done work, the exact next step,
@@ -523,14 +454,6 @@ On the owner's decisions (Thomas, 2026-12-19, on the audit `docs-handoff-audit` 
 
 The open question of the phase 1 decision's crate table ("Release dates: ... (HANDOFF, Open)") was answered in
 2026-12-06's first phase 1 session: the manager checked them; [dependencies](dependencies.md) records it.
-
-## 2026-12-19 (adopted, owner): run-gated.sh reads the newest HANDOFF section to the next heading
-
-On the owner's approval (Thomas, 2026-12-19, brief docs-handoff2, item d): `scripts/run-gated.sh` changes in two
-places, and nowhere else. The `NEED_MANAGER` pause check reads the newest `HANDOFF.md` section up to the second
-`# HANDOFF:` heading, not up to the first `---` line (after the cut to three sections a section without `---` was
-read together with the older ones). The watchdog's wrap-up text says to keep the newest three `# HANDOFF:` sections
-instead of "Older sections stay" (point 1 of the entry above). `claude-loop.md` (removed 2026-12-22) says the same.
 
 ## 2026-12-19 (adopted, owner): W6, a fixture writer for subvolume and snapshot images, and how bcw shows them
 
@@ -596,6 +519,8 @@ On the owner's answers (Thomas, 2026-12-21, to Q1 to Q3 and Q7 of
 
 ## 2026-12-22 (adopted, owner): a manager session runs the project, subagents do the work
 
+*Replaced in part: "The owner pushes" in point 5 is replaced (2026-12-24).*
+
 On the owner's direction (Thomas, 2026-12-22): set up the workflow as in macosbcachefs, so that a session told "you
 are the manager" knows its role, the state and the next step by itself.
 
@@ -613,11 +538,6 @@ are the manager" knows its role, the state and the next step by itself.
 5. Unchanged: the owner pushes; code is made in a worktree; read-only; the device rules; the scorecard, the gaps,
    the contracts and their checks.
 
-## 2026-12-22 (adopted, owner): the old session launcher leaves the repository
-
-On the owner's decision (Thomas, 2026-12-22): `scripts/run-gated.sh`, its scorecard row TOOL-11 and its SonarCloud
-exception e9 are removed. It is kept outside this repository. Point 1 of the entry above called it unused.
-
 ## 2026-12-22 (adopted, owner): a manager pauses at its usage limit
 
 On the owner's wish (Thomas, 2026-12-22): a manager pauses all work here at its limit and resumes once the next usage
@@ -633,12 +553,6 @@ On the owner's decision (Thomas, 2026-12-22), adding to the entry above:
    given no sign of life for 20 minutes and leftovers were looked at.
 2. The holder gives up the turn at its limit, see its own notes.
 
-## 2026-12-22 (adopted, owner): the alpha kit may bring Python, and the test-images contract may follow it
-
-On the owner's decision (Thomas, 2026-12-22), for the [kit plan](plan-alpha-kit.md): the kit may contain the unmodified,
-pinned Python from python.org, used only inside the kit's folder. The test-images contract may be changed to match the
-kit once the owner has decided what makes W7 `yes`; that question is still open.
-
 ## 2026-12-22 (adopted, owner): usage limits stay out of the repository
 
 On the owner's instruction (Thomas, 2026-12-22): no usage percentages or numbers, account names or email addresses of
@@ -648,7 +562,9 @@ session table were removed for this, an exception to "superseded, never edited".
 
 ## 2026-12-22 (adopted, owner): W7 is `yes` when all 640 hostile variants pass on the real PC
 
-On the owner's decision (Thomas, 2026-12-22), for the [kit plan](plan-alpha-kit.md):
+*Replaced in part: "A crash it finds is fixed" is replaced for the engine (2026-12-28).*
+
+On the owner's decision (Thomas, 2026-12-22), for the kit plan (deleted 2026-12-30):
 
 1. W7 becomes `yes` when all 640 variants run clean on the owner's real Windows PC, by the plan's definition of clean.
    The row says that this covers these variants, not every damaged image.
@@ -671,12 +587,6 @@ variants did not show it ([G7](../gaps.md#g7-hostile-images)).
 On the owner's decision (Thomas, 2026-12-22): each canary job fails if one of its stages failed, so that GitHub can mail
 the owner about it, every night until it is fixed. All stages still run first. No issue is opened by a job and no
 workflow gets write permission. A manager still runs `scripts/ci-findings.py` daily: a schedule that stopped sends no mail.
-
-## 2026-12-22 (adopted, owner): engine bugs are shared through one file in bcachefs-test-images
-
-On the owner's decision (Thomas, 2026-12-22): `docs/engine-findings.md` in `bcachefs-test-images` lists engine bugs that one
-port found and the others share, with each port's status. No separate folder and no messages between managers: a list of
-facts does not go stale unseen. Fuzzing of the engine stays here; the other ports copy the patches.
 
 ## 2026-12-22 (adopted, owner): export saves what can be read, and ends with a summary
 
@@ -710,13 +620,6 @@ On the owner's decision (Thomas, 2026-12-22): every build, test, fuzz run and Wi
 priority, and only one heavy job at a time across all worktrees, so that the owner can use the computer meanwhile. Set in
 one place, `scripts/env.sh`, with `scripts/heavy.sh`. A test that then fails only because of a timeout is reported, not weakened.
 
-## 2026-12-22 (adopted, owner): long jobs may run on a cloud computer
-
-On the owner's decision (Thomas, 2026-12-22): long jobs on pushed code may go to a cloud session that the owner creates,
-by the rules in cloud-jobs.md. It never pushes and has no login; its answer is a report to check. Until a full run
-there has matched one here, the local run counts. Reports to upstream are prepared in the separate folder
-`../bcachefs-upstream-reports`; nothing goes to upstream without the owner's yes.
-
 ## 2026-12-22 (adopted, owner): nothing encoded, only what a person can read
 
 On the owner's decision (Thomas, 2026-12-22), a hard rule: no encrypted or encoded code, base64 included; only what a
@@ -726,6 +629,8 @@ explained beside it. It is a smell to whoever stumbles across it, who must be ab
 the same bytes again. Three such samples exist, in the decompression patch: `scripts/codec-samples.py` does both.
 
 ## 2026-12-23 (adopted, owner): damaged files, the same on Windows, Android and macOS
+
+*Replaced in part: Files that cannot be verified, `.unverified` and the note on a disk not removed safely are replaced (2026-12-29).*
 
 On the owner's decision (Thomas, 2026-12-23). The rules R1 to R8 and their wording are in `reader-behaviour.md`, the design in
 `rescue-design.md`, both in `../bcachefs-shared`, a local repository that all three managers read. For `bcw`:
@@ -747,16 +652,12 @@ outside this repository, in `../bcachefs-shared/windows-setup/`. The documents h
 
 ## 2026-12-24 (adopted, owner): the manager pushes to GitHub
 
+*Replaced in part: Finished work goes to a test branch first (2026-12-30).*
+
 On the owner's decision (Thomas, 2026-12-24). The managers push their projects themselves, `main` included, with a separate GitHub account for
 agents; the checks run on GitHub, so this is simpler. For this project: `winbcachefs` and `bcachefs-test-images`; any other repository only
 after asking. Workers and cloud sessions do not push. Tags, releases and settings stay the owner's. Supersedes "the owner pushes" in
 every earlier entry.
-
-## 2026-12-24 (adopted, owner): findings in the engine are reported first
-
-On the owner's decision (Thomas, 2026-12-24). The shared list of findings in upstream's engine is no longer kept in `bcachefs-test-images`, which is public:
-upstream hears of a finding from us first, not by chance. One report at a time, sent by the owner. The fixes stay in `patches/`. Our public
-texts say what we did and saw, without judging upstream's work. Supersedes the place named in "engine bugs are shared through one file" (2026-12-22).
 
 ## 2026-12-26 (adopted, owner): a file whose recorded space does not fit its data is damaged
 
@@ -766,6 +667,8 @@ calls the difference an error too. An inode marked as having an unsure count (`i
 [test-images contract](../contracts/test-images.md), which said exit 0; the contract changes in the commit that changes `bcw`.
 
 ## 2026-12-27 (adopted, owner): export changes names that Windows cannot hold
+
+*Replaced in part: The `_` is replaced by lookalikes (2026-12-29).*
 
 On the owner's decision (Thomas, 2026-12-27). By default `bcw export` copies everything and changes a name that Windows cannot hold. With a flag,
 `--strict-names`, names stay one to one, and a name that is not possible is an error before anything is written, as it is without the flag until this is built.
@@ -799,7 +702,7 @@ that Linux has as well is upstream's to fix, also if a damaged or made image cra
 If one hits Windows users really hard, we first look for a way not to trigger it, or to have it fixed upstream; a fix of our own is the last resort. Reason: the
 work would grow without end, and repairing bcachefs is out of scope. Our own code (`crates/`, `os/windows_user/`) still answers a hostile image with an error. Supersedes
 "a crash it finds is fixed with a regression test" (2026-12-22) for the engine.
-The fixes for damaged disks already in `patches/` stay until the next move of the pin; what happens to them then is in the [backlog](backlog.md), section 0.
+The fixes for damaged disks already in `patches/` stay until the next move of the pin; what happens to them then is in the [backlog](backlog.md), *Now*, 5.
 
 ## 2026-12-29 (adopted, owner): the measure is Linux
 
@@ -820,6 +723,8 @@ On the owner's decision (Thomas, 2026-12-29). A character that Windows does not 
 A symlink shows in the drive as a Windows link.
 
 ## 2026-12-29 (the owner): messages beyond Linux, and no output limit
+
+*Replaced in part: The advice "Rescue your files first ..." goes (2026-12-30); a full target no longer ends `export` (next but one).*
 
 Of the list of all that `bcw` says beyond Linux the owner approved, as proposed, and the rest stays:
 
@@ -868,3 +773,16 @@ entry was looked at once with this table.
 
 The manager may push finished work to a branch `test/TOPIC` of this repository, so that GitHub's jobs run on it, on real Windows too; then exactly that commit goes into `main` and the branch is deleted. Only when a piece of work is finished, not for each commit. Nothing goes there that may not be public (entry
 above, AGENTS.md 1.7). Adds to "the manager pushes to GitHub" (2026-12-24).
+
+## 2026-12-30 (the owner): little is read at the start, and tests run on GitHub
+
+For all three readers (rules 14 and 16 of the README of bcachefs-shared). A manager reads at the start only what holds today: [rules](rules.md), HANDOFF, the *Now* list of the
+[ROADMAP](../../ROADMAP.md), [worker](worker.md); the rest when the work touches it. Replaced decisions move to [decisions-old](decisions-old.md). ROADMAP has *now*, *later* and *dropped*, only the owner moves a point
+between them, and HANDOFF and the backlog have the same order. Supersedes "superseded, never edited" where that kept replaced entries here.
+
+Tests of finished work run on GitHub, the long ones too once they are split. The cloud computers are not used as a rule; for what GitHub cannot do the owner is asked first. Supersedes "long jobs may run on a cloud computer" (2026-12-22).
+
+## 2026-12-30 (the owner): two messages about damage
+
+For all three readers. "Rescue your files first ..." goes from the screen: whoever has such a disk plugs it into Linux anyway. "Part of the disk's index is damaged ..." and the exit code stay, and the README may still explain
+the advice. Holds once it is built (backlog). ", and files may be missing" is said for damaged subvolumes and snapshots too, as `bcw` does since 2026-12-29.

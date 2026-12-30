@@ -108,8 +108,8 @@ More: [how a change is checked](CONTRIBUTING.md#how-a-change-is-checked). A red 
   never `-a` or `add -A`. Formatting-only and move-only changes get their own commit.
 - Always non-interactive (`GIT_PAGER=cat`, `GIT_EDITOR=true`; `scripts/env.sh` sets them).
 - **Only the manager pushes** ([decision](docs/agents/decisions.md), 2026-12-24): this repository and `bcachefs-test-images`,
-  straight to `main`, only what passed the gates; then it looks at GitHub's checks. Finished work may go to a branch
-  `test/TOPIC` here first, for GitHub's jobs to run on it ([decision](docs/agents/decisions.md), 2026-12-30). Any other repository: ask first.
+  only what passed the gates. Finished work goes to a branch `test/TOPIC` here first, for GitHub's jobs to run on it, and exactly the commit that
+  passed goes to `main` ([decision](docs/agents/decisions.md), 2026-12-30; until the workflows know `test/**`, straight to `main`, then look at GitHub's checks). Any other repository: ask first.
   A worker never pushes. Nobody forces a push, rewrites pushed history, tags, releases or writes through the GitHub API.
 - **Code changes are made in a worktree** (`/var/tmp/<name>/wt`, branch `<name>`), so `main` only ever holds
   what passed. The manager merges it with `--ff-only` and removes it. The manager's own documents, and small
@@ -141,7 +141,7 @@ Show up with results, not a proposal. Until the owner asks, do not contact upstr
 
 ## 8. Picking work
 
-The manager picks, in this order: a red `main`; what blocks the current phase; then breadth. The queue is
+The manager picks, in this order: a red `main`; then the *Now* list of the [ROADMAP](ROADMAP.md#now-later-dropped). The queue is
 [docs/agents/backlog.md](docs/agents/backlog.md); every known shortfall is in [docs/gaps.md](docs/gaps.md); what
 is measured is in [docs/scorecard.md](docs/scorecard.md). Briefs cite gap ids (`G3`) and row ids (`PORT-1-1`).
 Corpus floors and parity numbers only go up.
@@ -157,7 +157,7 @@ Corpus floors and parity numbers only go up.
 |---|---|
 | [HANDOFF.md](HANDOFF.md) | current state, exact next step, open questions to the owner; at most 60 lines, rewritten, not appended. Not a reference: no other document cites it |
 | [docs/agents/backlog.md](docs/agents/backlog.md) | the work queue, in order |
-| [ROADMAP.md](ROADMAP.md) | phases and stage gates (the gates table is generated from `scorecard/stage-gates.toml`) |
+| [ROADMAP.md](ROADMAP.md) | phases, what is now, later and dropped, and stage gates (the gates table is generated from `scorecard/stage-gates.toml`) |
 | [docs/gaps.md](docs/gaps.md) | known shortfalls, `G1`... |
 | [docs/scorecard.md](docs/scorecard.md) | generated from `scorecard/*.toml`, the only place a status lives |
 | [docs/architecture.md](docs/architecture.md), [layout](docs/agents/layout.md) | parts and boundaries; the two trees, the patch series, the rebase |
@@ -165,7 +165,8 @@ Corpus floors and parity numbers only go up.
 | [docs/contracts/](docs/contracts/README.md) | promises that change only with an owner decision |
 | [docs/agents/manager.md](docs/agents/manager.md), [worker.md](docs/agents/worker.md) | the two roles; at most 150 lines each |
 | [docs/agents/pitfalls.md](docs/agents/pitfalls.md) | what broke or will, and what to do |
-| [docs/agents/decisions.md](docs/agents/decisions.md) | the owner's decisions, dated; an entry is superseded, never edited |
+| [docs/agents/rules.md](docs/agents/rules.md) | the owner's decisions in force, on one page of at most 80 lines |
+| [docs/agents/decisions.md](docs/agents/decisions.md) | the same with dates and reasons; a replaced entry moves unchanged to [decisions-old.md](docs/agents/decisions-old.md), which nobody needs to read |
 | [docs/agents/choices.md](docs/agents/choices.md) | agents' own engineering choices |
 | [docs/agents/glossary.md](docs/agents/glossary.md) | words we use precisely |
 | `log/devlog.md` | one short line per finished piece of work, append-only |

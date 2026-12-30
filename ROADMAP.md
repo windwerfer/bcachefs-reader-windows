@@ -1,8 +1,8 @@
 # bcachefs reader for Windows roadmap
 
-**Stage: alpha** (2026-12-28) · a read-only reader (`bcw.exe`) shows, lists, reads, checks and exports bcachefs image files on a real Windows PC, damaged ones included: W1 to W8 passed there ([results](docs/real-windows-results.md)). No mount yet, and no release
+**Stage: alpha** (2026-12-28) · a read-only reader (`bcw.exe`) shows, lists, reads, checks and exports bcachefs image files on a real Windows PC, damaged ones included: W1 to W8 passed there ([results](docs/real-windows-results.md)). As a drive in Explorer it is a trial, with images only. No release yet
 
-> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-28 · **Change:** minor (the name "bcachefs reader"; names that Windows cannot hold are exported; before that: alpha: W1, W5 and W7 passed on a real Windows PC; beta also needs a few users) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
+> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-30 · **Change:** minor (phase 2 is in progress; *Now, later, dropped* in place of *Current focus*; before that: the name "bcachefs reader"; names that Windows cannot hold are exported; before that: alpha: W1, W5 and W7 passed on a real Windows PC; beta also needs a few users) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
 
 One-page summary of how close the project is to "a Windows user can read a bcachefs filesystem". It
 is a summary: the ranked work list is [gaps](docs/gaps.md), the measured checklists are the
@@ -21,18 +21,9 @@ done is a goal, not a promise.
 |---|---|---|---|---|
 | 0 | Spike | ✅ done (2026-12-06) | Linux | `UPSTREAM` pins a SHA and `patches/` applies cleanly on it; the spike report lists every `x86_64-pc-windows-gnu` build error by module; the hook is a few lines; `fs/` compiles with every stub listed; the open decisions in [architecture](docs/architecture.md#open-decisions) for compression and RCU are recorded |
 | 1 | Image reader | ✅ alpha gate passed: W1–W8 on a real Windows PC (2026-12-16, 2026-12-21, 2026-12-28) | Linux, Wine | alpha gate below passes on the corpus, byte-identical to the Linux oracle and the generator; hostile corpus never panics; floors set |
-| 2 | Read-only mount | ⬜ not started | Windows VM (needs hardware) | names contract frozen; Explorer lists a volume and copies a file out hash-equal; no write to the image after a killed process |
+| 2 | Read-only mount | 🟡 in progress: `bcw mount` shows an image as a drive in the Windows VM, the engine in a process of its own (2026-12-30, [G9](docs/gaps.md#g9-read-only-winfsp-mount-and-its-licence)); real disks not yet | Windows VM (needs hardware) | names contract frozen; Explorer lists a volume and copies a file out hash-equal; no write to the image after a killed process |
 | 3 | Real devices and hard features | 🟡 in progress: on a real Windows PC (2026-12-16) the SD card's encrypted filesystem reads (W11) and its erasure-coded one reads degraded from 2 of 3 members, and (2026-12-21) the two-member image `multi-2dev` with both members (W12 partly); replicas=2 with every member and 4096-byte sectors next (NVMe) | dev container with the test card, then a Windows machine | encrypted, multi-device and erasure-coded images read; a real USB device read read-only after the owner's explicit approval |
 | 4 | Upstream | ⬜ not started | owner-led | small diff offered on [#983](https://github.com/koverstreet/bcachefs-tools/issues/983) with results; feedback incorporated |
-
-Later, wanted by the owner (2026-12-23), after the damage work in the [backlog](docs/agents/backlog.md); nothing of it is tried yet:
-
-- **A previous version of a damaged file**, read from an older state of the filesystem, with that state's date in the name.
-- **Undelete**, built into `bcw`: what was deleted recently, as long as its space was not used again.
-
-Both start with one trial: how far back the engine's `journal_rewind` goes, and whether it works read-only.
-
-Later, not planned: write support.
 
 Legend: ✅ done · 🟡 in progress · ⬜ not started.
 
@@ -64,12 +55,31 @@ users who have tried it on disks of their own (owner, 2026-12-28). Until then we
 Windows 11 VM never make a row alpha or beta (owner, 2026-12-16, [decisions](docs/agents/decisions.md)): there a
 row is `partly` at most, ready for the real test.
 
-## Current focus
+## Now, later, dropped
 
-Alpha is reached. Names that Windows cannot hold are done ([G8](docs/gaps.md#g8-windows-semantics)). Next what else makes an export good to use: the speed with many small files,
-progress. Then the read-only mount
-([G9](docs/gaps.md#g9-read-only-winfsp-mount-and-its-licence)). The work queue, in order:
-[docs/agents/backlog.md](docs/agents/backlog.md).
+Only the owner moves a point from one list to another. The details are in the [backlog](docs/agents/backlog.md), in the same order.
+
+**Now**
+
+1. Finished work is tested on a branch at GitHub first, and the long test is split for it.
+2. The advice "Rescue your files first ..." goes from the screen.
+3. Each finding in the shared engine is looked at once: may it be public?
+4. The drive in Explorer with real disks. Waits for the owner's word.
+5. The patch series on upstream's newest code.
+
+**Waiting for the owner: now, later or dropped**
+
+- `--ignore-checksums`: also copy data whose checksum is wrong.
+- A previous version of a damaged file, read from an older state of the filesystem, with that state's date in the name; and undelete. Nothing is tried: one trial would show how far
+  back the engine's `journal_rewind` goes, and whether it works read-only.
+
+**Later**
+
+- New test images; `export` with many small files, into one tar file, and with less memory; small and independent work; tests that need hardware.
+
+**Dropped**
+
+- Write support, a kernel driver of our own, repairing the shared engine.
 
 ## Progress log
 
