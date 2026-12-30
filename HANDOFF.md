@@ -27,10 +27,9 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 ## Exact next step
 **`branches: [main, 'test/**']` in the workflows** ([backlog](docs/agents/backlog.md), 1), once the owner has given a limit for it. The order after it: the *Now* list of the [ROADMAP](ROADMAP.md#now-later-dropped).
 
-**The trial with a real disk goes first; it is half done** ([results](docs/real-windows-results.md), 2026-12-30). On the second PC the USB stick was read, checked and exported without a fault. All 1022 exported files are equal; the result file is in `/var/tmp/usb-stick`.
-The drive starts from the stick too (`bcw mount '\\.\Harddisk1Partition1' X:`, as administrator, WinFsp installed), but the normal Explorer does not show it, as [plan-mount](docs/agents/plan-mount.md), part 2,
-expected. `dell-windy` does not find it without the rights either. In a second administrator window it lists and reads rightly. 19 of 19 files copied from X: are equal; a name with a colon is left out there, known (plan-mount, part 2, point 3). Open: the end with Ctrl+C. At the end, on Linux: the sha256 of the stick's partition 1 against
-`/var/tmp/usb-stick/stick.img.sha256`, which shows whether Windows changed anything; it counts for W13.
+**The trial with a real disk is done on the second PC** ([results](docs/real-windows-results.md), 2026-12-30): a USB stick read, checked, exported and shown as a drive without a fault. The drive is seen only with an administrator's rights,
+not by the normal Explorer ([plan-mount](docs/agents/plan-mount.md), part 2, point 2: the way that worked in the VM), and leaves out names with a colon (point 3). One check is left, on Linux, by the owner: the sha256 of the stick's
+partition 1 against `/var/tmp/usb-stick/stick.img.sha256`, which shows whether Windows changed anything. If it is equal, note it in the results and at W13. Until then the stick is not to be mounted or erased.
 
 ## Open questions to the owner
 1. Does the drive go on with real disks in the normal Explorer (ROADMAP, *Now*, 4)? The trial of 2026-12-30 shows that it needs work of ours; recommended: yes.
