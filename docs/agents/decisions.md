@@ -850,3 +850,21 @@ As `cp` on Linux: `export` names it and goes on with the next, even if that is n
 For all three readers. What the user and Explorer talk to runs in a process without the engine; the engine has one of its own for each disk. After a crash the drive stays, the user is told in plain words, and the engine starts
 again. What was asked when it crashed is not asked again by itself, only if the user wishes it; after a few crashes of one disk it stops for good. A hang has no time limit of ours, as a slow disk looks
 the same; "stop" always works. Real disks come after it, on the owner's word.
+
+## 2026-12-30 (the owner): what of a fault in bcachefs may be public
+
+For all three readers; supersedes "findings in the engine are reported first" (2026-12-24) where that keeps every finding out of public repositories. bcachefs is not part of the official kernel, but on Linux it still runs inside it.
+
+| Kind of fault | What we do |
+|---|---|
+| crash, hang, wrong or missing data, wrong message | public, no waiting: in notes, tests, commits and on test branches |
+| a prepared disk could read or write memory that it should not, run code, or get around the encryption | private: the owner tells upstream first, and it is public once it is fixed |
+| not sure which | private until somebody has looked |
+
+The wording stays friendly: "this input makes it stop here", never a list of somebody's mistakes. Public in our notes is not reported: reports go as before, one at a time, only from the owner. What was written before stays outside until each
+entry was looked at once with this table.
+
+## 2026-12-30 (the owner): finished work is checked on GitHub before it is merged
+
+The manager may push finished work to a branch `test/TOPIC` of this repository, so that GitHub's jobs run on it, on real Windows too; then exactly that commit goes into `main` and the branch is deleted. Only when a piece of work is finished, not for each commit. Nothing goes there that may not be public (entry
+above, AGENTS.md 1.7). Adds to "the manager pushes to GitHub" (2026-12-24).

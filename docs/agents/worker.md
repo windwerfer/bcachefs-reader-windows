@@ -18,13 +18,17 @@ repository and the brief are all there is.
 
    Heavy scripts other than `cargo` go through `scripts/heavy.sh` ([why](pitfalls.md#builds-and-gates)).
 
+   **Do not wait for long runs** (the owner, 2026-12-30): after 5 minutes without a word your context is loaded anew, which costs about twelve times as much. Write the code, check it with short commands, put the long
+   builds, gates, VM runs and corpus runs into one script, commit, and hand back with its command: the manager runs it. If something should take less than about 45 minutes and you need its result, wait in pieces of at most 4 minutes
+   (`timeout 230 bash -c 'until grep -q "^exit " LOG; do sleep 2; done'`) and do nothing else between them. The queue of `heavy.sh` is waiting too.
+
 3. **Stay inside the brief.** Something else is broken? Put it in your report, do not fix it. Do not start
    agents, do not talk to the owner, do not change decisions, contracts, HANDOFF or the backlog unless the brief
    says so.
 4. **Commit each finished step** by path, with the trailer of AGENTS.md section 4 and no other, whatever your
    tool suggests. You may be cut off at any moment; what is committed is safe. Changes to the engine are safe
    only once `scripts/export-patches.sh` has written them to `patches/` and that is committed.
-5. **Prove it.** Run the brief's "done when" command and the gates of AGENTS.md section 3. If one fails, report
+5. **Prove it.** Run the brief's "done when" command and the gates of AGENTS.md section 3. What takes long the manager runs (2); say in your report what has not run yet. If one fails, report
    the failure and its output; never weaken a check, a floor or a golden to make it pass.
 6. **Leave what you learned** where it belongs, in the same commit: a trap in [pitfalls](pitfalls.md), a
    shortfall in [gaps](../gaps.md), a proved row in `scorecard/*.toml`, a choice of yours in

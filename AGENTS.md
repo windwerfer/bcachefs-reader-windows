@@ -108,7 +108,8 @@ More: [how a change is checked](CONTRIBUTING.md#how-a-change-is-checked). A red 
   never `-a` or `add -A`. Formatting-only and move-only changes get their own commit.
 - Always non-interactive (`GIT_PAGER=cat`, `GIT_EDITOR=true`; `scripts/env.sh` sets them).
 - **Only the manager pushes** ([decision](docs/agents/decisions.md), 2026-12-24): this repository and `bcachefs-test-images`,
-  straight to `main`, only what passed the gates; then it looks at GitHub's checks. Any other repository: ask first.
+  straight to `main`, only what passed the gates; then it looks at GitHub's checks. Finished work may go to a branch
+  `test/TOPIC` here first, for GitHub's jobs to run on it ([decision](docs/agents/decisions.md), 2026-12-30). Any other repository: ask first.
   A worker never pushes. Nobody forces a push, rewrites pushed history, tags, releases or writes through the GitHub API.
 - **Code changes are made in a worktree** (`/var/tmp/<name>/wt`, branch `<name>`), so `main` only ever holds
   what passed. The manager merges it with `--ff-only` and removes it. The manager's own documents, and small
