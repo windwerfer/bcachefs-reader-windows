@@ -120,7 +120,7 @@ The commands were run by the owner, who passed on what the window said.
 | Self-test, not as administrator | `test-real.ps1 -SelfTest` | PASS, 35 of 35 |
 | The stick against its Linux manifest | `test-real.ps1 -Disk 1 -Partition 1 -Manifest .\stick.tsv` | PASS, 7 of 7: 1044 paths on Linux, 1044 on Windows, 0 differences; each file read by `cat`, the largest 1 GiB |
 | Damage | `bcw check '\\.\Harddisk1Partition1'` | no damage found in 1022 files |
-| Copying | `bcw export '\\.\Harddisk1Partition1' DIR` | 1022 files copied, 1 name changed (a colon), 1 symlink left out |
+| Copying | `bcw export '\\.\Harddisk1Partition1' DIR` | 1022 files copied, 1 name changed (a colon), 1 symlink left out. The sha256 of all 1022 equals the manifest, compared by a Claude session on that PC |
 
 Not shown yet: that the stick is unchanged afterwards.
 

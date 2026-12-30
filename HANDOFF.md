@@ -27,8 +27,8 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 ## Exact next step
 **`branches: [main, 'test/**']` in the workflows** ([backlog](docs/agents/backlog.md), 1), once the owner has given a limit for it. The order after it: the *Now* list of the [ROADMAP](ROADMAP.md#now-later-dropped).
 
-**The trial with a real disk goes first; it is half done** ([results](docs/real-windows-results.md), 2026-12-30). On the second PC the USB stick was read, checked and exported without a fault. Under way there: the session `dell-windy` compares
-the exported files with `stick.tsv` and puts the result file on the exchange server. Then the drive: the owner installs WinFsp and starts `bcw mount '\\.\Harddisk1Partition1' X:` as administrator (the steps: `STEPS-STICK.txt` in the kit
+**The trial with a real disk goes first; it is half done** ([results](docs/real-windows-results.md), 2026-12-30). On the second PC the USB stick was read, checked and exported without a fault. All 1022 exported files are equal; the result file is in `/var/tmp/usb-stick`.
+Then the drive: the owner installs WinFsp and starts `bcw mount '\\.\Harddisk1Partition1' X:` as administrator (the steps: `STEPS-STICK.txt` in the kit
 `/var/tmp/usb-stick/bcachefs-reader-stick-kit-629739d.zip`). It is expected that the normal Explorer does not show it ([plan-mount](docs/agents/plan-mount.md), part 2). At the end, on Linux: the sha256 of the stick's partition 1 against
 `/var/tmp/usb-stick/stick.img.sha256`, which shows whether Windows changed anything; it counts for W13.
 
