@@ -860,6 +860,37 @@ fn what_an_engine_noted_is_neither_lost_nor_said_twice() {
 }
 
 #[test]
+fn notes_are_kept_and_named_only_up_to_a_size() {
+    let note = |nth: u8, what| {
+        let mut name = vec![b'n'; 1_000_000];
+        name[0] = nth;
+        let (path, why) = (format!("/{nth}"), "a test".into());
+        let of = ((1, 1), Some(name));
+        bytes(&Said::Note(Note {
+            what,
+            of,
+            path,
+            why,
+        }))
+    };
+    let mut says: Vec<u8> = (0..70).flat_map(|n| note(n, What::Unread)).collect();
+    says.extend((70..80).flat_map(|n| note(n, What::LeftOut)));
+    // what is kept is known again
+    says.extend(note(0, What::Unread));
+    says.extend(bytes(&Said::Refused(BAD)));
+    let setup = Setup::new(move |_, asked| match asked {
+        "open /z" => Does::Says(says.clone()),
+        _ => Does::Answers,
+    });
+    let (z, end) = drive(setup, |user| user.attributes(&wide("\\z")));
+    assert_eq!((z, end.by_user, end.engines), (Err(BAD), Ok(true), 1));
+    assert_eq!(end.said.matches("not read: /").count(), 67);
+    assert_eq!(end.said.matches("only counted from here on").count(), 1);
+    assert!(end.said.contains("not read, in all: 70."), "{}", end.said);
+    assert_eq!(end.left_out, 10);
+}
+
+#[test]
 fn damage_that_is_found_at_the_end_is_said() {
     let mut setup = Setup::new(|_, _| Does::Answers);
     setup.damage = |_, looked| (looked == 1).then(|| Damage::of_btrees(&["dirents"]));

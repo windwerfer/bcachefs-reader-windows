@@ -11,8 +11,9 @@ use bcw_core::winname::folded;
 use std::collections::{HashMap, HashSet};
 use winfsp::FileInfo;
 
-/// Of how many things it is kept that they were said: a hostile image has any number.
-const MAX_SAID: usize = 1 << 20;
+/// How many bytes may be kept of what was said: a hostile image has any number of things to
+/// say, each with a name of any length.
+const MAX_SAID: usize = 64 << 20;
 /// Of how many paths it is kept what is there; the engine has as many files open.
 const MAX_KNOWN: usize = 1000;
 
@@ -90,32 +91,51 @@ pub fn shown(path: &[u16]) -> String {
     shorten(format!("/{}", escape(names.join("/").as_bytes())))
 }
 
+/// What a note is of.
+type Of = (What, Id, Option<Vec<u8>>);
+
 /// What the engines have noted.
 #[derive(Default)]
 pub struct Noted {
-    said: HashSet<(What, Id, Option<Vec<u8>>)>,
+    said: HashSet<Of>,
+    /// The bytes of `said`.
+    size: usize,
+    /// There was no room for one, and none has a name since.
+    full: bool,
     pub left_out: u64,
     pub damage: Option<Damage>,
 }
 
 impl Noted {
-    /// Has @report say it, if none has before.
+    /// Has @report say it, if none has before. When too many were kept to know that, it only
+    /// counts.
     pub fn note(&mut self, note: Note, report: &mut Report<'_>) {
-        let Noted { said, left_out, .. } = self;
         let of = (note.what, note.of.0, note.of.1);
-        if said.contains(&of) {
+        if self.said.contains(&of) {
             return;
         }
-        if said.len() < MAX_SAID {
-            said.insert(of);
+        let size = size_of::<Of>() + of.2.as_ref().map_or(0, Vec::len);
+        if !self.full && self.size + size > MAX_SAID {
+            self.full = true;
+            report.say("There is more that was not read or left out, only counted from here on.");
         }
+        if self.full {
+            match note.what {
+                What::Unread => report.unread_unnamed(false),
+                What::UnreadFolder => report.unread_unnamed(true),
+                What::LeftOut => self.left_out += 1,
+            }
+            return;
+        }
+        self.size += size;
+        self.said.insert(of);
         let path = printable(note.path.as_bytes());
         let why = printable(note.why.as_bytes());
         match note.what {
             What::Unread => report.unread(&path, why),
             What::UnreadFolder => report.unread_folder(&path, why),
             What::LeftOut => {
-                *left_out += 1;
+                self.left_out += 1;
                 report.unsupported(&path, why);
             }
         }

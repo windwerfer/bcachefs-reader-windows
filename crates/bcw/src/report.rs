@@ -235,6 +235,14 @@ impl<'a> Report<'a> {
         self.unread(path, why);
     }
 
+    /// Something of the image cannot be read, or not whole, a directory if @folder: only
+    /// counted.
+    pub fn unread_unnamed(&mut self, folder: bool) {
+        sieve::lost();
+        self.unread += 1;
+        self.folders += u64::from(folder);
+    }
+
     /// Subvolume @id, which holds files, was not come to; its place is @place.
     pub fn unreached(&mut self, id: u32, place: &Place) {
         let which = format!("subvolume {id}");
