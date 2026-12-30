@@ -494,16 +494,18 @@ bcachefs-tools at 11c35f7 (2026-12-04) and must be re-checked after a rebase.
   An encrypted disk opens with a passphrase typed, from a pipe or from a file, and ends with its engine.
 - **While a file hangs, Windows' Defender may hang with it,** and no new PowerShell starts until the drive ends (seen once in the VM; `cmd` did start). A limit for a hang would
   help, but a slow disk looks the same (the owner, 2026-12-29).
-- **Measured there** (medians of 3, one virtual computer, its disk on a shared one, so only good for comparing):
+- **Measured there** (2026-12-30, medians of 3, the two programs in turn; one virtual computer on a shared one, so only good for comparing):
 
-  | | `bcw export` | `robocopy` from the drive | Explorer from the drive |
-  |---|---|---|---|
-  | 10,000 files of a few bytes in one folder | 86.7 s | 26.9 s | 126.7 s |
-  | 2,000 files, 62 MB | 23.0 s | 6.7 s | 34.2 s |
-  | 1 file, 1 GiB | 20.1 s | 19.8 s | 17.6 s |
+  | From the drive | `robocopy`, engine in the same process | `robocopy` now | Explorer, engine in the same process | Explorer now |
+  |---|---|---|---|---|
+  | 10,000 files of a few bytes in one folder | 33.2 s | 38.1 s | 135.3 s | 142.1 s |
+  | 2,000 files, 62 MB | 7.6 s | 7.8 s | 29.3 s | 30.2 s |
+  | 1 file, 1 GiB | 15.7 s | 17.3 s | 17.8 s | 16.7 s |
 
-  That folder of 10,000 listed: `dir` 0.5 s, again 0.3 s; `bcw list -R` 0.4 s. Why `export` is so much slower than `robocopy` with small files nobody has looked at.
-- **Missing:** part 2 of the plan. A name that Windows cannot hold, the others of names that differ only in case, and symlinks are left out
+  `robocopy` with 10,000 files is the median of 6, in an order that changed: these vary most (27.6 to 51.8 s before, 34.2 to 50.8 s now). In the 3 runs before that, where the new program always came first, it took 39.4 to 64.3 s and the old one 28.1 to 30.2 s;
+  the timers in it showed 10 to 13 s of waiting for the drive in a copy of 40 s. Without what the front keeps of the last paths Explorer took 223 s.
+  `bcw export` of the same took 86.7 s, 23.0 s and 20.1 s in the trial (2026-12-29); why it is so much slower than `robocopy` with small files nobody has looked at. The folder of 10,000 listed: `dir` 0.6 s, again 0.3 to 0.4 s; `bcw list -R` 0.4 to 0.5 s.
+- **Missing:** the rest of part 2 of the plan. A name that Windows cannot hold, the others of names that differ only in case, and symlinks are left out
   and counted; the [contract](contracts/windows-semantics.md#case) wants all names listed, under changed ones. A file of a snapshot has
   another index number after each mount. A drive made with administrator's rights, as real disks will need, is not seen by Explorer without them; the mount
   manager's form of the name is a way ([pitfalls](agents/pitfalls.md#windows)). The licence question is decided (2026-12-07): WinFsp under
