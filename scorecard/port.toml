@@ -81,7 +81,7 @@ target = "Block device: raw Windows disks (PhysicalDriveN), read-only"
 status = "partial"
 phase = 3
 gap = "G4"
-note = "patch 0022: opened for reading, size and sector size by IOCTL, whole sectors through an aligned bounce buffer (test reads_whole_sectors_for_any_range); Windows 11 VM, session R1 (2026-12-16): \\\\.\\PhysicalDrive1 and \\\\.\\Harddisk2Partition1 on read-only QEMU USB disks equal their Linux manifests; not yet on a real PC"
+note = "patch 0022: opened for reading, size and sector size by IOCTL, whole sectors through an aligned bounce buffer (test reads_whole_sectors_for_any_range); Windows 11 VM, session R1 (2026-12-16): \\\\.\\PhysicalDrive1 and \\\\.\\Harddisk2Partition1 on read-only QEMU USB disks equal their Linux manifests; real Windows PC, 2026-12-30, kit 629739d: \\\\.\\Harddisk1Partition1 of a USB stick equals its Linux manifest, 1044 paths (docs/real-windows-results.md); no whole PhysicalDriveN there yet"
 
 [[item]]
 id = "PORT-1-5"

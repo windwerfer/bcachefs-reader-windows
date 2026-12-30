@@ -109,6 +109,21 @@ with our patches)`. One run of a script by a Claude session on that PC, which co
 | `--strict-names` | exit 7, no folder made |
 | 15 pairs of letters that are nearly the same, written by PowerShell | NTFS takes two for one name (`Ä`/`ä`, `ᾳ`/`ᾼ`); 13 are two names: both small sigmas, `ß`/`ẞ`, `k`/Kelvin, `ω`/Ohm, `å`/Angstrom, `I`/`ı`, `i`/`İ`, `s`/`ſ`, `µ`/`μ`, `ǅ`/`ǆ`, one pair each of Georgian, Cherokee and Deseret |
 
+## 2026-12-30, a USB stick, kit 629739d
+
+The second PC again (Dell OptiPlex 9020, Windows 11 Pro 10.0.26300), PowerShell 5.1 as administrator, WinFsp not installed. `bcw 0.1.0 (bcachefs reader 629739d, bcachefs-tools 66f0d49 with our patches)`.
+The stick: "Generic Flash Disk", USB, 62914560000 bytes, GPT, one partition of 4 GiB, written on Linux from an image with 1022 files, 1337992925 bytes; not encrypted, one device.
+The commands were run by the owner, who passed on what the window said.
+
+| What | Command | Result |
+|---|---|---|
+| Self-test, not as administrator | `test-real.ps1 -SelfTest` | PASS, 35 of 35 |
+| The stick against its Linux manifest | `test-real.ps1 -Disk 1 -Partition 1 -Manifest .\stick.tsv` | PASS, 7 of 7: 1044 paths on Linux, 1044 on Windows, 0 differences; each file read by `cat`, the largest 1 GiB |
+| Damage | `bcw check '\\.\Harddisk1Partition1'` | no damage found in 1022 files |
+| Copying | `bcw export '\\.\Harddisk1Partition1' DIR` | 1022 files copied, 1 name changed (a colon), 1 symlink left out |
+
+Not shown yet: that the stick is unchanged afterwards.
+
 ## What was not covered
 
 Covered since 2026-12-21 (run of 2026-12-28): lz4 and gzip (W5), the milestones 1.0 to 1.33 (W1), the hostile corpus (W7).

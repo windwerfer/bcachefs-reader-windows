@@ -27,11 +27,10 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 ## Exact next step
 **`branches: [main, 'test/**']` in the workflows** ([backlog](docs/agents/backlog.md), 1), once the owner has given a limit for it. The order after it: the *Now* list of the [ROADMAP](ROADMAP.md#now-later-dropped).
 
-**The trial with a real disk goes first as soon as the owner has prepared the USB stick** ([decision](docs/agents/decisions.md), 2026-12-30). The owner runs `prepare-stick.sh` on the Linux host, from `/var/tmp/usb-stick`
-(its source, the maker and the test: `../bcachefs-shared/windows-setup/usb-stick`); tried in the Linux VM on virtual disks only: `RESULT: PASS`, the kernel driver read all 1044 paths. No real stick yet.
-Then, on the second PC: the kit `/var/tmp/usb-stick/bcachefs-reader-stick-kit-629739d.zip` (also on the exchange server; not tried), its steps are in `STEPS-STICK.txt`: `test-real.ps1 -Manifest .\stick.tsv`, partition 1, not encrypted; then `list`, `check`, `export`, and
-`bcw mount` from an administrator's window. WinFsp was not found on that PC, and the session there has no administrator's rights: the owner starts what needs them. By reading the code `mount` takes a disk as well as an image; nobody has
-tried it. The PC's own disk is left alone, `test-real.ps1` refuses it.
+**The trial with a real disk goes first; it is half done** ([results](docs/real-windows-results.md), 2026-12-30). On the second PC the USB stick was read, checked and exported without a fault. Under way there: the session `dell-windy` compares
+the exported files with `stick.tsv` and puts the result file on the exchange server. Then the drive: the owner installs WinFsp and starts `bcw mount '\\.\Harddisk1Partition1' X:` as administrator (the steps: `STEPS-STICK.txt` in the kit
+`/var/tmp/usb-stick/bcachefs-reader-stick-kit-629739d.zip`). It is expected that the normal Explorer does not show it ([plan-mount](docs/agents/plan-mount.md), part 2). At the end, on Linux: the sha256 of the stick's partition 1 against
+`/var/tmp/usb-stick/stick.img.sha256`, which shows whether Windows changed anything; it counts for W13.
 
 ## Open questions to the owner
 1. Does the drive go on with real disks in the normal Explorer (ROADMAP, *Now*, 4)?
