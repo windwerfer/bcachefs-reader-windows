@@ -28,6 +28,14 @@ pub struct Refused {
 }
 
 impl Refused {
+    /// The paths of `all`, for an engine that does not know them.
+    pub fn paths(&self) -> impl Iterator<Item = Vec<u16>> {
+        let path = |names: &Vec<String>| format!("\\{}", names.join("\\"));
+        self.all
+            .iter()
+            .map(move |n| path(n).encode_utf16().collect())
+    }
+
     /// Whether @ask, which is about @path, is one of them.
     pub fn has(&self, ask: &Ask, path: &[u16]) -> bool {
         // mostly there are none

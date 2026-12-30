@@ -64,7 +64,7 @@ For the drive ([decision](../agents/decisions.md) "2026-12-29 (the owner): the e
 | Case | What Windows and the user get |
 |---|---|
 | The engine crashes while it is asked something | that question gets an I/O error; `bcw` says in plain words that it crashed, and for which file or folder |
-| The same again | an I/O error, without asking the engine, until the user ends the drive and makes it again: for a crash while reading, the data of that file; else that path and all below it |
+| The same again | an I/O error, without asking the engine, until the user ends the drive and makes it again: for a crash while reading, the data of that file; else that path and all below it. The folder with that path still lists it, as it lists a damaged entry, without looking at it |
 | Anything else | the engine is started again at the next question, and the drive goes on |
 | The third crash, one at the root, one while the disk is opened again, or any of an encrypted disk | the drive ends, `bcw` says why, exit 6 |
 | The engine is ended from outside | the same, but it is called stopped, and nothing is said of damage |
@@ -91,4 +91,4 @@ written reason. Until those images exist, MNT-2 and MNT-5 stay `missing` in the 
 | 2026-12-29 | minor | No output limit: `--max-output`, `--no-limit` and exit 8 are gone, a full target ends the export with exit 3; holes are sparse on NTFS too (decision "2026-12-29: messages beyond Linux, and no output limit") |
 | 2026-12-29 | minor | A file that does not fit is named and left out, and the export goes on, exit 3 (decision "2026-12-29: a file that does not fit is skipped"); before, a full target ended it |
 | 2026-12-29 | minor | The drive when the engine crashes or hangs: errors for what was asked, the drive stays, the third crash ends it (decision "2026-12-29 (the owner): the engine of the drive in a process of its own") |
-| 2026-12-30 | minor | The end of a drive: a crash that is noticed only then is said, exit 6 (decision "2026-12-29 (the owner): the engine of the drive in a process of its own") |
+| 2026-12-30 | minor | The end of a drive: a crash that is noticed only then is said, exit 6. What is refused stays listed, without being looked at (decision "2026-12-29 (the owner): the engine of the drive in a process of its own") |

@@ -33,6 +33,9 @@ pub enum Question {
     Open(Vec<u16>),
     /// Without an answer.
     Close(u64),
+    /// An engine has crashed at this path: it is there, and nothing else is to be looked at.
+    /// Without an answer.
+    Refuse(Vec<u16>),
     Read {
         file: u64,
         at: u64,
@@ -121,7 +124,10 @@ impl Question {
     }
 
     pub fn has_answer(&self) -> bool {
-        !matches!(self, Question::Passphrase(_) | Question::Close(_))
+        !matches!(
+            self,
+            Question::Passphrase(_) | Question::Close(_) | Question::Refuse(_)
+        )
     }
 
     pub fn write(&self, to: &mut dyn Write) -> io::Result<()> {
@@ -155,6 +161,10 @@ impl Question {
                 8
             }
             Question::Damage => 9,
+            Question::Refuse(path) => {
+                m.units(path);
+                10
+            }
         };
         let sent = m.send(kind, to);
         if matches!(self, Question::Passphrase(_)) {
@@ -190,6 +200,7 @@ impl Question {
                 Question::List { file, after, room }
             }
             9 => Question::Damage,
+            10 => Question::Refuse(b.units_to_end()?),
             _ => return Err(Wrong::NotUnderstood),
         };
         b.end()?;
@@ -587,6 +598,7 @@ mod tests {
             Question::Passphrase(Given::Failed("why".into())),
             Question::Open(vec![0x5c, 0xd800]),
             Question::Close(3),
+            Question::Refuse(vec![0x5c, 0x61]),
             read,
             list(None),
             list(Some("")),

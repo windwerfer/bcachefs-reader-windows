@@ -5,6 +5,7 @@
 
 use crate::doubt::Verdict;
 use crate::folders::{Folder, Folders, Node, Not, id};
+use crate::kept::names;
 use crate::lost::Lost;
 use crate::messages::{Id, Note, What};
 use crate::walk::{Entry, File, Tree, child, kind};
@@ -12,6 +13,7 @@ use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::error::{Class, Error, Result};
 use bcw_core::listing::{Kind, join};
 use bcw_core::names::escape;
+use bcw_core::winname::folded;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Display;
@@ -63,6 +65,8 @@ pub struct Drive<'a> {
     said_of: HashSet<(Id, Vec<u8>)>,
     /// The index numbers that were handed out.
     indexes: HashMap<Id, u64>,
+    /// An engine has crashed at these paths.
+    refused: Vec<Vec<String>>,
 }
 
 impl<'a> Drive<'a> {
@@ -78,6 +82,23 @@ impl<'a> Drive<'a> {
             said: HashSet::new(),
             said_of: HashSet::new(),
             indexes: HashMap::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    /// What is at @path is not looked at, and shown as if it were damaged. To be told before
+    /// anything is asked, as what is known already stays.
+    pub fn refuse(&mut self, path: &[u16]) {
+        self.refused.push(names(path));
+    }
+
+    /// Whether @path of the image is one of those.
+    fn is_refused(&self, path: &[u8]) -> bool {
+        // mostly there are none
+        !self.refused.is_empty() && {
+            let path = String::from_utf8_lossy(path);
+            let path: Vec<_> = path.split('/').map(folded).collect();
+            self.refused.contains(&path)
         }
     }
 
@@ -277,6 +298,10 @@ impl<'a> Drive<'a> {
             return known.clone();
         }
         let path = join(&dir.entry.path, &name.name);
+        if self.is_refused(&path) {
+            let bad = Err(self.not_readable(dir, &name.name));
+            return name.leads_to.get_or_init(|| bad).clone();
+        }
         let of = (id(dir.entry.inum), Some(name.name.clone()));
         let found = child(
             self.img,
@@ -308,13 +333,18 @@ impl<'a> Drive<'a> {
                 if self.first_of(dir, &name.name) {
                     self.say(What::Unread, of, &path, &why);
                 }
-                let (inum, inode) = dir.file();
-                let listed = self.img.lookup(inum, inode, &name.name);
-                let dir = matches!(listed, Ok(Some((_, Some(Kind::Dir)))));
-                Err(Not::Readable { dir })
+                Err(self.not_readable(dir, &name.name))
             }
         };
         name.leads_to.get_or_init(|| result).clone()
+    }
+
+    /// That @name in @dir leads to nothing that can be read.
+    fn not_readable(&self, dir: &Node, name: &[u8]) -> Not {
+        let (inum, inode) = dir.file();
+        let listed = self.img.lookup(inum, inode, name);
+        let dir = matches!(listed, Ok(Some((_, Some(Kind::Dir)))));
+        Not::Readable { dir }
     }
 
     /// Whether nothing was said yet of what @name in @dir leads to.
@@ -723,6 +753,31 @@ mod tests {
         });
         assert_eq!(said.matches("not read: ").count(), 2, "{said}");
         assert_eq!(said.lines().count(), 2, "{said}");
+    }
+
+    #[test]
+    fn what_is_refused_is_listed_and_not_looked_at() {
+        // that it has no inode would be said if anybody looked
+        let img = TestTree::new()
+            .dir("D")
+            .no_inode("D/\u{c4}")
+            .file("D/b", b"1")
+            .dir("s")
+            .file("s/x", b"1");
+        let ((), said) = drive(&img, |d| {
+            d.refuse(&wide("\\d\\\u{e4}"));
+            d.refuse(&wide("\\S"));
+            assert_eq!(names(d, "\\D", 4096).0, [".", "..", "b", "\u{c4}"]);
+            let root = opened(d, "\\");
+            let page = d.list(root, None, 4096).unwrap();
+            let shown = page.entries.iter().map(|e| e.info.attributes);
+            assert_eq!(shown.collect::<Vec<_>>(), [ATTRIBUTE_DIRECTORY; 2]);
+            for path in ["\\d\\\u{c4}", "\\s", "\\s\\x"] {
+                assert_eq!(kind(d, &wide(path)), Err(Status::IO_ERROR), "{path}");
+            }
+            assert_eq!(kind(d, &wide("\\d\\b")), Ok(ATTRIBUTE_NORMAL));
+        });
+        assert_eq!(said, "");
     }
 
     #[test]

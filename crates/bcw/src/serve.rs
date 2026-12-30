@@ -104,6 +104,10 @@ fn answered(drive: &mut Drive<'_>, question: Question) -> Option<Said> {
             drive.close(file);
             return None;
         }
+        Question::Refuse(path) => {
+            drive.refuse(&path);
+            return None;
+        }
         Question::Read { file, at, len } => drive.read(file, at, len).map(Said::Data),
         Question::List { file, after, room } => {
             drive.list(file, after.as_deref(), room).map(Said::Page)

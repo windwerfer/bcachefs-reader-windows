@@ -163,6 +163,10 @@ impl<'a, 'r> Front<'a, 'r> {
             process,
             ready: false,
         });
+        // or it would look at them when their directory is listed
+        for path in self.refused.paths() {
+            self.send(Question::Refuse(path));
+        }
         Ok(())
     }
 

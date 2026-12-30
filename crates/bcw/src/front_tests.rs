@@ -110,6 +110,7 @@ impl Watched {
             Question::List { file, .. } => format!("list {}", opened(file)),
             Question::Close(_) => "close".into(),
             Question::Damage => "damage".into(),
+            Question::Refuse(p) => format!("refuse {}", path(p)),
             _ => "other".into(),
         }
     }
@@ -419,6 +420,34 @@ fn a_folder_at_which_the_engine_crashed_is_refused_with_all_in_it() {
         let what = "It was asked for /D. This, and what is in it if it is a folder, gives an error";
         assert!(end.said.contains(what), "{}", end.said);
     }
+}
+
+#[test]
+fn a_new_engine_is_told_what_not_to_look_at() {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tell = told.clone();
+    // as one that crashes whenever it reads that inode, or the data of z
+    let setup = Setup::new(move |nth, asked| {
+        let mut told = tell.lock().unwrap();
+        if asked.starts_with("refuse") {
+            told.push((nth, asked.to_owned()));
+        }
+        match asked {
+            "open /D/A" | "read /z" => fault(),
+            "list /d" if !told.contains(&(nth, "refuse /d/a".into())) => fault(),
+            _ => Does::Answers,
+        }
+    });
+    let ((), end) = drive(setup, |user| {
+        assert_eq!(user.attributes(&wide("\\D\\A")), Err(BAD));
+        assert_eq!(list(user, "\\d").unwrap(), [".", "..", "a", "b", "gone"]);
+        assert_eq!(read(user, "\\z"), Err(BAD));
+        assert_eq!(read(user, "\\d\\b"), Ok(b"beta".to_vec()));
+    });
+    assert_eq!((end.by_user, end.engines), (Ok(true), 3));
+    // z may be listed as always
+    let both = [1, 2].map(|nth| (nth, "refuse /d/a".to_owned()));
+    assert_eq!(*told.lock().unwrap(), both);
 }
 
 #[test]
