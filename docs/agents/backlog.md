@@ -44,6 +44,10 @@ The owner, 2026-12-30: all three later, in this order.
 - **`export --rescue --ignore-checksums`** ([decision](decisions.md) of 2026-12-22; [what was found out](plan-rescue.md), b): also copy data whose checksum is wrong. The engine gives such data out without a change.
 - **A previous version of a damaged file**, and **undelete:** one trial with `journal_rewind` for both.
 
+## Small: the kit still says that there is no mount
+
+`scripts/real/test-real.ps1` always prints `SKIP mount: not supported yet`, and `README.txt` of the kit and [real-windows-test](../real-windows-test.md) say the same; `bcw mount` exists since 2026-12-29. Seen on the second PC, 2026-12-30.
+
 ## New test images
 
 S5 is merged in `../bcachefs-test-images` (85b09c3): `symlinks`, `damaged-dirent`, `partition-gpt`, `partition-mbr`,
