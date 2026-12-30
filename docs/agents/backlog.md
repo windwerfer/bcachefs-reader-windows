@@ -5,7 +5,17 @@ shortfall, queued or not, is in [gaps](../gaps.md).
 
 ## 00. Next: the drive in Explorer
 
-The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks. The plan: [plan-mount](plan-mount.md). The trial is done and merged (2026-12-29); of part 2 the owner has ordered point 1, the engine in a process of its own. Beta needs it.
+The owner, 2026-12-28: the read-only mount ([G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)) comes before any more work on damaged disks. The plan: [plan-mount](plan-mount.md). The trial is done and merged (2026-12-29); part 2, point 1, the engine in a process of its own, on 2026-12-30. Next is point 2, real disks, which waits for the owner's word. Beta needs it.
+
+## 0f. Finished work on a test branch first
+
+The [decision](decisions.md) of 2026-12-30; the steps are rule 14 of the README of bcachefs-shared. To do: `branches: [main, 'test/**']` in `ci.yml`, `build.yml` and `codeql.yml`, SonarCloud on `main` only, caches saved on `main` only (they are at GitHub's
+limit), a script that waits for the end and says so if nothing has started; then `scripts/verify.sh 1` split into jobs that run side by side, each below GitHub's limit of 6 hours. Before the real disks.
+
+## 0e. The advice "Rescue your files first ..." goes from the screen
+
+The owner, 2026-12-30, for all three readers; replaces what was approved on 2026-12-29. "Part of the disk's index is damaged ..." and the exit code stay, and the README may still explain it. In `damage.rs`, `ending.rs`, `report.rs`, their tests, `corpus.py`
+(`ADVICE`, `LOST_LINE`), `test_checks.py` and the contract of the test images; with a dated entry in the decisions.
 
 ## 0d. How much fuzzing
 
