@@ -2,7 +2,7 @@
 
 **Stage: alpha** (2026-12-28) · a read-only reader (`bcw.exe`) shows, lists, reads, checks and exports bcachefs image files on a real Windows PC, damaged ones included: W1 to W8 passed there ([results](docs/real-windows-results.md)). As a drive in Explorer it is a trial, with images only. No release yet
 
-> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-30 · **Change:** minor (phase 2 is in progress; *Now, later, dropped* in place of *Current focus*; before that: the name "bcachefs reader"; names that Windows cannot hold are exported; before that: alpha: W1, W5 and W7 passed on a real Windows PC; beta also needs a few users) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
+> **Last reviewed:** 2026-12-17 · **Last updated:** 2026-12-30 · **Change:** minor (three rescue plans moved to *Later*; before that: phase 2 is in progress; *Now, later, dropped* in place of *Current focus*; before that: the name "bcachefs reader"; names that Windows cannot hold are exported; before that: alpha: W1, W5 and W7 passed on a real Windows PC; beta also needs a few users) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15), readable on Windows
 
 One-page summary of how close the project is to "a Windows user can read a bcachefs filesystem". It
 is a summary: the ranked work list is [gaps](docs/gaps.md), the measured checklists are the
@@ -67,14 +67,11 @@ Only the owner moves a point from one list to another. The details are in the [b
 4. The drive in Explorer with real disks. Waits for the owner's word.
 5. The patch series on upstream's newest code.
 
-**Waiting for the owner: now, later or dropped**
+**Later**
 
 - `--ignore-checksums`: also copy data whose checksum is wrong.
 - A previous version of a damaged file, read from an older state of the filesystem, with that state's date in the name; and undelete. Nothing is tried: one trial would show how far
   back the engine's `journal_rewind` goes, and whether it works read-only.
-
-**Later**
-
 - New test images; `export` with many small files, into one tar file, and with less memory; small and independent work; tests that need hardware.
 
 **Dropped**

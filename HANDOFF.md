@@ -34,9 +34,8 @@ Then, on the second PC: the kit `/var/tmp/disk-trial/out/bcachefs-reader-real-ki
 tried it. The PC's own disk is left alone, `test-real.ps1` refuses it.
 
 ## Open questions to the owner
-1. The old plans for rescue: `--ignore-checksums`, a previous version, undelete: now, later or dropped?
-2. Does the drive go on with real disks in the normal Explorer (ROADMAP, *Now*, 4)?
-3. Not urgent: which drive replaces the retired first test drive as the correctness drive?
+1. Does the drive go on with real disks in the normal Explorer (ROADMAP, *Now*, 4)?
+2. Not urgent: which drive replaces the retired first test drive as the correctness drive?
 
 ## Uncommitted work
 None. The merged branches and worktrees are cleaned up; old scratch folders under `/var/tmp` remain.

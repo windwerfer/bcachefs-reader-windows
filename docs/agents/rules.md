@@ -23,7 +23,7 @@ If the two differ, the newest dated decision wins and this page is the mistake: 
 - A file that reads well but whose part of the index is damaged is copied under its own name; that is said once at the end, with a list, exit 6.
 - A file whose count of sectors does not fit its data is damaged.
 - `export --rescue` saves what can be read of damaged files as `NAME.incomplete`; `--all` adds the good ones.
-- Not built, and waiting for the owner's word: `--ignore-checksums`, a previous version, undelete ([backlog](backlog.md), *Waiting*).
+- Later, not built (2026-12-30): `--ignore-checksums`, a previous version, undelete ([backlog](backlog.md), *Later*).
 
 ## Names and copying
 - A character that Windows cannot hold becomes a lookalike (`:` becomes `：`), in `export` and in the drive; names that become equal get a number. `--strict-names` keeps them or stops.

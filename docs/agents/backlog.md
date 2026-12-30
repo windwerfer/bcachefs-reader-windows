@@ -35,12 +35,14 @@ they are dropped with the move of the pin, but for 0014 (a disk unplugged while 
 Of 0010 (a damaged root) the owner decides then: 46 lines in `fs/init/recovery.rs` and a helper of 9 from 0007; damage of its kind with a right checksum is unlikely. What is taken out is kept outside this
 repository, not thrown away (the owner, 2026-12-29). The hostile run was passed for alpha with them in: what it asks for after that is the owner's decision.
 
-# Waiting for the owner: now, later or dropped
+# Later
+
+## Rescue: more than what reads well
+
+The owner, 2026-12-30: all three later, in this order.
 
 - **`export --rescue --ignore-checksums`** ([decision](decisions.md) of 2026-12-22; [what was found out](plan-rescue.md), b): also copy data whose checksum is wrong. The engine gives such data out without a change.
 - **A previous version of a damaged file**, and **undelete:** one trial with `journal_rewind` for both.
-
-# Later
 
 ## New test images
 

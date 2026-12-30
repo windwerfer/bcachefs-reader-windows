@@ -791,3 +791,8 @@ the advice. Holds once it is built (backlog). ", and files may be missing" is sa
 
 The first trial of a real disk on the second Windows PC uses a USB stick of the owner's, and everything on it may be erased. The owner erases and writes it with a script on their own Linux computer; no agent writes to it, and `bcw`
 only reads it. The two Linux partitions of that PC's own disk hold no bcachefs and are left alone, reading included.
+
+## 2026-12-30 (the owner): three plans for rescue come later
+
+`export --rescue --ignore-checksums`, a previous version of a damaged file, and undelete move from "waiting for the owner" to *Later* in the [ROADMAP](../../ROADMAP.md). The last two begin with one trial of `journal_rewind`: how far back it
+goes, and whether it works read-only.
