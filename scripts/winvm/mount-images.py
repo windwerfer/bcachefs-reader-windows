@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0
 """The images for mount.sh, made by `bcachefs format --source`.
 
-  mount-images.py ORACLE OUT [NAME]...    NAME: mixed (and damaged, a copy with a wrong byte), gone, many,
-                                           small, large
+  mount-images.py ORACLE OUT [NAME]...    NAME: mixed (and damaged, a copy with a wrong byte), gone, pair, locked
+                                           (with the corpus's test passphrase), many, small, large
 """
 import os
 import random
@@ -58,6 +58,21 @@ def gone(root):
         put(root, name, name.encode())
 
 
+def pair(root):
+    """One file that takes a while, and others to read beside it."""
+    r = random.Random(4)
+    with open(os.path.join(root, "big.bin"), "wb") as f:
+        for _ in range(400):
+            f.write(r.randbytes(1 << 20))
+    for name in "one.txt", "two.txt", "three.txt", "four.txt":
+        put(root, name, name.encode())
+
+
+def locked(root):
+    put(root, "secret.txt", b"locked")
+    put(root, "other.txt", b"other")
+
+
 def many(root):
     for i in range(10_000):
         put(root, "many/file %05d.txt" % i, b"%d\n" % i)
@@ -98,7 +113,8 @@ def lose_inode(img, name):
         f.write(data)
 
 
-MAKERS = {"mixed": (mixed, 256), "gone": (gone, 256), "many": (many, 512), "small": (small, 512), "large": (large, 1700)}
+MAKERS = {"mixed": (mixed, 256), "gone": (gone, 256), "pair": (pair, 800), "locked": (locked, 256),
+          "many": (many, 512), "small": (small, 512), "large": (large, 1700)}
 
 
 def main(oracle, out, names):
@@ -109,7 +125,9 @@ def main(oracle, out, names):
         make(src)
         with open(img, "xb") as f:
             f.truncate(mib << 20)
-        subprocess.run([oracle, "format", "-q", "--source=" + src, img], check=True, stdin=subprocess.DEVNULL)
+        encrypted = ["--encrypted"] if name == "locked" else []
+        subprocess.run([oracle, "format", "-q"] + encrypted + ["--source=" + src, img], check=True,
+                       input=corpus.PASSPHRASE * 2 if encrypted else b"")
         shutil.rmtree(src)
         if name == "mixed":
             damage(img, os.path.join(out, "damaged.img"))

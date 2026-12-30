@@ -51,6 +51,7 @@ scripts/winvm/corpus.sh BUNDLE RESULTS      # corpus.py check-bundle in the VM, 
 scripts/winvm/kit-check.sh ZIP OUT DISK:PART:MANIFEST...   # the real-Windows kit, from `clean`
 scripts/winvm/mount-images.py ORACLE IMAGES # the images for the next line, with the Linux tools
 scripts/winvm/mount.sh IMAGES OUT           # `bcw mount` (G9), from `clean`; it installs WinFsp
+scripts/winvm/mount.sh IMAGES OUT crash,locked   # only what crashes and hangs, and the passphrases (mount-console.py)
 ```
 
 Snapshots are taken with the VM stopped: a qcow2 internal snapshot of the disk, and copies of the UEFI

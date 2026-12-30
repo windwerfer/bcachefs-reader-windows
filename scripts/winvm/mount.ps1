@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0
 # `bcw mount` on Windows, seen from the outside: run by mount.sh in the test VM, as the user who sits at the desktop.
-#   mount.ps1 -Dir DIR             everything; DIR holds bcw.exe and the images, and gets results.txt and done.txt
+#   mount.ps1 -Dir DIR             everything; DIR holds bcw.exe, bcw-debug.exe (a debug build, which crashes where
+#                                  BCW_TEST_CRASH_AT says) and the images, and gets results.txt and done.txt
 #   mount.ps1 -Dir DIR -Show IMG   only makes the drive and opens its folder in Explorer, for a picture
 #   mount.ps1 -Start TASK ...      does that at the desktop, as a scheduled task, from an ssh session
 #   mount.ps1 -Only admin          what an administrator meets, whom no permissions stop: from an ssh session, to
 #                                  admin.txt
-#   mount.ps1 -CtrlC PID           presses Ctrl+C in the console window of that process
+#   mount.ps1 -CtrlC PID [-When F] presses Ctrl+C in the console window of that process, once there is a file F
 # Each line of results.txt begins with PASS, FAIL or, for what is only measured or told, NOTE.
-param([string]$Dir = 'C:\mount', [string]$Show, [int]$CtrlC, [int]$Runs = 3, [string]$Only = 'mixed,damaged,gone,ends,speed',
+param([string]$Dir = 'C:\mount', [string]$Show, [int]$CtrlC, [string]$When, [int]$Runs = 3, [string]$Only = 'mixed,damaged,gone,ends,crash,speed',
     [string]$Start)
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,7 @@ if ($CtrlC) {
 [DllImport("kernel32.dll", SetLastError=true)] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
 [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GenerateConsoleCtrlEvent(uint key, uint group);
 '@
+    while ($When -and -not (Test-Path $When)) { Start-Sleep -Milliseconds 100 }
     [void]$kernel::FreeConsole()
     if (-not $kernel::AttachConsole([uint32]$CtrlC)) { exit 1 }
     [void]$kernel::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
@@ -55,11 +57,15 @@ function Check([string]$what, [bool]$ok, [string]$detail = '') {
 function DriveIsThere { [IO.Directory]::Exists("$Drive\") }
 
 # What is running of bcw: a mount is two processes, the second one started by the first.
-function BcwProcesses { @(Get-CimInstance Win32_Process -Filter "Name = 'bcw.exe'") }
+function BcwProcesses { @(Get-CimInstance Win32_Process -Filter "Name = 'bcw.exe' OR Name = 'bcw-debug.exe'") }
+
+# The one that has the engine, and its end from outside.
+function EngineOf($p) { @(BcwProcesses | Where-Object ParentProcessId -eq $p.Id) }
+function KillEngine($p) { EngineOf $p | ForEach-Object { Stop-Process -Force -Id $_.ProcessId } }
 
 # bcw mount in a console window of its own, once the drive is there. What it says goes to files.
-function StartMount([string]$image) {
-    $p = Start-Process -FilePath $Bcw -ArgumentList 'mount', (Join-Path $Dir $image), $Drive -PassThru `
+function StartMount([string]$image, [string]$exe = $Bcw) {
+    $p = Start-Process -FilePath $exe -ArgumentList 'mount', (Join-Path $Dir $image), $Drive -PassThru `
         -WindowStyle Minimized -RedirectStandardOutput "$Dir\mount.out" -RedirectStandardError "$Dir\mount.err"
     [void]$p.Handle   # or its exit code is not kept
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -83,9 +89,18 @@ function WaitGone {
     $clock.ElapsedMilliseconds
 }
 
-function PressCtrlC($p) {
-    $presser = Start-Process powershell -WindowStyle Hidden -PassThru -Wait -ArgumentList '-NoProfile',
-        '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-CtrlC', $p.Id
+# The process that presses Ctrl+C for @p once there is a file press.
+function Presser($p) {
+    Remove-Item "$Dir\press" -ErrorAction SilentlyContinue
+    $presser = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile',
+        '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-CtrlC', $p.Id, '-When', "$Dir\press"
+    [void]$presser.Handle
+    $presser
+}
+
+function PressCtrlC($p, $presser = (Presser $p)) {
+    [void](New-Item -ItemType File "$Dir\press")
+    if (-not $presser.WaitForExit(60000)) { $presser.Kill(); throw 'Ctrl+C could not be pressed' }
     if ($presser.ExitCode) { throw "Ctrl+C could not be pressed: $($presser.ExitCode)" }
 }
 
@@ -296,9 +311,6 @@ function TestEnds {
         'Ctrl+C'                         = { param($p) PressCtrlC $p }
         'Ctrl+C while a file is open'    = { param($p) $script:held = [IO.File]::OpenRead("$Drive\hello.txt"); PressCtrlC $p }
         'the first process killed'       = { param($p) Stop-Process -Id $p.Id -Force }
-        'the second process killed'      = {
-            param($p) Stop-Process -Force -Id (BcwProcesses | Where-Object ParentProcessId -eq $p.Id).ProcessId
-        }
         'its window closed'              = { param($p) [void]$p.CloseMainWindow() }
     }
     foreach ($how in $ends.Keys) {
@@ -310,10 +322,115 @@ function TestEnds {
         $letter = (cmd /c "if exist $Drive\ (echo there) else (echo gone)")
         [void]$p.WaitForExit(5000)
         $listed = [IO.DriveInfo]::GetDrives().Name -contains "$Drive\"
-        Check "4 $how" ($ms -ge 0 -and $letter -eq 'gone' -and -not $listed) `
+        # Windows gives a program 5 seconds after its window was closed
+        Check "4 $how" ($ms -ge 0 -and $ms -lt 4000 -and $letter -eq 'gone' -and -not $listed) `
             "gone after $ms ms, exit $($p.ExitCode), said: $((Get-Content "$Dir\mount.out", "$Dir\mount.err") -join ' / ')"
         if ($script:held) { $script:held.Dispose() }
         if ($ms -lt 0) { BcwProcesses | ForEach-Object { Stop-Process -Force -Id $_.ProcessId }; Start-Sleep 2 }
+    }
+}
+
+function Said { [string](Get-Content -Raw "$Dir\mount.err") }
+
+# Whether @path of the drive can be read whole; Windows may have a part of it in memory.
+function Reads([string]$path) {
+    try { [void][IO.File]::ReadAllBytes("$Drive\$path"); $true } catch { $false }
+}
+
+# What the engine's end does to the drive, in the release build: it is ended from outside.
+function TestKilled {
+    $p = StartMount 'pair.img'
+    KillEngine $p
+    Start-Sleep -Milliseconds 500
+    Check '5 the engine killed while nobody asks: the drive stays' ((DriveIsThere) -and (Reads 'one.txt')) (Said)
+    Check '5 it is started again, once' (@(EngineOf $p).Count -eq 1 -and @(BcwProcesses).Count -eq 2)
+    $copy = Start-Process robocopy.exe -PassThru -WindowStyle Hidden -ArgumentList "$Drive\", "$Dir\pair", 'big.bin',
+        '/R:0', '/W:0', '/NP' -RedirectStandardOutput "$Dir\pair.txt"
+    [void]$copy.Handle
+    # robocopy makes the file at its whole size first, so what bcw has read tells how far it is
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $read = { param($id) (Get-CimInstance Win32_Process -Filter "ProcessId = $id").ReadTransferCount }
+    $engine = (EngineOf $p)[0].ProcessId
+    while ((& $read $engine) -lt 60MB -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 20 }
+    KillEngine $p
+    if (-not $copy.WaitForExit(60000)) { $copy.Kill(); Check '5 the copy ends' $false }
+    $said = Said
+    Check '5 the engine killed during a copy: the copy fails' (($copy.ExitCode -band 8) -ne 0) "exit $($copy.ExitCode)"
+    Check '5 the file is named, and not as damage' ($said -match 'stopped from outside.*asked for /big\.bin' -and
+        $said -notmatch 'may be damaged') $said
+    Check '5 the same file again is refused' (-not (Reads 'big.bin'))
+    Check '5 another one reads well' ([IO.File]::ReadAllText("$Drive\two.txt") -eq 'two.txt')
+    KillEngine $p
+    Start-Sleep -Milliseconds 500
+    [void](Reads 'three.txt')
+    $ms = WaitGone
+    [void]$p.WaitForExit(5000)
+    Check '5 the third time ends the drive' ($ms -ge 0 -and $p.ExitCode -eq 6 -and (Said) -match 'the third time, so the drive') `
+        "gone after $ms ms, exit $($p.ExitCode): $(Said)"
+}
+
+# A mount by the debug build, which does @how at the questions @at.
+function StartCrashing([string]$how, [string]$at) {
+    $env:BCW_TEST_CRASH, $env:BCW_TEST_CRASH_AT = $how, $at
+    try { StartMount 'mixed.img' "$Dir\bcw-debug.exe" } finally { $env:BCW_TEST_CRASH = $env:BCW_TEST_CRASH_AT = $null }
+}
+
+function TestCrash {
+    Export 'mixed.img' "$Dir\sound"
+    $want = @(Manifest "$Dir\sound" | Where-Object {
+            $_ -notlike '* bcw-*.txt' -and $_ -notlike '* documents\more.bin' -and
+            ($_ -notlike '*left out\*' -or $_ -clike '*left out\README') })
+    foreach ($way in 'robocopy', 'Explorer') {
+        $p = StartCrashing 'panic' 'read /documents/more.bin'
+        if ($way -eq 'robocopy') {
+            $code = RobocopyTo "$Dir\crash-$way"
+            Check '6 a crash during robocopy: it says that it failed' (($code -band 8) -ne 0) "exit $code"
+        }
+        else { ExplorerCopy "$Dir\crash-$way" }
+        $got = @(Manifest "$Dir\crash-$way")
+        Check "6 a crash during ${way}: the file is not there" (-not ($got -like '* documents\more.bin'))
+        if ($way -eq 'robocopy') {
+            $diff = @(Differ $want $got)
+            Check '6 all others are, with their checksums' ($diff.Count -eq 0) "$($want.Count) entries; $($diff -join '; ')"
+        }
+        Check '6 the same file again is refused' (-not (Reads 'documents\more.bin'))
+        Check '6 another one reads well' (Reads 'documents\exact.bin')
+        $said = Said
+        Check '6 one crash, told with the file' ([regex]::Matches($said, 'stopped unexpectedly').Count -eq 1 -and
+            $said -match 'asked for /documents/more\.bin') $said
+        EndMount $p
+        Check '6 the end does not look sound' ($p.ExitCode -eq 6) "exit $($p.ExitCode)"
+    }
+    $p = StartCrashing 'stack' 'read /hello.txt;read /documents/exact.bin;read /documents/more.bin'
+    foreach ($file in 'hello.txt', 'documents\exact.bin', 'documents\more.bin') { [void](Reads $file) }
+    $ms = WaitGone
+    [void]$p.WaitForExit(5000)
+    Check '6 the third crash ends the drive' ($ms -ge 0 -and $p.ExitCode -eq 6 -and (Said) -match 'the third time, so the drive') `
+        "gone after $ms ms, exit $($p.ExitCode)"
+}
+
+function TestHang {
+    $ends = [ordered]@{
+        'Ctrl+C'                   = { param($p) PressCtrlC $p $presser }
+        'its window closed'        = { param($p) [void]$p.CloseMainWindow() }
+        'the first process killed' = { param($p) Stop-Process -Id $p.Id -Force }
+    }
+    foreach ($how in $ends.Keys) {
+        $p = StartCrashing 'hang' 'read /documents/more.bin'
+        # no PowerShell starts while a file hangs that Defender looks at too
+        $presser = if ($how -eq 'Ctrl+C') { Presser $p; Start-Sleep 10 }
+        $reader = Start-Process cmd -PassThru -WindowStyle Hidden -ArgumentList '/c', "copy /b $Drive\documents\more.bin $Dir\hung.bin"
+        Start-Sleep $(if ($how -eq 'Ctrl+C') { 130 } else { 3 })
+        $said = Said
+        if ($how -eq 'Ctrl+C') {
+            Check '7 a hang is told once, with the file' ([regex]::Matches($said, 'No answer for 120 seconds: /documents/more\.bin').Count -eq 1) $said
+            Check '7 the drive is still there' (@(BcwProcesses).Count -eq 2 -and -not $reader.HasExited)
+        }
+        & $ends[$how] $p
+        $ms = WaitGone
+        [void]$p.WaitForExit(5000)
+        Check "7 a hang ended by ${how}: no engine and no drive left" ($ms -ge 0) "gone after $ms ms, exit $($p.ExitCode)"
+        if (-not $reader.WaitForExit(10000)) { $reader.Kill(); Check '7 who read is told' $false }
     }
 }
 
@@ -358,7 +475,7 @@ function TestSpeed {
         foreach ($way in $ms.Keys) {
             $all = @($ms[$way] | Where-Object { $null -ne $_ })
             $median = @($all | Sort-Object)[[int][Math]::Floor($all.Count / 2)]
-            Say "NOTE 5 $name, ${way}: median $median ms ($($all -join ', '))"
+            Say "NOTE speed, $name, ${way}: median $median ms ($($all -join ', '))"
         }
     }
 }
@@ -376,6 +493,7 @@ try {
     if ('damaged' -in $parts) { TestDamaged }
     if ('gone' -in $parts) { TestGone }
     if ('ends' -in $parts) { TestEnds; TestLetterInUse }
+    if ('crash' -in $parts) { TestKilled; TestCrash; TestHang }
     if ('admin' -in $parts) { TestAdmin }
     if ('speed' -in $parts) { TestSpeed }
 }

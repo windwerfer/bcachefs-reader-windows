@@ -60,11 +60,15 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. What 
   (2026-12-24). It is Wine, not `bcw`. Run Wine without it (`env -u TMPDIR`); `TEMP` and `TMP` do no harm.
 - **A program that crashes under Wine may never end without a screen:** Wine starts `winedbg`, which waits; one such crash held the heavy lock for 48 minutes.
   A test that crashes on purpose sets `WINEDLLOVERRIDES=winedbg.exe=d` and has a time limit (2026-12-25).
+- **Wine never ends a process whose stack overflowed in another thread than the main one** (2026-12-29); real Windows does. libtest runs each test in such a thread.
 - **Wine gives a program the `TEMP` of its own registry,** not the one of the shell; `wine cmd /c "set TEMP=...&&PROGRAM"` changes it.
 
 - **A drive letter belongs to one logon.** What a `bcw` with administrator's rights (or one started over ssh) mounts as `X:` is not seen by
   Explorer, which has none. With the name `\\.\X:` for the mount point, which needs those rights, WinFsp asks Windows' mount manager, and then
   everybody sees it (both tried in the VM, 2026-12-29).
+- **While a file of the drive hangs, no new PowerShell may start** (seen in the VM, 2026-12-29; it went on once the drive was gone, and Defender's service had died meanwhile). A test starts what it needs before the hang.
+- **A closed console window is told to its processes one after the other, the newest first,** and Windows waits up to 5 seconds for each handler that does not return.
+- **A background job of a shell script ignores Ctrl+C** (SIGINT), and so does all it starts: `ctrl_c_ends_both` then fails. `env --default-signal=INT` gives it back.
 - **A scheduled task runs with low priority** (7), and so does all it starts: in the VM a PowerShell script then took minutes to begin. `-Priority 4`.
 - **The snapshot `clean` logs its user on at its first start only.** What needs the desktop starts from `clean`, not from a snapshot made later.
 
