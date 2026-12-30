@@ -261,7 +261,6 @@ pub mod crash {
         };
         let wide = |path: &[u16]| String::from_utf16_lossy(path).replace('\\', "/");
         let asked = match question {
-            Question::Attributes(path) => format!("attributes {}", wide(path)),
             Question::Open(path) => format!("open {}", wide(path)),
             Question::Read { file, .. } => format!("read {}", drive.path(*file)),
             Question::List { file, .. } => format!("list {}", drive.path(*file)),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 //! What front.rs keeps of a drive for longer than one engine lives: what is refused since a
-//! crash, and what the engines have noted.
+//! crash, what the engines have noted, and what they found last.
 
 use crate::asked::Ask;
 use crate::damage::Damage;
@@ -8,10 +8,13 @@ use crate::messages::{Id, Note, What};
 use crate::report::Report;
 use bcw_core::names::{escape, printable, shorten};
 use bcw_core::winname::folded;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use winfsp::FileInfo;
 
 /// Of how many things it is kept that they were said: a hostile image has any number.
 const MAX_SAID: usize = 1 << 20;
+/// Of how many paths it is kept what is there; the engine has as many files open.
+const MAX_KNOWN: usize = 1000;
 
 /// What was asked when an engine crashed.
 #[derive(Default)]
@@ -34,6 +37,34 @@ impl Refused {
         let path = names(path);
         self.all.iter().any(|dir| path.starts_with(dir))
             || (matches!(ask, Ask::Read(..)) && self.data.contains(&path))
+    }
+}
+
+/// What was found at the last paths that were asked for. Nothing changes on the disk while
+/// the drive is there, and Explorer asks more than 30 times for each file that it copies.
+#[derive(Default)]
+pub struct Known(HashMap<Vec<u16>, Found>);
+
+#[derive(Clone, Copy)]
+pub struct Found {
+    pub info: FileInfo,
+    /// Its number in the engine that was started as this one: another one does not know it.
+    pub there: (u32, u64),
+}
+
+impl Known {
+    pub fn get(&self, path: &[u16]) -> Option<Found> {
+        self.0.get(path).copied()
+    }
+
+    /// Keeps that @path is @found, and gives those that make room for it.
+    pub fn keep(&mut self, path: &[u16], found: Found) -> Vec<Found> {
+        let mut gone = Vec::new();
+        if self.0.len() >= MAX_KNOWN {
+            gone.extend(self.0.drain().map(|(_, found)| found));
+        }
+        gone.extend(self.0.insert(path.to_vec(), found));
+        gone
     }
 }
 

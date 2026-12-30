@@ -97,7 +97,6 @@ pub fn answer(
 
 fn answered(drive: &mut Drive<'_>, question: Question) -> Option<Said> {
     let answer = match question {
-        Question::Attributes(path) => drive.attributes(&path).map(Said::Attributes),
         Question::Open(path) => drive
             .open(&path)
             .map(|(file, info)| Said::Opened(file, info)),

@@ -88,10 +88,6 @@ impl<'a> Drive<'a> {
         node.map_or(String::new(), |node| from_root(&node.entry.path))
     }
 
-    pub fn attributes(&mut self, path: &[u16]) -> Answer<u32> {
-        self.find(path).map(|node| attributes(&node))
-    }
-
     pub fn open(&mut self, path: &[u16]) -> Answer<(u64, FileInfo)> {
         let node = self.find(path)?;
         let info = self.info_of(&node);
@@ -533,6 +529,10 @@ mod tests {
         (all.collect(), end)
     }
 
+    fn kind(d: &mut Drive<'_>, path: &[u16]) -> Answer<u32> {
+        d.open(path).map(|(_, info)| info.attributes)
+    }
+
     #[test]
     fn a_directory_is_listed_whole_whatever_room_there_is() {
         let img = TestTree::new()
@@ -568,7 +568,10 @@ mod tests {
             for path in ["\\readme", "\\Readme", "\\README"] {
                 assert_eq!(d.open(&wide(path)).unwrap().1.file_size, 1);
             }
-            assert_eq!(d.attributes(&wide("\\link")), Err(Status::NAME_NOT_FOUND));
+            assert_eq!(
+                d.open(&wide("\\link")).map(drop),
+                Err(Status::NAME_NOT_FOUND)
+            );
         });
         assert_eq!(said.matches("left out: ").count(), 4, "{said}");
         assert!(said.contains(": /Readme: not in the drive: its name differs only in case from"));
@@ -582,18 +585,18 @@ mod tests {
             .file("D/f", b"123")
             .no_inode("gone");
         let ((), _) = drive(&img, |d| {
-            assert_eq!(d.attributes(&wide("\\")), Ok(ATTRIBUTE_DIRECTORY));
-            assert_eq!(d.attributes(&wide("\\d")), Ok(ATTRIBUTE_DIRECTORY));
-            assert_eq!(d.attributes(&wide("\\d\\F")), Ok(ATTRIBUTE_NORMAL));
+            assert_eq!(kind(d, &wide("\\")), Ok(ATTRIBUTE_DIRECTORY));
+            assert_eq!(kind(d, &wide("\\d")), Ok(ATTRIBUTE_DIRECTORY));
+            assert_eq!(kind(d, &wide("\\d\\F")), Ok(ATTRIBUTE_NORMAL));
             for (path, why) in [
                 ("\\x", Status::NAME_NOT_FOUND),
                 ("\\x\\y", Status::PATH_NOT_FOUND),
                 ("\\D\\f\\y", Status::PATH_NOT_FOUND),
                 ("\\gone", Status::IO_ERROR),
             ] {
-                assert_eq!(d.attributes(&wide(path)), Err(why), "{path}");
+                assert_eq!(d.open(&wide(path)).map(drop), Err(why), "{path}");
             }
-            assert_eq!(d.attributes(&[0xd800]), Err(Status::NAME_NOT_FOUND));
+            assert_eq!(d.open(&[0xd800]).map(drop), Err(Status::NAME_NOT_FOUND));
         });
     }
 
@@ -658,8 +661,8 @@ mod tests {
         let ((), said) = drive(&img, |d| {
             let all = [".", "..", "a"].map(String::from).to_vec();
             assert_eq!(names(d, "\\d", 4096), (all, Err(Status::IO_ERROR)));
-            assert_eq!(d.attributes(&wide("\\d\\a")), Ok(ATTRIBUTE_NORMAL));
-            assert_eq!(d.attributes(&wide("\\d\\b")), Err(Status::IO_ERROR));
+            assert_eq!(kind(d, &wide("\\d\\a")), Ok(ATTRIBUTE_NORMAL));
+            assert_eq!(d.open(&wide("\\d\\b")).map(drop), Err(Status::IO_ERROR));
         });
         assert_eq!(said.lines().count(), 1, "{said}");
     }
@@ -710,7 +713,11 @@ mod tests {
                 ]
             );
             for path in ["\\gone", "\\kind", "\\kind\\x"] {
-                assert_eq!(d.attributes(&wide(path)), Err(Status::IO_ERROR), "{path}");
+                assert_eq!(
+                    d.open(&wide(path)).map(drop),
+                    Err(Status::IO_ERROR),
+                    "{path}"
+                );
                 assert_eq!(d.open(&wide(path)), Err(Status::IO_ERROR), "{path}");
             }
         });
@@ -733,7 +740,7 @@ mod tests {
             d.folders = Folders::of(1);
             // in turn, so that each drives out the other
             for path in ["\\d\\a", "\\e\\f", "\\d\\link", "\\e\\f", "\\d\\link"] {
-                let _ = d.attributes(&wide(path));
+                let _ = d.open(&wide(path));
             }
             for _ in 0..2 {
                 assert_eq!(names(d, "\\d", 4096).0, [".", "..", "a", "gone"]);
@@ -769,7 +776,7 @@ mod tests {
         let img = TestTree::new().dir("d").loop_to("d/top", "");
         let ((), _) = drive(&img, |d| {
             let path = "\\d\\top".repeat(100);
-            assert_eq!(d.attributes(&wide(&path)), Ok(ATTRIBUTE_DIRECTORY));
+            assert_eq!(kind(d, &wide(&path)), Ok(ATTRIBUTE_DIRECTORY));
         });
     }
 

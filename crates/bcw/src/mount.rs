@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn a_drive_ends_when_its_engine_crashed_too_often() {
         // each at another place, so that none is refused before
-        let crashes = ("panic", "read /d/a;attributes /d/gone;attributes /empty");
+        let crashes = ("panic", "read /d/a;open /d/gone;open /empty");
         let (code, _, said, seen) = mounted(Plan::Stays, false, crashes);
         assert_eq!(code, 6, "{said}");
         assert_eq!(said.matches("stopped unexpectedly").count(), 3, "{said}");

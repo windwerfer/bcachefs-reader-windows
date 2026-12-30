@@ -8,7 +8,7 @@
 use crate::asked::{Ask, Event, Messenger};
 use crate::damage::Damage;
 use crate::drive::HANDED_OUT;
-use crate::kept::{Noted, Refused, names, shown};
+use crate::kept::{Found, Known, Noted, Refused, names, shown};
 use crate::messages::{Facts, Given, Question, Said};
 use crate::parts::{End, crashed};
 use crate::report::Report;
@@ -32,8 +32,6 @@ const CRASHES: u32 = 3;
 struct File {
     path: Vec<u16>,
     info: FileInfo,
-    /// Its number in the engine that was started as this one: another one does not know it.
-    there: Option<(u32, u64)>,
 }
 
 /// The engine that answers now.
@@ -85,6 +83,7 @@ pub struct Front<'a, 'r> {
     current: Option<Current>,
     refused: Refused,
     noted: Noted,
+    known: Known,
 }
 
 impl<'a, 'r> Front<'a, 'r> {
@@ -108,6 +107,7 @@ impl<'a, 'r> Front<'a, 'r> {
             current: None,
             refused: Refused::default(),
             noted: Noted::default(),
+            known: Known::default(),
         }
     }
 
@@ -230,12 +230,7 @@ impl<'a, 'r> Front<'a, 'r> {
                 let _ = to.send(info.ok_or(Status::INVALID_HANDLE));
             }
             Ok(Event::Close(file)) => {
-                let there = self.files.remove(&file).and_then(|f| f.there);
-                if let Some((nth, file)) = there
-                    && self.engine.as_ref().is_some_and(|live| live.nth == nth)
-                {
-                    self.send(Question::Close(file));
-                }
+                self.files.remove(&file);
             }
             Ok(Event::Stop { by_user }) => return Err(Over::Stopped { by_user }),
             Ok(Event::Heard(nth, heard)) => {
@@ -290,6 +285,9 @@ impl<'a, 'r> Front<'a, 'r> {
             ask.refuse(Status::IO_ERROR);
             return Ok(());
         }
+        let Some(ask) = self.answer_known(ask) else {
+            return Ok(());
+        };
         // one that ended while nobody asked: this question has nothing to do with it
         let ended = |live: &Live| locked(&live.process).ended().filter(|_| live.ready);
         if let Some(end) = self.engine.as_ref().and_then(ended)
@@ -316,25 +314,62 @@ impl<'a, 'r> Front<'a, 'r> {
         Ok(())
     }
 
+    /// Answers @ask if the engine need not be asked, or gives it back.
+    fn answer_known(&mut self, ask: Ask) -> Option<Ask> {
+        let (Ask::Attributes(path, _) | Ask::Open(path, _)) = &ask else {
+            return Some(ask);
+        };
+        let Some(Found { info, .. }) = self.known.get(path) else {
+            return Some(ask);
+        };
+        self.found(ask, info);
+        None
+    }
+
+    /// Tells who asked @ask for a path that @info is there.
+    fn found(&mut self, ask: Ask, info: FileInfo) {
+        // one who has stopped waiting needs no answer
+        let _ = match ask {
+            Ask::Attributes(_, to) => to.send(Ok(info.attributes)).is_ok(),
+            Ask::Open(path, to) => {
+                self.opened += 1;
+                self.files.insert(self.opened, File { path, info });
+                to.send(Ok((self.opened, info))).is_ok()
+            }
+            other => {
+                other.refuse(Status::INTERNAL_ERROR);
+                false
+            }
+        };
+    }
+
+    /// Keeps that @path is @found, for which the engine may have to close others.
+    fn keep(&mut self, path: &[u16], found: Found) {
+        for Found { there, .. } in self.known.keep(path, found) {
+            if there.0 == found.there.0 {
+                self.send(Question::Close(there.1));
+            }
+        }
+    }
+
     /// The current question to the engine: first to open the file that it is about, if that
     /// one does not know it.
     fn pass_on(&mut self) {
         let (Some(current), Some(live)) = (&mut self.current, &self.engine) else {
             return;
         };
-        let there = |file: &u64| {
-            let there = self.files.get(file)?.there;
-            there.filter(|t| t.0 == live.nth).map(|t| t.1)
+        let there = || {
+            let (nth, file) = self.known.get(&current.path)?.there;
+            (nth == live.nth).then_some(file)
         };
         let question = match &current.ask {
-            Ask::Attributes(path, _) => Some(Question::Attributes(path.clone())),
-            Ask::Open(path, _) => Some(Question::Open(path.clone())),
-            Ask::Read(file, at, len, _) => there(file).map(|file| Question::Read {
+            Ask::Attributes(path, _) | Ask::Open(path, _) => Some(Question::Open(path.clone())),
+            Ask::Read(_, at, len, _) => there().map(|file| Question::Read {
                 file,
                 at: *at,
                 len: *len,
             }),
-            Ask::List(file, after, room, _) => there(file).map(|file| Question::List {
+            Ask::List(_, after, room, _) => there().map(|file| Question::List {
                 file,
                 after: after.clone(),
                 room: *room,
@@ -381,11 +416,13 @@ impl<'a, 'r> Front<'a, 'r> {
             let (Ask::Read(file, ..) | Ask::List(file, ..)) = &current.ask else {
                 return Err(Box::new(current));
             };
-            let file = self.files.get_mut(file);
+            let file = self.files.get(file);
             let what = |i: &FileInfo| (i.attributes, i.file_size);
             match (answer, file) {
                 (Said::Opened(there, info), Some(f)) if what(&info) == what(&f.info) => {
-                    f.there = Some((nth, there));
+                    let info = f.info;
+                    let there = (nth, there);
+                    self.keep(&current.path, Found { info, there });
                     current.opening = false;
                     self.current = Some(current);
                     self.pass_on();
@@ -398,17 +435,12 @@ impl<'a, 'r> Front<'a, 'r> {
         }
         // one who has stopped waiting needs no answer
         let _ = match (&current.ask, answer) {
-            (Ask::Attributes(_, to), Said::Attributes(found)) => to.send(Ok(found)).is_ok(),
-            (Ask::Open(path, to), Said::Opened(there, mut info)) => {
+            (Ask::Attributes(..) | Ask::Open(..), Said::Opened(there, mut info)) => {
                 renumber(&mut info, nth);
-                self.opened += 1;
-                let file = File {
-                    path: path.clone(),
-                    info,
-                    there: Some((nth, there)),
-                };
-                self.files.insert(self.opened, file);
-                to.send(Ok((self.opened, info))).is_ok()
+                let there = (nth, there);
+                self.keep(&current.path, Found { info, there });
+                self.found(current.ask, info);
+                true
             }
             (Ask::Read(file, at, len, to), Said::Data(data)) => {
                 let size = self.files.get(file).map(|f| f.info.file_size);

@@ -94,13 +94,13 @@ impl Watched {
         let path = |path: &[u16]| String::from_utf16_lossy(path).replace('\\', "/");
         let opened = |file: &u64| self.opened[*file as usize - 1].clone();
         match question {
-            Question::Attributes(p) => format!("attributes {}", path(p)),
             Question::Open(p) => {
                 self.opened.push(path(p));
                 format!("open {}", path(p))
             }
             Question::Read { file, .. } => format!("read {}", opened(file)),
             Question::List { file, .. } => format!("list {}", opened(file)),
+            Question::Close(_) => "close".into(),
             _ => "other".into(),
         }
     }
@@ -291,6 +291,9 @@ fn list(user: &Messenger, path: &str) -> Answer<Vec<String>> {
         .collect())
 }
 
+/// How often each engine was asked each thing.
+type Asked = Arc<Mutex<HashMap<String, u32>>>;
+
 fn fault() -> Does {
     Does::Ends(End::Fault("signal 11".into()))
 }
@@ -326,6 +329,35 @@ fn a_drive_without_a_crash_answers_from_one_engine() {
 }
 
 #[test]
+fn what_is_known_is_not_asked_again() {
+    let asked = Asked::default();
+    let count = asked.clone();
+    let setup = Setup::new(move |_, what| {
+        *count.lock().unwrap().entry(what.into()).or_default() += 1;
+        Does::Answers
+    });
+    let ((), end) = drive(setup, |user| {
+        for _ in 0..5 {
+            assert_eq!(user.attributes(&wide("\\z")), Ok(ATTRIBUTE_NORMAL));
+            let (file, info) = user.open(&wide("\\z")).unwrap();
+            assert_eq!((info.file_size, user.info(file)), (4, Ok(info)));
+            user.close(file);
+        }
+        assert_eq!(read(user, "\\z"), Ok(b"last".to_vec()));
+        // and more than are kept
+        for n in 0..2500 {
+            let path = "\\".repeat(n % 1250 + 2) + "z";
+            assert_eq!(user.attributes(&wide(&path)), Ok(ATTRIBUTE_NORMAL));
+        }
+    });
+    assert_eq!(end.by_user, Ok(true));
+    let asked = asked.lock().unwrap();
+    assert_eq!((asked["open /z"], asked["read /z"]), (1, 1));
+    // twice there was no more room
+    assert_eq!(asked["close"], 2000);
+}
+
+#[test]
 fn a_file_at_which_the_engine_crashed_is_not_read_again_and_the_drive_goes_on() {
     let setup = Setup::new(|_, asked| match asked {
         "read /d/a" => fault(),
@@ -354,7 +386,7 @@ fn a_file_at_which_the_engine_crashed_is_not_read_again_and_the_drive_goes_on() 
 
 #[test]
 fn a_folder_at_which_the_engine_crashed_is_refused_with_all_in_it() {
-    for bad in ["open /D", "attributes /D", "list /D"] {
+    for bad in ["open /D", "list /D"] {
         let setup = Setup::new(move |_, asked| match asked == bad {
             true => fault(),
             false => Does::Answers,
@@ -648,11 +680,8 @@ fn an_answer_that_cannot_be_right_ends_the_engine_as_a_crash() {
         ("read /z", bytes(&Said::NoMore)),
         ("read /z", bytes(&Said::Ready(FACTS))),
         ("read /z", bytes(&Said::NeedsPassphrase)),
-        ("open /z", bytes(&Said::Attributes(ATTRIBUTE_NORMAL))),
-        (
-            "attributes /z",
-            bytes(&Said::Opened(1, FileInfo::default())),
-        ),
+        ("open /z", bytes(&Said::Data(Vec::new()))),
+        ("open /z", page(&["a"])),
         ("list /d", page(&["b", "a"])),
         ("list /d", page(&["a", "a"])),
         ("list /d", page(&["a", "."])),

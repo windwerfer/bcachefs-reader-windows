@@ -30,7 +30,6 @@ pub type Id = (u32, u64);
 pub enum Question {
     /// The answer to Said::NeedsPassphrase.
     Passphrase(Given),
-    Attributes(Vec<u16>),
     Open(Vec<u16>),
     /// Without an answer.
     Close(u64),
@@ -95,7 +94,6 @@ pub enum Said {
     Damage(Damage),
     /// From here on answers to questions.
     Refused(Status),
-    Attributes(u32),
     Opened(u64, FileInfo),
     Data(Vec<u8>),
     Page(Page),
@@ -138,10 +136,6 @@ impl Question {
                 m.bytes(why.as_bytes());
                 3
             }
-            Question::Attributes(path) => {
-                m.units(path);
-                4
-            }
             Question::Open(path) => {
                 m.units(path);
                 5
@@ -183,7 +177,6 @@ impl Question {
             }
             2 => Question::Passphrase(Given::Ended),
             3 => Question::Passphrase(Given::Failed(b.text_to_end()?)),
-            4 => Question::Attributes(b.units_to_end()?),
             5 => Question::Open(b.units_to_end()?),
             6 => Question::Close(b.number()?),
             7 => Question::Read {
@@ -252,10 +245,6 @@ impl Said {
                 m.byte(nth as u8);
                 37
             }
-            Said::Attributes(attributes) => {
-                m.byte(u8::from(*attributes == ATTRIBUTE_DIRECTORY));
-                38
-            }
             Said::Opened(file, info) => {
                 m.number(*file).info(info);
                 39
@@ -306,7 +295,6 @@ impl Said {
                 let why = REFUSALS.get(usize::from(b.byte()?));
                 Said::Refused(*why.ok_or(Wrong::NotUnderstood)?)
             }
-            38 => Said::Attributes(b.attributes()?),
             39 => Said::Opened(b.number()?, b.info()?),
             41 => Said::Page(b.page(room)?),
             42 => Said::NoMore,
@@ -597,7 +585,6 @@ mod tests {
             Question::Passphrase(line(b"", false)),
             Question::Passphrase(Given::Ended),
             Question::Passphrase(Given::Failed("why".into())),
-            Question::Attributes(wide("\\")),
             Question::Open(vec![0x5c, 0xd800]),
             Question::Close(3),
             read,
@@ -631,7 +618,6 @@ mod tests {
             note(What::LeftOut, Some(b"\xff")),
             Said::Damage(Damage::of_btrees(&["dirents"])),
             Said::Refused(Status::NAME_NOT_FOUND),
-            Said::Attributes(ATTRIBUTE_DIRECTORY),
             Said::Opened(9, info()),
             Said::Data(b"data".to_vec()),
             Said::Page(page(&[".", "ab"], false)),

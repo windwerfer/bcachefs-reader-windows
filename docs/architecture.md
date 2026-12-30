@@ -29,8 +29,8 @@ What exists on `main` today.
   engine, the second has the engine and nothing of Windows' drive. WinFsp's threads ask through the trait `Answers` of `crates/winfsp`
   (`asked.rs`); `front.rs` passes on one question at a time, as a message over the second one's stdin and stdout (`messages.rs`), and `serve.rs` there has
   `drive.rs` answer it from the same `Tree` as `list` and `export`. The front believes nothing that comes back: a length is checked before memory is taken, and
-  what cannot be the answer ends that engine like a crash. After a crash it starts another (`second.rs`); it keeps the path of each open file, what is refused since, and all that
-  the engines noted, so that none of it goes with an engine. A job object ends the engine with the front.
+  what cannot be the answer ends that engine like a crash. After a crash it starts another (`second.rs`); it keeps (`kept.rs`) the path of each open file, what is refused since, and all that
+  the engines noted, so that none of it goes with an engine; and what is at the last paths, as Explorer asks some 30 times for each file. A job object ends the engine with the front.
 
 ## Parts
 
