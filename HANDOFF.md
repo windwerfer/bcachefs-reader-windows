@@ -29,8 +29,7 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 tries it in the Windows VM, another one reviews it, as it is about rights and device access. After it: the *Now* list of the [ROADMAP](ROADMAP.md#now-later-dropped).
 
 **The trial with a real disk is done on the second PC** ([results](docs/real-windows-results.md), 2026-12-30): a USB stick read, checked, exported and shown as a drive without a fault. The drive is seen only with an administrator's rights,
-not by the normal Explorer ([plan-mount](docs/agents/plan-mount.md), part 2, point 2: the way that worked in the VM), and leaves out names with a colon (point 3). One check is left, on Linux, by the owner: the sha256 of the stick's
-partition 1 against `/var/tmp/usb-stick/stick.img.sha256`, which shows whether Windows changed anything. If it is equal, note it in the results and at W13. Until then the stick is not to be mounted or erased.
+not by the normal Explorer ([plan-mount](docs/agents/plan-mount.md), part 2, point 2: the way that worked in the VM), and leaves out names with a colon (point 3). The whole partition is unchanged afterwards. The stick and WinFsp on that PC stay for the next test.
 
 ## Open questions to the owner
 1. The limit for the work on the drive on Saturday, and the one for the new week.

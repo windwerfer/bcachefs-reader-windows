@@ -123,7 +123,7 @@ The commands were run by the owner, who passed on what the window said.
 | Copying | `bcw export '\\.\Harddisk1Partition1' DIR` | 1022 files copied, 1 name changed (a colon), 1 symlink left out. The sha256 of all 1022 equals the manifest, compared by a Claude session on that PC |
 | The drive, with WinFsp installed by the owner | `bcw mount '\\.\Harddisk1Partition1' X:`, as administrator | "X: is there now, read-only"; the normal Explorer does not show X:, only C:, and a session without the rights does not find it either (`Test-Path X:\` is False). WinFsp 2.2.26323; `bcw.exe` runs as two processes. In a second administrator window `dir X:\` lists the 8 entries, and the sha256 of a file of 50 MiB is right. Copied from X: with `Copy-Item`: 19 of 19 files equal to the manifest, the largest 1 GiB; the symlink and `time 12:30.txt` are left out of the drive; the window of `bcw` names both, the folder does not. Ctrl+C: "left out of the drive: 2, ...", "X: is gone.", no process left. A picture and a sound copied from X: open. No speed: the files had been read shortly before |
 
-Not shown yet: that the stick is unchanged afterwards.
+**Unchanged:** back on Linux, the sha256 of the whole partition, 4 GiB, equals that of the image it was written from (read by the owner with `dd`, 2026-12-30).
 
 ## What was not covered
 
