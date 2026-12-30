@@ -22,10 +22,10 @@ note = "contract: docs/contracts/windows-semantics.md (draft)"
 [[item]]
 id = "MNT-3"
 target = "Read-only WinFsp mount of an image in a real Windows VM"
-status = "missing"
+status = "partial"
 phase = 2
 gap = "G9"
-note = "needs a Windows VM on a dedicated machine"
+note = "a trial: `bcw mount`, scripts/winvm/mount.sh in the Windows 11 VM, 57 PASS, no FAIL (ed92d8c, 2026-12-30); a USB stick on a real PC, seen only with an administrator's rights (docs/real-windows-results.md); names that Windows cannot hold and symlinks are left out"
 
 [[item]]
 id = "MNT-4"

@@ -5,23 +5,25 @@ link the plan or gap, delete an item once it is merged. Every known shortfall, q
 
 # Now
 
-## 1. Finished work on a test branch first
+## 1. The drive of a real disk in the normal Explorer
+
+[G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence), [plan-mount](plan-mount.md), part 2, point 2; the owner's yes: [decision](decisions.md) of 2026-12-30. Beta needs it. Today X: is seen only with an administrator's rights
+([results](../real-windows-results.md)); the mount point `\\.\X:` showed it to both in a first try in the VM. Who may read it then has to be thought about: the drive is seen by every user of the PC. First in the VM, then on the Dell with
+the USB stick.
+
+## 2. Finished work on a test branch first
 
 The [decision](decisions.md) of 2026-12-30; the steps are rule 14 of the README of bcachefs-shared. To do: `branches: [main, 'test/**']` in `ci.yml`, `build.yml` and `codeql.yml`, SonarCloud on `main` only, caches saved on `main` only (they are at GitHub's
 limit), a script that waits for the end and says so if nothing has started; then `scripts/verify.sh 1` split into jobs that run side by side, each below GitHub's limit of 6 hours.
 
-## 2. The advice "Rescue your files first ..." goes from the screen
+## 3. The advice "Rescue your files first ..." goes from the screen
 
 The owner, 2026-12-30, for all three readers; replaces what was approved on 2026-12-29. "Part of the disk's index is damaged ..." and the exit code stay, and the README may still explain it. In `damage.rs`, `ending.rs`, `report.rs`, their tests, `corpus.py`
 (`ADVICE`, `LOST_LINE`), `test_checks.py` and the contract of the test images; with a dated entry in the decisions.
 
-## 3. What of our findings may be public
+## 4. What of our findings may be public
 
 Each entry of `engine-findings.md` in bcachefs-shared is looked at once with the table of the [decision](decisions.md) of 2026-12-30.
-
-## 4. The drive with real disks
-
-[G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence), [plan-mount](plan-mount.md), part 2, point 2. **Waits for the owner's word.** Beta needs it. The trial with images and the engine in a process of its own are merged.
 
 ## 5. The patch series on upstream master
 

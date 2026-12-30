@@ -32,7 +32,7 @@ If the two differ, the newest dated decision wins and this page is the mistake: 
 ## The drive
 - WinFsp under its FLOSS exception, never the GPL-3.0 crates; its notice and link are shown.
 - The engine runs in a process of its own. What was asked at a crash is not asked again by itself; the third crash ends the drive; a hang has no time limit; "stop" always works.
-- Real disks as a drive: only after the owner's word. Our `unsafe` stands only in `crates/winfsp`.
+- Next (2026-12-30): the drive of a real disk is to be seen in the normal Explorer. Our `unsafe` stands only in `crates/winfsp`.
 
 ## Encrypted disks
 - `bcw` asks for the passphrase each time and keeps nothing.

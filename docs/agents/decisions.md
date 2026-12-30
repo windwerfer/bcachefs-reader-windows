@@ -796,3 +796,8 @@ only reads it. The two Linux partitions of that PC's own disk hold no bcachefs a
 
 `export --rescue --ignore-checksums`, a previous version of a damaged file, and undelete move from "waiting for the owner" to *Later* in the [ROADMAP](../../ROADMAP.md). The last two begin with one trial of `journal_rewind`: how far back it
 goes, and whether it works read-only.
+
+## 2026-12-30 (the owner): the drive of a real disk comes into the normal Explorer, and first
+
+The trial on the second PC showed that the drive of a real disk is seen only with an administrator's rights. The owner wants it in the normal Explorer, and as the next piece of work, before the test branches on GitHub. It starts
+shortly before the end of the week, with a limit that the owner names then. Answers "real disks as a drive: only after the owner's word".

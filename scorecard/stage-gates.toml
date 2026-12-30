@@ -65,16 +65,16 @@ note = "real Windows PC (docs/real-windows-results.md, kit ff671ea, 2026-12-21):
 [[item]]
 id = "W9"
 target = "Mount in a real Windows VM; Explorer lists it; copy a file out"
-status = "missing"
+status = "partial"
 phase = 2
-note = "none yet"
+note = "real Windows PC (docs/real-windows-results.md, kit 629739d, 2026-12-30): `bcw mount` of a USB stick as administrator, 19 of 19 files copied out equal to the manifest, ended cleanly; seen only with an administrator's rights, the normal Explorer does not list it. Windows 11 VM (scripts/winvm/mount.sh, ed92d8c, 2026-12-30): an image, 57 PASS, no FAIL"
 
 [[item]]
 id = "W10"
 target = "Names that collide or are reserved on Windows come out right"
-status = "missing"
+status = "partial"
 phase = 2
-note = "none yet"
+note = "real Windows PC (docs/real-windows-results.md, kit a850787, 2026-12-28): `bcw export` to NTFS, 61 of 61 files, 32 names changed and listed. The drive leaves out names that Windows cannot hold and says so in its window (kit 629739d, 2026-12-30); lookalikes there are not built"
 
 [[item]]
 id = "W11"
@@ -95,4 +95,4 @@ id = "W13"
 target = "Read a real USB device, read-only"
 status = "partial"
 phase = 3
-note = "real Windows PC (docs/real-windows-results.md, kit 2f200a4, 2026-12-16): bcw.exe read SD-card partitions 2, 3 and 4 raw (`\\\\.\\Harddisk1PartitionN`) through a Generic- SD/MMC USB reader, 512-byte sectors; afterwards, on Linux, the sha256 of the first and the last GiB of each equal what scripts/realdev.sh recorded on 2026-12-13 (owner, 2026-12-16: partial); the rest of those partitions not hashed, 4096-byte sectors (the NVMe drive) not yet. Wine: SD-card partitions through the Linux block device, equal to the oracle and unchanged (2026-12-13, scripts/realdev.sh run). Windows 11 VM (2026-12-16): a whole USB disk and a GPT partition read raw, equal to Linux (PORT-3-2)"
+note = "real Windows PC (docs/real-windows-results.md, kit 2f200a4, 2026-12-16): bcw.exe read SD-card partitions 2, 3 and 4 raw (`\\\\.\\Harddisk1PartitionN`) through a Generic- SD/MMC USB reader, 512-byte sectors; afterwards, on Linux, the sha256 of the first and the last GiB of each equal what scripts/realdev.sh recorded on 2026-12-13 (owner, 2026-12-16: partial); kit 629739d (2026-12-30): a USB stick, 1044 paths and all file contents equal to its Linux manifest, whether it is unchanged is not checked yet; the rest of those partitions not hashed, 4096-byte sectors (the NVMe drive) not yet. Wine: SD-card partitions through the Linux block device, equal to the oracle and unchanged (2026-12-13, scripts/realdev.sh run). Windows 11 VM (2026-12-16): a whole USB disk and a GPT partition read raw, equal to Linux (PORT-3-2)"

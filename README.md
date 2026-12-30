@@ -16,8 +16,8 @@ This is an independent project, not an official part of bcachefs. Please report 
 [here](https://github.com/windwerfer/bcachefs-reader-windows/issues), not to the bcachefs developers.
 
 > **Experimental, alpha.** Reading and copying files works in our tests on two real Windows PCs, with 640
-> deliberately damaged images on one of them. It never writes to the bcachefs disk. It has hardly been used on
-> real disks yet, so don't let it be your only way to get at important files.
+> deliberately damaged images on one of them. It never writes to the bcachefs disk. Of real disks it has read only
+> an SD card and a USB stick on Windows so far, so don't let it be your only way to get at important files.
 
 This project, formerly called winbcachefs, is a **userspace port of upstream
 [bcachefs-tools](https://github.com/koverstreet/bcachefs-tools) to Windows**.
@@ -27,15 +27,16 @@ Rust). The port adds a Windows OS layer, `os/windows_user`, next to
 Windows kernel driver.
 
 Today it is a command-line program, `bcw.exe`, that shows the superblock of a
-bcachefs image, lists its files, checks them and copies them out. It never writes to the
-filesystem it reads.
+bcachefs disk or image, lists its files, checks them and copies them out. A drive in Explorer is on trial.
+It never writes to the filesystem it reads.
 
 ## Status
 
 **Each change to the reader is tested under Wine on Linux, against the Linux tools: 20 test images
-(`scripts/verify.sh 1`). It also ran on two real Windows 11 PCs; the last run (2026-12-28, commit d289479,
-on one of them) passed the self-test, 33 of 33, all 706 checks of 16 test images, and 640 of 640
-damaged images without a crash, a hang or a wrong answer ([results](docs/real-windows-results.md)).**
+(`scripts/verify.sh 1`). It also ran on two real Windows 11 PCs. On one of them, on 2026-12-28, it passed the
+self-test, 35 of 35, all 710 checks of the test images, and 640 of 640 damaged images without a crash, a hang or a
+wrong answer; on 2026-12-30 it read a real USB stick there, and all 1022 files were equal to those on Linux
+([results](docs/real-windows-results.md)).**
 
 Works under Wine, and most of it on a real Windows PC too, each with its evidence in the [scorecard](docs/scorecard.md):
 
@@ -48,15 +49,16 @@ Works under Wine, and most of it on a real Windows PC too, each with its evidenc
 | Images that were not cleanly unmounted | [READ-7](docs/scorecard.md#read-path-and-image-reader-phase-1) |
 | Subvolumes and snapshots | [FEAT-5](docs/scorecard.md#bcachefs-feature-parity) |
 
-**On trial:** `bcw mount disk.img X:` shows an image as a read-only drive in Explorer, until you press Ctrl+C. It has run only in a virtual
-machine so far. It needs [WinFsp](https://winfsp.dev/rel/), which you install once. Symlinks, and names that Windows cannot hold, are left out of the drive and
+**On trial:** `bcw mount disk.img X:` shows an image as a read-only drive in Explorer, until you press Ctrl+C; tried in a virtual
+machine. A real USB stick worked as a drive on a real PC too (2026-12-30), but a real disk needs an administrator's window, and the drive is then seen by
+programs started as administrator only, **not by the normal Explorer**; that comes next. It needs [WinFsp](https://winfsp.dev/rel/), which you install once. Symlinks, and names that Windows cannot hold, are left out of the drive and
 counted; `export` has them ([G9](docs/gaps.md#g9-read-only-winfsp-mount-and-its-licence)).
 
 > WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <https://github.com/winfsp/winfsp>
 
 Not there yet: a mount that is more than a trial, hardlinks and
 extended attributes. Disks on real Windows (`\\.\` paths) are read, but on a
-real PC only one SD card in a USB reader so far
+real PC only one SD card in a USB reader and one USB stick so far
 ([W13](docs/scorecard.md#stage-gates-roadmapmd)). The plan, with the gates that must pass before this project
 may call itself beta, is [ROADMAP.md](ROADMAP.md); the ranked list of what
 is missing is [docs/gaps.md](docs/gaps.md).
