@@ -34,7 +34,8 @@ partition 1 against `/var/tmp/usb-stick/stick.img.sha256`, which shows whether W
 
 ## Open questions to the owner
 1. The limit for the work on the drive on Saturday, and the one for the new week.
-2. Not urgent: which drive replaces the retired first test drive as the correctness drive?
+2. A drive that comes by itself when the disk is plugged in (asked about on 2026-12-30): onto the *Now* list after the drive in Explorer, or later? It is in no plan yet.
+3. Not urgent: which drive replaces the retired first test drive as the correctness drive?
 
 ## Uncommitted work
 None. The merged branches and worktrees are cleaned up; old scratch folders under `/var/tmp` remain.
