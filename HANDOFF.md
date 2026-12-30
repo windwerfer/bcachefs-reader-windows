@@ -29,7 +29,7 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 
 **The trial with a real disk goes first as soon as the owner has prepared the USB stick** ([decision](docs/agents/decisions.md), 2026-12-30). The owner runs `prepare-stick.sh` on the Linux host, from `/var/tmp/usb-stick`
 (its source, the maker and the test: `../bcachefs-shared/windows-setup/usb-stick`); tried in the Linux VM on virtual disks only: `RESULT: PASS`, the kernel driver read all 1044 paths. No real stick yet.
-Then, on the second PC: the kit `/var/tmp/disk-trial/out/bcachefs-reader-real-kit-629739d.zip` (built, not tried) with `/var/tmp/usb-stick/stick.tsv` as its manifest, partition 1, not encrypted; then `list`, `check`, `export`, and
+Then, on the second PC: the kit `/var/tmp/usb-stick/bcachefs-reader-stick-kit-629739d.zip` (also on the exchange server; not tried), its steps are in `STEPS-STICK.txt`: `test-real.ps1 -Manifest .\stick.tsv`, partition 1, not encrypted; then `list`, `check`, `export`, and
 `bcw mount` from an administrator's window. WinFsp was not found on that PC, and the session there has no administrator's rights: the owner starts what needs them. By reading the code `mount` takes a disk as well as an image; nobody has
 tried it. The PC's own disk is left alone, `test-real.ps1` refuses it.
 
