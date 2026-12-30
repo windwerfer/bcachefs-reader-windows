@@ -1,151 +1,96 @@
 // SPDX-License-Identifier: GPL-2.0
-//! `bcw mount`: a drive of Windows, by WinFsp. Its questions come from WinFsp's threads and
-//! are answered here one after the other, by the thread that has the engine: what is between
-//! them is a channel, in whose place a pipe to another process could be.
+//! `bcw mount`: a drive of Windows, by WinFsp. This process has the drive, and front.rs
+//! answers what is asked of it; the engine is in a second one, which runs serve.rs.
 
-use crate::drive::Drive;
+use crate::front::{Front, NotOpened, PATIENCE, Served};
+use crate::messages::{Facts, Given};
+use crate::parts::End;
 use crate::report::Report;
-use crate::walk::Tree;
-use crate::{host, write_out};
+use crate::second::Start;
+use crate::{exit_code, host, parts, second, write_out};
+use bcachefs_kernel::util::prompt::{self, NO_ONE_TO_ASK, Prompt, read_secret_line};
+use bcw_core::cli::Command;
 use bcw_core::error::{Class, Error, Result};
-use std::io::Write;
-use std::path::Path;
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
-use winfsp::{Answers, FileInfo, Page, Status, Volume, process};
+use std::ffi::OsString;
+use std::io::{IsTerminal, Write, stderr, stdin, stdout};
+use winfsp::{Volume, process};
 
-type Answer<T> = std::result::Result<T, Status>;
-/// Where the answer goes; whoever asked may be gone.
-type To<T> = SyncSender<Answer<T>>;
-
-/// The arguments and answers are those of `Answers`.
-enum Question {
-    Attributes(Vec<u16>, To<u32>),
-    Open(Vec<u16>, To<(u64, FileInfo)>),
-    Close(u64),
-    Info(u64, To<FileInfo>),
-    Read(u64, u64, u32, To<Vec<u8>>),
-    List(u64, Option<Vec<u16>>, usize, To<Page>),
-    /// By the user, or because WinFsp has ended the drive.
-    Stop {
-        by_user: bool,
-    },
-}
-
-struct Messenger(Sender<Question>);
-
-impl Messenger {
-    /// The answer to what @question makes of where it is to go. When the drive ends nobody
-    /// answers any more.
-    fn ask<T>(&self, question: impl FnOnce(To<T>) -> Question) -> Answer<T> {
-        let (to, answer) = sync_channel(1);
-        self.0.send(question(to)).map_err(|_| Status::REMOVED)?;
-        answer.recv().map_err(|_| Status::REMOVED)?
+/// The command @args as drive @letter, until the user ends it; the exit code.
+pub fn mount(args: &[OsString], command: &Command, letter: char) -> i32 {
+    let mut start = || {
+        let (second, sieved) = parts::second_part(args)?;
+        second::start(second, sieved)
+    };
+    let mut asked = false;
+    let mut ask_user = || {
+        if std::mem::replace(&mut asked, true) {
+            eprintln!("incorrect passphrase");
+        }
+        passphrase()
+    };
+    let user = User {
+        ask: &mut ask_user,
+        out: &mut stdout(),
+        err: &mut stderr(),
+    };
+    match drive(&mut start, letter, user) {
+        Ok(code) => code,
+        Err(end) => parts::passed_on(&end, command),
     }
 }
 
-impl Answers for Messenger {
-    fn attributes(&self, path: &[u16]) -> Answer<u32> {
-        self.ask(|to| Question::Attributes(path.to_vec(), to))
+/// As fs/ asks for one.
+fn passphrase() -> Given {
+    if Prompt::detect().is_none() {
+        return Given::Failed(NO_ONE_TO_ASK.into());
     }
-
-    fn open(&self, path: &[u16]) -> Answer<(u64, FileInfo)> {
-        self.ask(|to| Question::Open(path.to_vec(), to))
-    }
-
-    fn close(&self, file: u64) {
-        let _ = self.0.send(Question::Close(file));
-    }
-
-    fn info(&self, file: u64) -> Answer<FileInfo> {
-        self.ask(|to| Question::Info(file, to))
-    }
-
-    fn read(&self, file: u64, at: u64, len: u32) -> Answer<Vec<u8>> {
-        self.ask(|to| Question::Read(file, at, len, to))
-    }
-
-    fn list(&self, file: u64, after: Option<&[u16]>, room: usize) -> Answer<Page> {
-        self.ask(|to| Question::List(file, after.map(<[u16]>::to_vec), room, to))
-    }
-
-    fn stopped(&self) {
-        let _ = self.0.send(Question::Stop { by_user: false });
+    match read_secret_line("Enter passphrase: ", None) {
+        Ok(prompt::Given::Taken(line)) => Given::Line(line, stdin().is_terminal()),
+        Ok(_) => Given::Ended,
+        Err(why) => Given::Failed(why.to_string()),
     }
 }
 
-/// Answers until the drive is to end; whether that is the user's wish.
-fn serve(drive: &mut Drive<'_, '_>, questions: &Receiver<Question>) -> bool {
-    for question in questions {
-        // one who has stopped waiting needs no answer
-        let _ = match question {
-            Question::Attributes(path, to) => to.send(drive.attributes(&path)).is_ok(),
-            Question::Open(path, to) => {
-                let opened = drive.open(&path);
-                let file = opened.as_ref().map(|o| o.0);
-                let there = to.send(opened).is_ok();
-                if let (Ok(file), false) = (file, there) {
-                    drive.close(file);
-                }
-                there
-            }
-            Question::Close(file) => {
-                drive.close(file);
-                true
-            }
-            Question::Info(file, to) => to.send(drive.info(file)).is_ok(),
-            Question::Read(file, at, len, to) => to.send(drive.read(file, at, len)).is_ok(),
-            Question::List(file, after, room, to) => {
-                to.send(drive.list(file, after.as_deref(), room)).is_ok()
-            }
-            Question::Stop { by_user } => return by_user,
-        };
-    }
-    true
+/// Who started the program.
+struct User<'a> {
+    ask: &'a mut dyn FnMut() -> Given,
+    out: &'a mut dyn Write,
+    err: &'a mut dyn Write,
 }
 
-/// The size of @image, one file or several: that of the drive.
-fn size(image: &Path) -> u64 {
-    let files = std::env::split_paths(image).filter_map(|f| f.metadata().ok());
-    files.map(|f| f.len()).fold(0, u64::saturating_add)
+/// The exit code of drive @letter, whose engines @start starts, or how the first one ended if
+/// that was before it had opened the disk: there was no drive then.
+fn drive(start: Start<'_>, letter: char, user: User<'_>) -> std::result::Result<i32, End> {
+    let User { ask, out, err } = user;
+    let mut front = Front::new(start, Report::new(err), PATIENCE);
+    let done = match front.open(ask) {
+        Ok(facts) => show(front, facts, letter, out),
+        Err(NotOpened::NotStarted(why)) => Err(host("the part that reads the disk", &why)),
+        Err(NotOpened::Ended(end)) => return Err(end),
+    };
+    Ok(exit_code(done, err))
 }
 
-/// A drive that is there, and what it asks. The fields are dropped in this order, however
-/// mount() ends: the volume waits for WinFsp's threads, and these for an answer, which they
-/// only stop to do when nobody can give one any more.
-struct Mounted {
-    questions: Receiver<Question>,
-    #[allow(dead_code)]
-    volume: Volume,
-}
+/// The drive from its beginning to its end.
+fn show(front: Front<'_, '_>, facts: Facts, letter: char, out: &mut dyn Write) -> Result<()> {
+    let mut volume = None;
+    let served = match begin(&front, facts, letter, out, &mut volume) {
+        Ok(()) => front.serve(),
+        Err(why) => front.give_up(why),
+    };
+    // it waits for WinFsp's threads, which wait for no answer any more
+    drop(volume);
+    served.wait();
 
-/// @img, from the file @image and with the number @serial, as drive @letter, until the user ends it.
-pub fn mount(
-    img: &dyn Tree,
-    (image, serial): (&Path, u32),
-    letter: char,
-    out: &mut dyn Write,
-    report: &mut Report<'_>,
-) -> Result<()> {
-    let (ask, questions) = channel();
-    let stop = ask.clone();
-    process::on_stop(move || {
-        let _ = stop.send(Question::Stop { by_user: true });
-    })
-    .map_err(|e| host("Ctrl+C", &e))?;
-    let volume = Volume::mount(letter, "bcachefs", size(image), serial, Messenger(ask))
-        .map_err(|e| Error::new(Class::HostIo, e.to_string()))?;
-    let mounted = Mounted { questions, volume };
-    let ready = format!(
-        "{letter}: is there now, read-only. It stays until you press Ctrl+C here.\n{}\n",
-        bcw_core::cli::WINFSP
-    );
-    write_out(out, ready.as_bytes())?;
-    out.flush().map_err(|e| host("standard output", &e))?;
-
-    let mut drive = Drive::new(img, report);
-    let by_user = serve(&mut drive, &mounted.questions);
-    let left_out = drive.left_out();
-    drop(mounted);
+    let Served {
+        by_user,
+        mut report,
+        left_out,
+        refused,
+        damage,
+        cut_off,
+        ..
+    } = served;
     if left_out != 0 {
         report.say(format_args!(
             "left out of the drive: {left_out}, for a name that Windows cannot hold, or as \
@@ -153,19 +98,58 @@ pub fn mount(
              counted. export copies the files among them, under names that Windows can hold."
         ));
     }
-    if !by_user {
-        let why = format!("WinFsp has ended the drive {letter}:. Was it removed or updated?");
-        return Err(Error::new(Class::HostIo, why));
-    }
-    write_out(out, format!("{letter}: is gone.\n").as_bytes())
+    let done = match by_user {
+        Ok(true) => {
+            write_out(out, format!("{letter}: is gone.\n").as_bytes()).and(match &refused[..] {
+                [] => Ok(()),
+                all => {
+                    let why = format!(
+                        "not read, as the part that reads the disk stopped at it: {}",
+                        all.join(", ")
+                    );
+                    Err(Error::new(Class::Read, why))
+                }
+            })
+        }
+        Ok(false) => {
+            let why = format!("WinFsp has ended the drive {letter}:. Was it removed or updated?");
+            Err(Error::new(Class::HostIo, why))
+        }
+        Err(why) => Err(why),
+    };
+    report.end(done, damage, cut_off)
+}
+
+/// Makes @volume, which @front is to answer, and says so.
+fn begin(
+    front: &Front<'_, '_>,
+    facts: Facts,
+    letter: char,
+    out: &mut dyn Write,
+    volume: &mut Option<Volume>,
+) -> Result<()> {
+    let user = front.messenger();
+    process::on_stop(move || user.stop()).map_err(|e| host("Ctrl+C", &e))?;
+    let Facts { size, serial, .. } = facts;
+    let made = Volume::mount(letter, "bcachefs", size, serial, front.messenger())
+        .map_err(|e| Error::new(Class::HostIo, e.to_string()))?;
+    *volume = Some(made);
+    let ready = format!(
+        "{letter}: is there now, read-only. It stays until you press Ctrl+C here.\n{}\n",
+        bcw_core::cli::WINFSP
+    );
+    write_out(out, ready.as_bytes())?;
+    out.flush().map_err(|e| host("standard output", &e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_tree::TestTree;
+    use crate::second::tests::engine;
     use std::io;
+    use std::sync::mpsc::channel;
     use std::time::Duration;
+    use winfsp::Status;
     use winfsp::stand_in::{Plan, Seen, play};
 
     /// A screen that can be written to, or fails after a while: when WinFsp's threads wait
@@ -189,45 +173,50 @@ mod tests {
         }
     }
 
-    /// What a mount that meets @plan leads to, what is on the screen, and what WinFsp's
-    /// stand-in has seen. One that does not end fails.
-    fn mounted(plan: Plan, fails: bool) -> (Result<()>, String, Seen) {
+    /// What a mount that meets @plan leads to, what is on the screen, what was said, and what
+    /// WinFsp's stand-in has seen. Its engines are real processes, and @how and @at say how
+    /// they crash. One that does not end fails.
+    fn mounted(
+        plan: Plan,
+        fails: bool,
+        (how, at): (&'static str, &'static str),
+    ) -> (i32, String, String, Seen) {
         let (done, wait) = channel();
         std::thread::spawn(move || {
-            let img = TestTree::new()
-                .dir("d")
-                .file("d/a", &[7; 5000])
-                .no_inode("d/gone")
-                .file("empty", b"");
             let mut screen = Screen(match fails {
                 true => Err(io::ErrorKind::StorageFull.into()),
                 false => Ok(String::new()),
             });
-            let (mut err, mut result) = (Vec::new(), Ok(()));
+            let (mut err, mut code) = (Vec::new(), None);
             let seen = play(plan, || {
-                let mut report = Report::new(&mut err);
-                let from = (Path::new("no.img"), 0x1234_5678);
-                result = mount(&img, from, 'X', &mut screen, &mut report);
+                let user = User {
+                    ask: &mut || Given::Ended,
+                    out: &mut screen,
+                    err: &mut err,
+                };
+                code = drive(&mut || engine(how, at), 'X', user).ok();
             });
-            let _ = done.send((result, screen.0.unwrap_or_default(), seen));
+            let said = String::from_utf8(err).unwrap();
+            let _ = done.send((code.unwrap(), screen.0.unwrap_or_default(), said, seen));
         });
-        wait.recv_timeout(Duration::from_secs(60)).unwrap()
+        wait.recv_timeout(Duration::from_secs(120)).unwrap()
     }
+
+    fn found(path: &str, data: std::result::Result<Vec<u8>, Status>) -> Found {
+        (path.to_owned(), data)
+    }
+
+    type Found = (String, std::result::Result<Vec<u8>, Status>);
 
     #[test]
     fn a_drive_answers_until_winfsp_ends_it() {
-        let (result, screen, seen) = mounted(Plan::Ends, false);
-        assert!(
-            result
-                .unwrap_err()
-                .msg
-                .contains("WinFsp has ended the drive X:")
-        );
+        let (code, screen, said, seen) = mounted(Plan::Ends, false, ("", ""));
+        assert_eq!(code, 3, "{said}");
+        assert!(said.contains("WinFsp has ended the drive X:"), "{said}");
         assert!(
             screen.starts_with("X: is there now, read-only."),
             "{screen}"
         );
-        let found = |path: &str, data| (path.to_owned(), data);
         assert_eq!(
             seen.found,
             [
@@ -244,16 +233,43 @@ mod tests {
     }
 
     #[test]
+    fn a_drive_outlives_its_engine() {
+        let crash = ("panic", "read /d/a");
+        let (code, _, said, seen) = mounted(Plan::Ends, false, crash);
+        assert_eq!(code, 3, "{said}");
+        assert!(
+            said.contains(" It was asked for /d/a. This file gives"),
+            "{said}"
+        );
+        assert_eq!(said.matches("stopped unexpectedly").count(), 1, "{said}");
+        assert_eq!(said.matches("not read: /d/gone").count(), 1, "{said}");
+        let bad = Err(Status::IO_ERROR);
+        assert_eq!(seen.found[2], found("\\d\\a", bad));
+        assert_eq!(seen.found[4], found("\\empty", Ok(vec![])));
+    }
+
+    #[test]
+    fn a_drive_ends_when_its_engine_crashed_too_often() {
+        // each at another place, so that none is refused before
+        let crashes = ("panic", "read /d/a;attributes /d/gone;attributes /empty");
+        let (code, _, said, seen) = mounted(Plan::Stays, false, crashes);
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(said.matches("stopped unexpectedly").count(), 3, "{said}");
+        assert!(seen.stopped && seen.deleted);
+    }
+
+    #[test]
     fn a_drive_ends_when_nobody_can_be_told_that_it_is_there() {
-        let (result, _, seen) = mounted(Plan::Stays, true);
-        assert_eq!(result.unwrap_err().class, Class::HostIo);
+        let (code, _, _, seen) = mounted(Plan::Stays, true, ("", ""));
+        assert_eq!(code, 3);
         assert!(seen.stopped && seen.deleted);
     }
 
     #[test]
     fn a_letter_in_use_is_said() {
-        let (result, screen, seen) = mounted(Plan::LetterTaken, false);
-        assert!(result.unwrap_err().msg.contains("in use already"));
+        let (code, screen, said, seen) = mounted(Plan::LetterTaken, false, ("", ""));
+        assert_eq!(code, 3);
+        assert!(said.contains("in use already"), "{said}");
         assert_eq!((screen.as_str(), seen.found.len()), ("", 0));
         assert!(seen.deleted);
     }

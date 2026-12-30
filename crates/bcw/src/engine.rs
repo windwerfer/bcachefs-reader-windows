@@ -8,6 +8,7 @@ use crate::damage::{
 };
 use crate::doubt::{DATA_MISSING, Doubt, Evidence, Extent, Extents, Said};
 use crate::left::never_used;
+use crate::messages::Facts;
 use crate::place::{Above, Places};
 use crate::unfinished::Unfinished;
 use crate::walk::{File, Target, Tree, host_shown};
@@ -164,12 +165,19 @@ pub struct Image {
     devs: Vec<CString>,
     watch: Watch,
     unfinished: Unfinished,
+    locked: bool,
 }
 
 impl Image {
     /// @source opened read-only, its journal replayed in memory.
     pub fn open(source: &Source) -> Result<Image> {
-        let mut img = Self::open_with(source, read_only_opts())?;
+        Self::open_asking(source, None)
+    }
+
+    /// The same; @ask is asked for the passphrase, if there is no file with it, and not the
+    /// user by fs/.
+    pub fn open_asking(source: &Source, ask: Option<unlock::Ask<'_>>) -> Result<Image> {
+        let mut img = Self::open_with(source, read_only_opts(), ask)?;
         match img.noted(Unfinished::read(&img.fs)) {
             Ok(unfinished) => img.unfinished = unfinished,
             Err(_) => img.watch.not_read(Btree::logged_ops),
@@ -183,16 +191,19 @@ impl Image {
         let mut o = read_only_opts();
         o.set_nostart(true);
         o.set_no_version_check(true);
-        Self::open_with(source, o)
+        Self::open_with(source, o, None)
     }
 
-    fn open_with(source: &Source, mut opts: OptsGiven) -> Result<Image> {
+    fn open_with(
+        source: &Source,
+        mut opts: OptsGiven,
+        ask: Option<unlock::Ask<'_>>,
+    ) -> Result<Image> {
         let image = &source.image;
         let devs = devices(image)?;
         process_init();
         #[cfg(debug_assertions)]
         crate::parts::crash::at_work();
-        let key = unlock::user_key(&devs, &opts, source.passphrase_file.as_deref())?;
         let not_opened = |e: BchError| {
             let what = format!("{}: not opened", host_shown(image));
             let mut e = engine_error(Class::Open, &what, &e);
@@ -201,6 +212,12 @@ impl Image {
             }
             e
         };
+        let from = match (&source.passphrase_file, ask) {
+            (Some(file), _) => unlock::From::File(file),
+            (None, Some(ask)) => unlock::From::User(ask),
+            (None, None) => unlock::From::Engine,
+        };
+        let (key, locked) = unlock::user_key(&devs, &opts, from, &not_opened)?;
         let fs = OpenFs::open(devs.iter().map(|d| d.as_c_str()), &mut opts, key.as_ref())
             .map_err(not_opened)?;
         let watch = Watch::new(&fs, &devs, &read_only_opts());
@@ -209,6 +226,7 @@ impl Image {
             devs,
             watch,
             unfinished: Unfinished::default(),
+            locked,
         })
     }
 
@@ -216,9 +234,19 @@ impl Image {
         &self.fs
     }
 
+    /// What a drive of it says of itself.
+    pub fn facts(&self, source: &Source) -> Facts {
+        let files = std::env::split_paths(&source.image).filter_map(|f| f.metadata().ok());
+        Facts {
+            size: files.map(|f| f.len()).fold(0, u64::saturating_add),
+            serial: self.serial(),
+            locked: self.locked,
+            cut_off: self.cut_off(),
+        }
+    }
+
     /// A number for a volume of Windows, made from the UUID that a user sees.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn serial(&self) -> u32 {
+    fn serial(&self) -> u32 {
         let uuid = self.fs().sb.user_uuid().b;
         let parts = uuid.as_chunks::<4>().0.iter();
         parts.fold(0, |all, &part| all ^ u32::from_be_bytes(part))
@@ -228,6 +256,11 @@ impl Image {
     /// all of it given.
     pub fn damage(&self) -> Option<Damage> {
         self.watch.damage(&self.fs, &self.devs, &read_only_opts())
+    }
+
+    /// damage(), if it may be another than when this was last asked.
+    pub fn new_damage(&self) -> Option<Damage> {
+        self.watch.news(&self.fs).then(|| self.damage()).flatten()
     }
 
     /// That not all of its disks were given, if so.

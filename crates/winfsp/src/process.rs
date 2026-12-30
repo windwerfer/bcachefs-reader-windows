@@ -23,9 +23,19 @@ const LONGER: Duration = Duration::from_secs(60);
 /// end by itself; for a closed window Windows waits some seconds. What it does here at a
 /// log-off or a shutdown nobody has tried. The first call counts.
 pub fn on_stop(act: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
-    if STOP.set(Box::new(act)).is_err() {
-        return Ok(());
+    match STOP.set(Box::new(act)) {
+        Ok(()) => handle(),
+        Err(_) => Ok(()),
     }
+}
+
+/// From now on Ctrl+C does nothing here: another process of this console answers it. A closed
+/// window still ends this one, at once, as Windows asks the processes one after the other.
+pub fn leave_ctrl_c() -> io::Result<()> {
+    handle()
+}
+
+fn handle() -> io::Result<()> {
     // SAFETY: a function that lives as long as the program.
     match unsafe { SetConsoleCtrlHandler(Some(stop), 1) } {
         0 => Err(io::Error::last_os_error()),
@@ -35,10 +45,12 @@ pub fn on_stop(act: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
 
 /// Windows calls it in a thread of its own.
 extern "system" fn stop(event: u32) -> BOOL {
-    if let Some(act) = STOP.get() {
-        act();
-    }
-    if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+    let key = matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT);
+    let Some(act) = STOP.get() else {
+        return key.into();
+    };
+    act();
+    if !key {
         // a closed window ends the process as soon as this returns
         std::thread::sleep(LONGER);
     }

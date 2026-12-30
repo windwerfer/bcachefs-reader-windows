@@ -11,6 +11,7 @@ use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::journal::read::entry_type;
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::rcu;
+use bcachefs_kernel::sb::counters_format::PersistentCounter;
 use bcachefs_kernel::sb::errors_format::{SbErrorId, SbFieldErrors, SbFieldErrorsV2};
 use bcachefs_kernel::sb::io::read_super_silent;
 use bcachefs_kernel::sb::members_format::MemberErrorType;
@@ -119,6 +120,18 @@ pub struct Watch {
     checksums: Cell<i64>,
     /// A file was read that has data, but there is no btree of extents.
     extents_gone: Cell<bool>,
+    /// What there was when news() was last asked.
+    seen: Cell<Seen>,
+}
+
+/// What damage() goes by, as far as it changes after the open.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Seen {
+    nodes: u64,
+    unverified: u64,
+    lost: u64,
+    extents_gone: bool,
+    inconsistency: bool,
 }
 
 impl Watch {
@@ -142,6 +155,7 @@ impl Watch {
             unverified: Cell::new(0),
             checksums: Cell::new(checksum_errors(fs)),
             extents_gone: Cell::new(false),
+            seen: Cell::default(),
         };
         watch.look(fs);
         watch
@@ -158,6 +172,21 @@ impl Watch {
     /// Whether the @errors counted are others than when this was last asked.
     fn more_checksums(&self, errors: i64) -> bool {
         self.checksums.replace(errors) != errors
+    }
+
+    /// Whether damage() may give something else than when this was last asked: more nodes
+    /// were read since, or something was noted.
+    pub fn news(&self, fs: &Fs) -> bool {
+        let failed = |b| fs.btree.cache.roots.error(b).is_some();
+        let lost = (0..BTREES).filter(|&b| fs.btree_lost_data(Btree(b)) || failed(b));
+        let now = Seen {
+            nodes: fs.counter_read(PersistentCounter::btree_node_read),
+            unverified: self.unverified.get(),
+            lost: lost.fold(0, |bits, b| bits | 1 << b),
+            extents_gone: self.extents_gone.get(),
+            inconsistency: inconsistency(fs),
+        };
+        self.seen.replace(now) != now
     }
 
     /// To be called for each file read, with the @sectors its inode counts.
@@ -386,7 +415,7 @@ fn gone(made_up: u64, keys: u64, nodes: u64) -> u64 {
 }
 
 /// What was found, for the line that names it in a list: for an expert.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Found {
     /// The open repaired something no btree's loss explains.
     repaired: bool,
@@ -492,7 +521,7 @@ pub fn without_a_device(given: usize, devices: usize) -> Option<Damage> {
 }
 
 /// Why an answer may be incomplete or wrong, or that the image has a mark of that.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Damage {
     cause: Cause,
     found: Found,
@@ -516,6 +545,60 @@ impl Damage {
     /// Whether the image says itself that it lost data before.
     pub fn is_marked(&self) -> bool {
         matches!(self.cause, Cause::Marked | Cause::Damaged { marked: true })
+    }
+
+    /// All of it but the details(), for another process: of_numbers() makes it again.
+    pub fn numbers(&self) -> [u64; 4] {
+        let names = self.found.names.into();
+        match self.cause {
+            Cause::DeviceMissing(given, devices) => [0, given as u64, devices as u64, names],
+            Cause::Marked => [1, 0, 0, names],
+            Cause::Damaged { marked } => [2, marked.into(), 0, names],
+        }
+    }
+
+    pub fn of_numbers(numbers: [u64; 4]) -> Option<Damage> {
+        let (cause, names) = match numbers {
+            [0, given, devices, names] => {
+                let missing =
+                    Cause::DeviceMissing(given.try_into().ok()?, devices.try_into().ok()?);
+                (missing, names)
+            }
+            [1, 0, 0, names] => (Cause::Marked, names),
+            [2, marked @ (0 | 1), 0, names] => {
+                let marked = marked == 1;
+                (Cause::Damaged { marked }, names)
+            }
+            _ => return None,
+        };
+        let names = match names {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let found = Found {
+            names,
+            ..Found::default()
+        };
+        Some(Damage { cause, found })
+    }
+
+    /// What is known if both are found of one disk, one after the other.
+    pub fn and(self, other: Damage) -> Damage {
+        let marked = self.is_marked() || other.is_marked();
+        let names = self.found.names || other.found.names;
+        let cause = match (self.cause, other.cause) {
+            (missing @ Cause::DeviceMissing(..), _) | (_, missing @ Cause::DeviceMissing(..)) => {
+                missing
+            }
+            (Cause::Marked, Cause::Marked) => Cause::Marked,
+            _ => Cause::Damaged { marked },
+        };
+        let found = Found {
+            names,
+            ..Found::default()
+        };
+        Damage { cause, found }
     }
 
     #[cfg(test)]
@@ -671,6 +754,7 @@ mod tests {
             unverified: Cell::new(0),
             checksums: Cell::new(3),
             extents_gone: Cell::new(false),
+            seen: Cell::default(),
         }
     }
 

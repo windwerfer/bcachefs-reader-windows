@@ -2,6 +2,7 @@
 //! The directories of a drive that were read lately: Windows asks for the same names again
 //! and again, and one directory can have any number of them.
 
+use crate::messages::Id;
 use crate::walk::Entry;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::winname::{Problem, folded, problem};
@@ -11,9 +12,6 @@ use std::rc::Rc;
 
 /// The most names that are kept, besides those that are in use.
 const MAX_NAMES: usize = 200_000;
-
-/// An inode of a subvolume: a SubvolInum that can be a key.
-pub type Id = (u32, u64);
 
 pub fn id(inum: SubvolInum) -> Id {
     (inum.subvol, inum.inum)

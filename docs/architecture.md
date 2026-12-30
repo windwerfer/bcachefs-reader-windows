@@ -1,6 +1,6 @@
 # Architecture
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-29 · **Change:** minor (`bcw` is two processes, the first a sieve for the engine's log; `bcw mount`, a trial: `crates/winfsp`; Target: pin 66f0d49) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-29 · **Change:** minor (the engine of a drive is in the second process, WinFsp in the first; `bcw` is two processes, the first a sieve for the engine's log; `bcw mount`, a trial: `crates/winfsp`; Target: pin 66f0d49) · **Target:** bcachefs-tools at 66f0d49 (2026-12-15)
 
 How winbcachefs is put together and which boundaries must hold. Where this document and the code
 disagree, the "Current state" section wins over the plan, and the disagreement is a bug report on
@@ -25,11 +25,12 @@ What exists on `main` today.
   the root workspace and its CI jobs never need `bcachefs-tools/`; the port jobs apply the patches
   first and build, lint and test it. Measured results: the scorecard rows and the corpus result
   file (G6).
-- **Mounted drive (2026-12-29, a trial, G9):** `bcw mount IMAGE X:`. WinFsp's threads ask through the trait
-  `Answers` of `crates/winfsp`; `crates/bcw/src/mount.rs` passes each question over a channel to the thread that has
-  the engine, and `drive.rs` answers it from the same `Tree` as `list` and `export`, one question at a time. A pipe to
-  another process can take the channel's place. The first of `bcw`'s two processes only waits and passes on what the second says, tied to it by
-  a job object, so that neither outlives the other.
+- **Mounted drive (2026-12-29, a trial, G9):** `bcw mount IMAGE X:`. the first process has the drive (`mount.rs`) and never runs the
+  engine, the second has the engine and nothing of Windows' drive. WinFsp's threads ask through the trait `Answers` of `crates/winfsp`
+  (`asked.rs`); `front.rs` passes on one question at a time, as a message over the second one's stdin and stdout (`messages.rs`), and `serve.rs` there has
+  `drive.rs` answer it from the same `Tree` as `list` and `export`. The front believes nothing that comes back: a length is checked before memory is taken, and
+  what cannot be the answer ends that engine like a crash. After a crash it starts another (`second.rs`); it keeps the path of each open file, what is refused since, and all that
+  the engines noted, so that none of it goes with an engine. A job object ends the engine with the front.
 
 ## Parts
 

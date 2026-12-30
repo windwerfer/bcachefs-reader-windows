@@ -3,7 +3,8 @@
 //! commits, and open nothing read-write. The fixture writer, which does, is
 //! bc-fixture in bcachefs-test-images (fixture/, pinned by CORPUS).
 
-const SOURCES: [(&str, &str); 28] = [
+const SOURCES: [(&str, &str); 35] = [
+    ("asked.rs", include_str!("../src/asked.rs")),
     ("check.rs", include_str!("../src/check.rs")),
     ("damage.rs", include_str!("../src/damage.rs")),
     ("doubt.rs", include_str!("../src/doubt.rs")),
@@ -12,12 +13,16 @@ const SOURCES: [(&str, &str); 28] = [
     ("engine.rs", include_str!("../src/engine.rs")),
     ("export.rs", include_str!("../src/export.rs")),
     ("folders.rs", include_str!("../src/folders.rs")),
+    ("front.rs", include_str!("../src/front.rs")),
+    ("front_tests.rs", include_str!("../src/front_tests.rs")),
     ("journal.rs", include_str!("../src/journal.rs")),
     ("judge.rs", include_str!("../src/judge.rs")),
+    ("kept.rs", include_str!("../src/kept.rs")),
     ("left.rs", include_str!("../src/left.rs")),
     ("lib.rs", include_str!("../src/lib.rs")),
     ("lost.rs", include_str!("../src/lost.rs")),
     ("main.rs", include_str!("../src/main.rs")),
+    ("messages.rs", include_str!("../src/messages.rs")),
     ("mount.rs", include_str!("../src/mount.rs")),
     ("origin.rs", include_str!("../src/origin.rs")),
     ("out.rs", include_str!("../src/out.rs")),
@@ -27,6 +32,8 @@ const SOURCES: [(&str, &str); 28] = [
     ("report.rs", include_str!("../src/report.rs")),
     ("rescue.rs", include_str!("../src/rescue.rs")),
     ("search.rs", include_str!("../src/search.rs")),
+    ("second.rs", include_str!("../src/second.rs")),
+    ("serve.rs", include_str!("../src/serve.rs")),
     ("sieve.rs", include_str!("../src/sieve.rs")),
     ("test_tree.rs", include_str!("../src/test_tree.rs")),
     ("unfinished.rs", include_str!("../src/unfinished.rs")),

@@ -93,11 +93,11 @@ reason is its safety comment (AGENTS.md rule 1.9).
 | crates/winfsp/src/load.rs | 121 | 10 | yes | `unsafe {` |
 | crates/winfsp/src/load.rs | 139 | 1 | yes | `let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut` |
 | crates/winfsp/src/load.rs | 152 | 11 | yes | `let read = unsafe {` |
-| crates/winfsp/src/process.rs | 30 | 1 | yes | `match unsafe { SetConsoleCtrlHandler(Some(stop), 1) } {` |
-| crates/winfsp/src/process.rs | 55 | 1 | yes | `let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()` |
-| crates/winfsp/src/process.rs | 60 | 1 | yes | `let job = Tie(unsafe { OwnedHandle::from_raw_handle(job) });` |
-| crates/winfsp/src/process.rs | 64 | 8 | yes | `let set = unsafe {` |
-| crates/winfsp/src/process.rs | 76 | 1 | yes | `match unsafe { AssignProcessToJobObject(job.0.as_raw_handle(), process` |
+| crates/winfsp/src/process.rs | 40 | 1 | yes | `match unsafe { SetConsoleCtrlHandler(Some(stop), 1) } {` |
+| crates/winfsp/src/process.rs | 67 | 1 | yes | `let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()` |
+| crates/winfsp/src/process.rs | 72 | 1 | yes | `let job = Tie(unsafe { OwnedHandle::from_raw_handle(job) });` |
+| crates/winfsp/src/process.rs | 76 | 8 | yes | `let set = unsafe {` |
+| crates/winfsp/src/process.rs | 88 | 1 | yes | `match unsafe { AssignProcessToJobObject(job.0.as_raw_handle(), process` |
 | crates/winfsp/src/sparse.rs | 16 | 12 | yes | `let done = unsafe {` |
 | crates/winfsp/src/stand_in.rs | 87 | 17 | yes | `unsafe extern "C" fn create(` |
 | crates/winfsp/src/stand_in.rs | 105 | 6 | no | `unsafe extern "C" fn set_mount_point(_: Fs, _: *const u16) -> Status {` |

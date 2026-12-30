@@ -4,21 +4,29 @@
 //! `fs/`. Every failure is an error with a stable exit code
 //! (`bcw_core::error::Class`), never a panic of ours.
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod asked;
 mod check;
 pub mod damage;
 mod doubt;
 // for Windows, but as good to test anywhere
-#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod drive;
 mod ending;
 pub mod engine;
 mod export;
-#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod folders;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod front;
 mod journal;
 mod judge;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod kept;
 mod left;
 mod lost;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod messages;
 #[cfg(windows)]
 mod mount;
 mod origin;
@@ -29,6 +37,10 @@ mod renamed;
 mod report;
 mod rescue;
 mod search;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod second;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod serve;
 mod sieve;
 #[cfg(test)]
 mod test_tree;
@@ -158,10 +170,14 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
                 write_out(out, format!("{}\n", s.line()).as_bytes())
             })
         }),
+        // the process that has the engine of a drive
         #[cfg(windows)]
-        Command::Mount { source, letter } => reading(&source, err, |img, report| {
-            mount::mount(img, (&source.image, img.serial()), letter, out, report)
-        }),
+        Command::Mount { source, .. } => {
+            // it is the other one's to answer, which ends this one
+            winfsp::process::leave_ctrl_c().map_err(|e| host("Ctrl+C", &e))?;
+            let from = &mut std::io::stdin().lock();
+            serve::serve(&source, serve::Ends { from, to: out })
+        }
         #[cfg(not(windows))]
         Command::Mount { .. } => Err(Error::new(
             Class::Usage,

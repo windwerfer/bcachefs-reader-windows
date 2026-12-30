@@ -216,3 +216,4 @@ Upstream 11c35f7 (bcachefs-tools 1.39.7, on-disk 1.40), Rust 1.100.0, `cargo che
 - 2026-12-29 short: a rescue skips an extent of which nothing can be read at once, however much it claims; an old mark of lost data hides no repair of today; words for a file larger than FAT32 or NTFS can hold.
 - 2026-12-29 short: `export` names a file that does not fit, removes its part and goes on, as `cp` does (exit 3).
 - 2026-12-29 oldmark: the check `old-mark` breaks a btree that every image has; that of xattrs is only in images made of files with SELinux labels, which GitHub has not.
+- 2026-12-30 ownproc: the engine of `bcw mount` in the second process, WinFsp in the first: the drive outlives a crash and can be ended during a hang (G9, contract, plan-mount point 1).

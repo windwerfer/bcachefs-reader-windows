@@ -430,3 +430,12 @@ Entry shape:
   variable `BCW_ENGINE_LOG` is for a report of a fault and for tests, and in no help text.
 - 2026-12-29, session short: "the target is full" gets "or cannot hold a file this large (FAT32: 4 GiB at most)" only for a file larger than that, as Windows gives the same error for both. An error 87 counts as "too large" only for a file that claims more than 1 TiB: of a small one it means something else.
 - 2026-12-29, session short: if the target does not take a folder, all in it is named as not copied and not tried. A full target that takes no new file at all is asked once for each file, without reading the file first.
+- 2026-12-29, session ownproc: what the engine noted for the drive is kept by the front: the engine sends each note and any new damage before the answer it belongs to, and the front counts and says it once, by file and name, over all engines.
+  Damage is looked at only when nodes were read since; all of it at the start and at the end, for which an engine gets 2 seconds before it is ended.
+- 2026-12-29, session ownproc: an engine ended from outside counts like a crash (refused, one of three), only its words differ. One that ended while nobody asked takes no file with it. One that says something wrong is ended and
+  counts as a crash "with an answer that was not understood".
+- 2026-12-29, session ownproc: a drive that met a crash and was then ended by the user ends with exit 6 and names what was not read: exit 0 would say that all was well.
+- 2026-12-29, session ownproc: the passphrase is asked by the front, with the words of `fs/`, and goes to the engine as a message; the engine of a drive has no console to read from.
+- 2026-12-29, session ownproc: nothing in the Windows build of `fs/` prints to stdout (its log goes to stderr); a test looks for new places after a rebase. If something does print, its bytes are no message, and the engine ends as if it
+  had crashed: a print can never pass for an answer.
+- 2026-12-29, session ownproc: the index numbers that an engine makes up for files of snapshots get the engine's number in their upper half, as two engines would give one number to two files.

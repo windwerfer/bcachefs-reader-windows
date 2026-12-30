@@ -37,7 +37,7 @@ Not tried: a real PC, log-off and shutdown, WinFsp removed while the drive is th
 
 In this order, changed after the trial; each its own brief.
 
-1. **The engine in a process of its own,** one for each disk: a crash or a hang leaves the drive with an error, not Explorer without an answer. What was asked at a crash is not asked again by itself; "stop" always works; the rules are the
+1. **Done, 2026-12-29** (result below). **The engine in a process of its own,** one for each disk: a crash or a hang leaves the drive with an error, not Explorer without an answer. What was asked at a crash is not asked again by itself; "stop" always works; the rules are the
    same for all three readers.
 2. **Real disks,** which need an administrator's rights, encrypted ones, and several together. A drive made with these rights is not seen by the normal Explorer; the mount point `\\.\X:` showed it to both in a first try in the VM. The Dell, if
    the owner makes partitions there.
@@ -47,6 +47,10 @@ In this order, changed after the trial; each its own brief.
 5. How somebody without a command line starts and ends it: a small window or a symbol beside the clock, with "stop". With it **a log:** the Windows Event Log, as Linux writes to the kernel's and NTFS to the system's (the owner,
    2026-12-29). In it: damage, files that could not be read, with their names, a crash, the drive opened and closed; not the same error again and again. WinFsp's `FspEventLog` works for an ordinary user and needs no registration
    (tried in the VM): Application log, source "WinFsp", the text begins with our name. The commands go on writing to the terminal and their lists.
+
+**Result of point 1, 2026-12-30:** in the VM the drive outlives its engine: a crash gives errors for that one file, the third ends the drive, and Ctrl+C works during a hang too
+([contract](../contracts/windows-semantics.md#when-the-engine-crashes-or-hangs), numbers in [G9](../gaps.md#g9-read-only-winfsp-mount-and-its-licence)). For point 2: an encrypted disk is not opened again after a crash
+without the user, and what a hang does to Windows' Defender is in G9.
 
 ## Open, for the owner
 

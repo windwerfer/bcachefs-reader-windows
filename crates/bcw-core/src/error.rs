@@ -40,6 +40,19 @@ impl Class {
 
     /// Every code a clean failure may exit with: anything else is a crash.
     pub const CODES: [i32; 6] = [2, 3, 4, 5, 6, 7];
+
+    /// The kind of failure that ends with @code.
+    pub fn of_code(code: i32) -> Option<Class> {
+        let all = [
+            Class::Usage,
+            Class::HostIo,
+            Class::Open,
+            Class::NotFound,
+            Class::Read,
+            Class::Name,
+        ];
+        all.into_iter().find(|class| class.exit_code() == code)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,5 +104,15 @@ mod tests {
         let e = Error::new(Class::Open, "image.img: not a bcachefs filesystem");
         assert_eq!(e.to_string(), "image.img: not a bcachefs filesystem");
         assert_eq!(e.class, Class::Open);
+    }
+
+    #[test]
+    fn each_code_has_its_kind_and_no_other_has_one() {
+        for code in Class::CODES {
+            assert_eq!(Class::of_code(code).map(Class::exit_code), Some(code));
+        }
+        for code in [0, 1, 8, 101, -1] {
+            assert_eq!(Class::of_code(code), None);
+        }
     }
 }

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
 //! bcw as two processes: the first starts the second, which has the engine in it and does
 //! the work, and says in plain words if that one crashed. The second has the first one's
-//! stdin and stdout, its exit code is given on, and its stderr goes through a Sieve.
+//! stdin and stdout, its exit code is given on, and its stderr goes through a Sieve. For a
+//! drive the first one does more, and the two talk (mount.rs).
 
 #[cfg(windows)]
-use crate::host;
+use crate::mount;
 use crate::walk::host_shown;
 use crate::{engine, exit_code, run, sieve};
 use bcw_core::cli::{self, Command};
-use bcw_core::error::{Class, Error, Result};
+use bcw_core::error::{Class, Error};
 use std::ffi::OsString;
 use std::io::{self, Write, stderr, stdout};
 use std::panic;
@@ -19,11 +20,9 @@ use std::sync::Once;
 // Without a flush, which would wait for the lock that engine_part() holds on stdout; Windows:
 // without the process's own exit work, as in main.rs.
 #[cfg(windows)]
-use bcachefs_kernel::os::process::exit_now;
+pub use bcachefs_kernel::os::process::exit_now;
 #[cfg(not(windows))]
-use std::process::exit as exit_now;
-#[cfg(windows)]
-use winfsp::process::{Tie, on_stop, tie};
+pub use std::process::exit as exit_now;
 
 /// The first argument of the second process. An argument and no variable, as the
 /// environment can hold anything: so the second never starts a third.
@@ -46,12 +45,11 @@ pub fn start(args: &[OsString]) -> i32 {
         _ => {}
     }
     match cli::parse(args) {
+        #[cfg(windows)]
+        Ok(command @ Command::Mount { letter, .. }) => mount::mount(args, &command, letter),
         // without a second process it still reads
         Ok(command) if command.reads_image() => match second(args) {
-            Ok(mut second) => match end_together(&command, &mut second) {
-                Ok(_tie) => ended(&command, &mut second),
-                Err(why) => exit_code(Err(why), &mut stderr()),
-            },
+            Ok(mut second) => ended(&command, &mut second),
             Err(_) => engine_part(args, &mut stderr()),
         },
         _ => run(args, &mut stdout().lock(), &mut stderr()),
@@ -59,13 +57,19 @@ pub fn start(args: &[OsString]) -> i32 {
 }
 
 fn second(args: &[OsString]) -> io::Result<Child> {
-    let mut second = process::Command::new(std::env::current_exe()?);
-    if std::env::var_os(LOG).is_some_and(|v| !v.is_empty()) {
-        second.arg(ENGINE);
-    } else {
-        second.arg(SIEVED).stderr(Stdio::piped());
+    let (mut second, sieved) = second_part(args)?;
+    if sieved {
+        second.stderr(Stdio::piped());
     }
-    second.args(args).spawn()
+    second.spawn()
+}
+
+/// The second process for @args, and whether its stderr is for a Sieve.
+pub fn second_part(args: &[OsString]) -> io::Result<(process::Command, bool)> {
+    let sieved = std::env::var_os(LOG).is_none_or(|v| v.is_empty());
+    let mut second = process::Command::new(std::env::current_exe()?);
+    second.arg(if sieved { SIEVED } else { ENGINE }).args(args);
+    Ok((second, sieved))
 }
 
 /// Passes on what @second, which does @command, says until its end; the exit code.
@@ -75,32 +79,11 @@ fn ended(command: &Command, second: &mut Child) -> i32 {
         sieve.pass(said);
     }
     let end = second.wait().map(End::of);
-    sieve.end(!matches!(end, Ok(End::Ours(_) | End::Stopped(_))));
+    sieve.end(end.as_ref().map_or(true, End::is_crash));
     match end {
         Ok(end) => passed_on(&end, command),
         Err(why) => exit_code(Err(unknown_end(&why)), &mut stderr()),
     }
-}
-
-/// For a drive, which the second process has: Ctrl+C is that one's to answer, so that this
-/// one waits for its end; and if this one is ended by force, Windows ends that one too, for
-/// as long as the tie is kept.
-#[cfg(windows)]
-fn end_together(command: &Command, second: &mut Child) -> Result<Option<Tie>> {
-    use std::os::windows::io::AsHandle;
-    if !matches!(command, Command::Mount { .. }) {
-        return Ok(None);
-    }
-    let tied = on_stop(|| {}).and_then(|()| tie(second.as_handle()));
-    tied.map(Some).map_err(|why| {
-        let _ = second.kill();
-        host("a drive that would not end with this program", &why)
-    })
-}
-
-#[cfg(not(windows))]
-fn end_together(_: &Command, _: &mut Child) -> Result<()> {
-    Ok(())
 }
 
 /// It has run, so it is not run again: it may have written all or part of an export.
@@ -117,14 +100,19 @@ fn engine_part(args: &[OsString], err: &mut dyn Write) -> i32 {
     end_on_panic();
     #[cfg(debug_assertions)]
     crash::if_asked();
-    let code = run(args, &mut stdout().lock(), err);
+    let code = match cli::parse(args) {
+        // it writes messages there, each in one piece: with the lock kept, another thread
+        // that prints would wait for ever
+        Ok(Command::Mount { .. }) => run(args, &mut stdout(), err),
+        _ => run(args, &mut stdout().lock(), err),
+    };
     engine::settle();
     code
 }
 
 /// From now on a panic, of any thread, is said to be for a report, and ends the process with
 /// PANICKED: an abort would look like that of an allocation that failed.
-fn end_on_panic() {
+pub fn end_on_panic() {
     static HEADING: Once = Once::new();
     let say = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
@@ -137,8 +125,8 @@ fn end_on_panic() {
 }
 
 /// How the second process ended.
-#[derive(Debug, PartialEq, Eq)]
-enum End {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
     /// With an exit code of bcw's.
     Ours(i32),
     Panicked,
@@ -151,7 +139,17 @@ enum End {
 }
 
 impl End {
-    fn of(status: ExitStatus) -> End {
+    /// The code of Stopped after Ctrl+C.
+    #[cfg(windows)]
+    pub const CTRL_C: i32 = 0xC000_013A_u32.cast_signed();
+    #[cfg(unix)]
+    pub const CTRL_C: i32 = 128 + 2;
+
+    pub fn is_crash(&self) -> bool {
+        !matches!(self, End::Ours(_) | End::Stopped(_))
+    }
+
+    pub fn of(status: ExitStatus) -> End {
         match status.code() {
             Some(code) if code == 0 || Class::CODES.contains(&code) => End::Ours(code),
             Some(PANICKED) => End::Panicked,
@@ -197,7 +195,7 @@ impl End {
 }
 
 /// The exit code for @command, whose process ended with @end; a crash is said.
-fn passed_on(end: &End, command: &Command) -> i32 {
+pub fn passed_on(end: &End, command: &Command) -> i32 {
     match end {
         End::Ours(code) => return *code,
         End::Stopped(code) => {
@@ -206,20 +204,24 @@ fn passed_on(end: &End, command: &Command) -> i32 {
         }
         _ => {}
     }
-    let crashed = Error::new(Class::Read, crashed(end, command));
+    let crashed = Error::new(Class::Read, crashed(end, &left_behind(command)));
     exit_code(Err(crashed), &mut stderr())
 }
 
-fn crashed(why: &End, command: &Command) -> String {
-    let cause = match why {
-        End::Aborted => "Perhaps there was not enough memory, or this is a fault in the program.",
-        _ => "The disk may be damaged, or this is a fault in the program.",
+/// That the second process has ended so, and @more, a sentence with a space before it.
+pub fn crashed(why: &End, more: &str) -> String {
+    let what = match why {
+        End::Stopped(_) => "was stopped from outside.",
+        End::Aborted => {
+            "has stopped unexpectedly. Perhaps there was not enough memory, or this is a fault in \
+             the program."
+        }
+        _ => {
+            "has stopped unexpectedly. The disk may be damaged, or this is a fault in the program."
+        }
     };
-    let mut text = format!(
-        "The part that reads the disk has stopped unexpectedly. {cause} Nothing on the disk was \
-         changed."
-    );
-    text += &left_behind(command);
+    let mut text =
+        format!("The part that reads the disk {what} Nothing on the disk was changed.{more}");
     if let End::Fault(name) = why {
         text += &format!("\nFor a report of the fault: {name}.");
     }
@@ -237,10 +239,6 @@ fn left_behind(command: &Command) -> String {
         Command::Check {
             list: Some(list), ..
         } if list.exists() => format!(" The list {} is not complete.", host_shown(list)),
-        // whether it was there already only the second process knew
-        Command::Mount { letter, .. } => {
-            format!(" If the drive {letter}: was there already, it is gone now.")
-        }
         _ => String::new(),
     }
 }
@@ -252,6 +250,30 @@ fn holds_any(dir: &Path) -> bool {
 /// Crashes for the tests: not in a release build.
 #[cfg(debug_assertions)]
 pub mod crash {
+    use crate::drive::Drive;
+    use crate::messages::Question;
+
+    /// What BCW_TEST_CRASH names, at a question that BCW_TEST_CRASH_AT names: some of them,
+    /// as `read /d/file`, with a `;` between them.
+    pub fn at(question: &Question, drive: &Drive<'_>) {
+        let Ok(all) = std::env::var(AT) else {
+            return;
+        };
+        let wide = |path: &[u16]| String::from_utf16_lossy(path).replace('\\', "/");
+        let asked = match question {
+            Question::Attributes(path) => format!("attributes {}", wide(path)),
+            Question::Open(path) => format!("open {}", wide(path)),
+            Question::Read { file, .. } => format!("read {}", drive.path(*file)),
+            Question::List { file, .. } => format!("list {}", drive.path(*file)),
+            _ => return,
+        };
+        if all.split(';').any(|one| one == asked) {
+            crash();
+        }
+    }
+
+    const AT: &str = "BCW_TEST_CRASH_AT";
+
     /// A panic in another thread while the engine's threads work and the command has stdout,
     /// if BCW_TEST_CRASH is "work".
     pub fn at_work() {
@@ -260,8 +282,14 @@ pub mod crash {
         }
     }
 
-    /// The crash that BCW_TEST_CRASH names, if it is set.
+    /// The crash that BCW_TEST_CRASH names, if it is set, but for one at a question.
     pub fn if_asked() {
+        if std::env::var_os(AT).is_none() {
+            crash();
+        }
+    }
+
+    fn crash() {
         match std::env::var("BCW_TEST_CRASH").as_deref() {
             Ok("panic") => panic(),
             Ok("thread") => {
@@ -270,6 +298,10 @@ pub mod crash {
             Ok("memory") => drop(std::hint::black_box(vec![0u8; isize::MAX as usize])),
             Ok("stack") => drop(std::hint::black_box(deep(0))),
             Ok("log") => eprintln!("a line of the log"),
+            Ok("print") => println!("a line that is no message"),
+            Ok("hang") => loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            },
             Ok("wait") => {
                 crate::sieve::lost();
                 eprintln!("waiting: {}", std::process::id());
@@ -343,12 +375,11 @@ mod tests {
 
     #[test]
     fn an_abort_is_not_called_damage() {
-        let command = Command::Subvolumes {
-            source: cli::Source::default(),
-        };
-        let fault = crashed(&End::Fault("signal 11".into()), &command);
+        let fault = crashed(&End::Fault("signal 11".into()), "");
         assert!(fault.contains("The disk may be damaged, or this is a fault in the program."));
         assert!(fault.ends_with(" was changed.\nFor a report of the fault: signal 11."));
-        assert!(!crashed(&End::Aborted, &command).contains("damaged"));
+        for end in [End::Aborted, End::Stopped(1)] {
+            assert!(!crashed(&end, "").contains("damaged"));
+        }
     }
 }

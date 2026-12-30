@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 //! The tree of an image as Windows asks for it: by paths that ignore case, in pages of a
 //! directory and at any place of a file. It is asked one question after the other, and knows
-//! nothing of who asks: mount.rs passes the questions on.
+//! nothing of who asks: serve.rs passes the questions on.
 
 use crate::doubt::Verdict;
-use crate::folders::{Folder, Folders, Id, Node, Not, id};
+use crate::folders::{Folder, Folders, Node, Not, id};
 use crate::lost::Lost;
-use crate::report::Report;
+use crate::messages::{Id, Note, What};
 use crate::walk::{Entry, File, Tree, child, kind};
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcw_core::error::{Class, Error, Result};
@@ -14,6 +14,7 @@ use bcw_core::listing::{Kind, join};
 use bcw_core::names::escape;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt::Display;
 use std::rc::Rc;
 use winfsp::{ATTRIBUTE_DIRECTORY, ATTRIBUTE_NORMAL, FileInfo, Page, Status, entry_size};
 
@@ -30,7 +31,7 @@ const MAX_SIZE: u64 = i64::MAX as u64 / SECTOR * SECTOR;
 
 /// Index numbers from here on are handed out; below are the inode numbers of the main
 /// subvolume, all of them but a damaged one's.
-const HANDED_OUT: u64 = 1 << 63;
+pub const HANDED_OUT: u64 = 1 << 63;
 
 impl Node {
     fn file(&self) -> File<'_> {
@@ -49,9 +50,9 @@ struct Piece {
     data: Rc<Vec<u8>>,
 }
 
-pub struct Drive<'a, 'r> {
+pub struct Drive<'a> {
     img: &'a dyn Tree,
-    report: &'a mut Report<'r>,
+    note: &'a mut dyn FnMut(Note),
     files: HashMap<u64, Rc<Node>>,
     opened: u64,
     folders: Folders,
@@ -62,14 +63,14 @@ pub struct Drive<'a, 'r> {
     said_of: HashSet<(Id, Vec<u8>)>,
     /// The index numbers that were handed out.
     indexes: HashMap<Id, u64>,
-    left_out: u64,
 }
 
-impl<'a, 'r> Drive<'a, 'r> {
-    pub fn new(img: &'a dyn Tree, report: &'a mut Report<'r>) -> Self {
+impl<'a> Drive<'a> {
+    /// What the user is to hear goes to @note, once.
+    pub fn new(img: &'a dyn Tree, note: &'a mut dyn FnMut(Note)) -> Self {
         Drive {
             img,
-            report,
+            note,
             files: HashMap::new(),
             opened: 0,
             folders: Folders::new(),
@@ -77,14 +78,14 @@ impl<'a, 'r> Drive<'a, 'r> {
             said: HashSet::new(),
             said_of: HashSet::new(),
             indexes: HashMap::new(),
-            left_out: 0,
         }
     }
 
-    /// How many entries it did not show because Windows cannot hold their names, or for
-    /// their kind, in the directories that somebody looked at.
-    pub fn left_out(&self) -> u64 {
-        self.left_out
+    /// The path of @file, from the root, for a message.
+    #[cfg(debug_assertions)]
+    pub fn path(&self, file: u64) -> String {
+        let node = self.files.get(&file);
+        node.map_or(String::new(), |node| from_root(&node.entry.path))
     }
 
     pub fn attributes(&mut self, path: &[u16]) -> Answer<u32> {
@@ -217,7 +218,7 @@ impl<'a, 'r> Drive<'a, 'r> {
             })
         });
         entry.map(node).map_err(|why| {
-            self.report.unread_folder("/", why);
+            self.say(What::UnreadFolder, (id(inum), None), &[], &why);
             Status::IO_ERROR
         })
     }
@@ -256,13 +257,13 @@ impl<'a, 'r> Drive<'a, 'r> {
         let (all, read) = self.img.readdir(dir.entry.inum, &dir.entry.inode);
         let (cut, first) = (read.is_err(), self.said.insert(key));
         if let (Err(why), true) = (read, first) {
-            let path = from_root(&dir.entry.path);
-            self.report.unread_folder(&path, why);
+            self.say(What::UnreadFolder, (key, None), &dir.entry.path, &why);
         }
         let folder = Folder::new(all, cut, &mut |name, why| {
             if first {
                 let why = format_args!("not in the drive: its name {why}");
-                self.leave_out(&join(&dir.entry.path, name), why);
+                let of = (key, Some(name.to_vec()));
+                self.say(What::LeftOut, of, &join(&dir.entry.path, name), &why);
             }
         });
         self.folders.add(key, folder)
@@ -280,6 +281,7 @@ impl<'a, 'r> Drive<'a, 'r> {
             return known.clone();
         }
         let path = join(&dir.entry.path, &name.name);
+        let of = (id(dir.entry.inum), Some(name.name.clone()));
         let found = child(
             self.img,
             dir.file(),
@@ -302,13 +304,13 @@ impl<'a, 'r> Drive<'a, 'r> {
             Ok(entry) => {
                 if self.first_of(dir, &name.name) {
                     let why = format_args!("not in the drive: it is {}", entry.kind.name());
-                    self.leave_out(&path, why);
+                    self.say(What::LeftOut, of, &path, &why);
                 }
                 Err(Not::Shown)
             }
             Err(why) => {
                 if self.first_of(dir, &name.name) {
-                    self.report.unread(&from_root(&path), why);
+                    self.say(What::Unread, of, &path, &why);
                 }
                 let (inum, inode) = dir.file();
                 let listed = self.img.lookup(inum, inode, &name.name);
@@ -324,9 +326,13 @@ impl<'a, 'r> Drive<'a, 'r> {
         self.said_of.insert((id(dir.entry.inum), name.to_vec()))
     }
 
-    fn leave_out(&mut self, path: &[u8], why: impl std::fmt::Display) {
-        self.left_out += 1;
-        self.report.unsupported(&from_root(path), why);
+    fn say(&mut self, what: What, of: (Id, Option<Vec<u8>>), path: &[u8], why: &dyn Display) {
+        (self.note)(Note {
+            what,
+            of,
+            path: from_root(path),
+            why: why.to_string(),
+        });
     }
 
     /// Whether @node is damaged though its data may all be read, as holes stand for what was
@@ -348,8 +354,9 @@ impl<'a, 'r> Drive<'a, 'r> {
 
     /// Said once of each file.
     fn unread(&mut self, entry: &Entry, why: Error) {
-        if self.said.insert(id(entry.inum)) {
-            self.report.unread(&from_root(&entry.path), why);
+        let of = id(entry.inum);
+        if self.said.insert(of) {
+            self.say(What::Unread, (of, None), &entry.path, &why);
         }
     }
 
@@ -488,21 +495,27 @@ mod tests {
         text.encode_utf16().collect()
     }
 
-    /// What @asks gets of @img, and what was said.
-    fn drive<T>(img: &TestTree, asks: impl FnOnce(&mut Drive<'_, '_>) -> T) -> (T, String) {
-        let mut err = Vec::new();
-        let mut report = Report::new(&mut err);
-        let got = asks(&mut Drive::new(img, &mut report));
-        (got, String::from_utf8(err).unwrap())
+    /// What @asks gets of @img, and what was said, a line each.
+    fn drive<T>(img: &TestTree, asks: impl FnOnce(&mut Drive<'_>) -> T) -> (T, String) {
+        let mut said = String::new();
+        let mut note = |n: Note| {
+            let what = match n.what {
+                What::LeftOut => "left out",
+                What::Unread | What::UnreadFolder => "not read",
+            };
+            said += &format!("{what}: {}: {}\n", n.path, n.why);
+        };
+        let got = asks(&mut Drive::new(img, &mut note));
+        (got, said)
     }
 
-    fn opened(d: &mut Drive<'_, '_>, path: &str) -> u64 {
+    fn opened(d: &mut Drive<'_>, path: &str) -> u64 {
         d.open(&wide(path)).unwrap().0
     }
 
     /// All names of directory @path, asked for with room for @units of a name at a time, or
     /// the error at the end.
-    fn names(d: &mut Drive<'_, '_>, path: &str, room: usize) -> (Vec<String>, Answer<()>) {
+    fn names(d: &mut Drive<'_>, path: &str, room: usize) -> (Vec<String>, Answer<()>) {
         let dir = opened(d, path);
         let mut all: Vec<Vec<u16>> = Vec::new();
         let end = loop {
@@ -551,14 +564,13 @@ mod tests {
             for _ in 0..2 {
                 assert_eq!(names(d, "", 4096).0, ["README", "z"]);
             }
-            assert_eq!(d.left_out(), 4);
             // whatever its case, the one that is shown
             for path in ["\\readme", "\\Readme", "\\README"] {
                 assert_eq!(d.open(&wide(path)).unwrap().1.file_size, 1);
             }
             assert_eq!(d.attributes(&wide("\\link")), Err(Status::NAME_NOT_FOUND));
         });
-        assert_eq!(said.lines().count(), 4, "{said}");
+        assert_eq!(said.matches("left out: ").count(), 4, "{said}");
         assert!(said.contains(": /Readme: not in the drive: its name differs only in case from"));
         assert!(said.contains(": /link: not in the drive: it is a symlink\n"));
     }
@@ -637,7 +649,7 @@ mod tests {
             let f = opened(d, "\\index");
             assert_eq!(d.read(f, 0, 9), Ok(b"123".to_vec()));
         });
-        assert_eq!(said.matches("bcw: not read: ").count(), 3, "{said}");
+        assert_eq!(said.matches("not read: ").count(), 3, "{said}");
     }
 
     #[test]
@@ -701,9 +713,9 @@ mod tests {
                 assert_eq!(d.attributes(&wide(path)), Err(Status::IO_ERROR), "{path}");
                 assert_eq!(d.open(&wide(path)), Err(Status::IO_ERROR), "{path}");
             }
-            assert_eq!(d.left_out(), 0);
         });
-        assert_eq!(said.matches("bcw: not read: ").count(), 2, "{said}");
+        assert_eq!(said.matches("not read: ").count(), 2, "{said}");
+        assert_eq!(said.lines().count(), 2, "{said}");
     }
 
     #[test]
@@ -723,13 +735,12 @@ mod tests {
             for path in ["\\d\\a", "\\e\\f", "\\d\\link", "\\e\\f", "\\d\\link"] {
                 let _ = d.attributes(&wide(path));
             }
-            assert_eq!(d.left_out(), 2);
             for _ in 0..2 {
                 assert_eq!(names(d, "\\d", 4096).0, [".", "..", "a", "gone"]);
                 assert_eq!(names(d, "\\e", 4096).0, [".", "..", "f"]);
             }
-            assert_eq!(d.left_out(), 3);
         });
+        assert_eq!(said.matches("left out: ").count(), 3, "{said}");
         assert_eq!(said.lines().count(), 4, "{said}");
     }
 

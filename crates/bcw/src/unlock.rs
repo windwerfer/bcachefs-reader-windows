@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
 //! The key of a passphrase-locked filesystem. Asking for the passphrase is
 //! fs/'s: without a key, its open does (request_key()). Here are the
-//! passphrase file, as upstream's `mount --passphrase-file` reads one, and
-//! the bound on what a damaged superblock may have scrypt do.
+//! passphrase file, as upstream's `mount --passphrase-file` reads one, the same
+//! question for an engine whose stdin is not the user's, and the bound on what a
+//! damaged superblock may have scrypt do.
 
 use crate::engine::engine_error;
 use crate::host;
+use crate::messages::Given;
 use crate::walk::host_shown;
+use bcachefs_kernel::errcode::{BchError, Errcode};
 use bcachefs_kernel::format::Key;
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::sb::io::read_super_silent;
@@ -23,10 +26,26 @@ const KDF_MEMORY_LOG2_MAX: u32 = 30;
 /// format.
 const KDF_WORK_LOG2_MAX: u32 = 26;
 
-/// The key @file's passphrase gives, for the filesystem on @devs if it is
-/// locked. None without a file: fs/ asks. @opts are those of the open to come.
-pub fn user_key(devs: &[CString], opts: &OptsGiven, file: Option<&Path>) -> Result<Option<Key>> {
-    let mut key = None;
+/// Asks the user for a passphrase, in place of fs/.
+pub type Ask<'a> = &'a mut dyn FnMut() -> Given;
+
+/// Where a passphrase comes from.
+pub enum From<'a> {
+    File(&'a Path),
+    User(Ask<'a>),
+    /// fs/ asks.
+    Engine,
+}
+
+/// The key for the filesystem on @devs, if it is locked and @from is not fs/ itself; and whether
+/// it is locked. @opts are those of the open to come, and @not_opened says its errors.
+pub fn user_key(
+    devs: &[CString],
+    opts: &OptsGiven,
+    mut from: From<'_>,
+    not_opened: &dyn Fn(BchError) -> Error,
+) -> Result<(Option<Key>, bool)> {
+    let (mut key, mut locked) = (None, false);
     for dev in devs {
         // what is wrong with a superblock, the open says
         let Ok(handle) = read_super_silent(dev, &mut opts.clone()) else {
@@ -37,24 +56,54 @@ pub fn user_key(devs: &[CString], opts: &OptsGiven, file: Option<&Path>) -> Resu
             continue;
         };
         check_kdf(crypt.scrypt_n(), crypt.scrypt_r(), crypt.scrypt_p())?;
-        let Some(file) = file.filter(|_| key.is_none()) else {
+        locked = true;
+        if key.is_some() {
             continue;
-        };
-
-        let derived = crypt
-            .derive_passphrase(without_line_ending(read(file)?.as_bytes()))
-            .map_err(|e| engine_error(Class::Open, "the passphrase's key", &e))?;
-        let mut sb_key = crypt.key().clone();
-        sb_key.chacha20(&derived, sb.nonce());
-        if sb_key.is_encrypted() {
-            return Err(Error::new(
-                Class::Open,
-                format!("{}: incorrect passphrase", host_shown(file)),
-            ));
         }
-        key = Some(derived);
+
+        // None: it is the wrong one
+        let derived = |passphrase: &[u8]| {
+            let derived = crypt.derive_passphrase(passphrase)?;
+            let mut sb_key = crypt.key().clone();
+            sb_key.chacha20(&derived, sb.nonce());
+            Ok((!sb_key.is_encrypted()).then_some(derived))
+        };
+        key = match &mut from {
+            From::Engine => None,
+            From::User(ask) => Some(asked(ask, &derived).map_err(not_opened)?),
+            From::File(file) => {
+                let found = derived(without_line_ending(read(file)?.as_bytes()))
+                    .map_err(|e: BchError| engine_error(Class::Open, "the passphrase's key", &e))?;
+                let wrong = || format!("{}: incorrect passphrase", host_shown(file));
+                Some(found.ok_or_else(|| Error::new(Class::Open, wrong()))?)
+            }
+        };
     }
-    Ok(key)
+    Ok((key, locked))
+}
+
+/// The key that a passphrase gives, or None if it is the wrong one.
+type Derive<'a> = &'a dyn Fn(&[u8]) -> std::result::Result<Option<Key>, BchError>;
+
+/// The key @derived gives for what @ask says, with the words and errors of fs/'s
+/// passphrase_key().
+fn asked(
+    ask: &mut dyn FnMut() -> Given,
+    derived: Derive<'_>,
+) -> std::result::Result<Key, BchError> {
+    let why = loop {
+        match ask() {
+            Given::Line(line, again) => match derived(&line)? {
+                Some(key) => return Ok(key),
+                None if again => {}
+                None => return Err(Errcode::ENOKEY_passphrase_rejected.into()),
+            },
+            Given::Ended => break "no passphrase read: end of file on stdin".into(),
+            Given::Failed(why) => break format!("error reading passphrase: {why}"),
+        }
+    };
+    eprintln!("{why}");
+    Err(Errcode::no_encryption_key.into())
 }
 
 fn read(file: &Path) -> Result<Zeroizing<String>> {
@@ -82,6 +131,27 @@ fn check_kdf(n: u16, r: u16, p: u16) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_user_is_asked_until_the_passphrase_is_right_and_a_pipe_once() {
+        let line = |text: &[u8], again| Given::Line(Zeroizing::new(text.to_vec()), again);
+        let asked = |mut answers: Vec<Given>| {
+            let got = asked(&mut || answers.remove(0), &|passphrase| {
+                Ok((passphrase == b"right").then(Key::default))
+            });
+            (got.map(drop).map_err(|e| e.to_string()), answers.len())
+        };
+        let console = vec![line(b"", true), line(b"wrong", true), line(b"right", true)];
+        assert_eq!(asked(console), (Ok(()), 0));
+        let pipe = vec![line(b"wrong", false), line(b"right", false)];
+        let (got, left) = asked(pipe);
+        assert!(got.unwrap_err().contains("ENOKEY_passphrase_rejected"));
+        assert_eq!(left, 1);
+        for none in [Given::Ended, Given::Failed("nobody".into())] {
+            let (got, _) = asked(vec![line(b"wrong", true), none]);
+            assert!(got.unwrap_err().contains("no_encryption_key"));
+        }
+    }
 
     #[test]
     fn only_affordable_key_derivations_run() {
