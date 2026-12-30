@@ -111,7 +111,7 @@ with our patches)`. One run of a script by a Claude session on that PC, which co
 
 ## 2026-12-30, a USB stick, kit 629739d
 
-The second PC again (Dell OptiPlex 9020, Windows 11 Pro 10.0.26300), PowerShell 5.1 as administrator, WinFsp not installed. `bcw 0.1.0 (bcachefs reader 629739d, bcachefs-tools 66f0d49 with our patches)`.
+The second PC again (Dell OptiPlex 9020, Windows 11 Pro 10.0.26300), PowerShell 5.1 as administrator, WinFsp installed only for the last row. `bcw 0.1.0 (bcachefs reader 629739d, bcachefs-tools 66f0d49 with our patches)`.
 The stick: "Generic Flash Disk", USB, 62914560000 bytes, GPT, one partition of 4 GiB, written on Linux from an image with 1022 files, 1337992925 bytes; not encrypted, one device.
 The commands were run by the owner, who passed on what the window said.
 
@@ -121,6 +121,7 @@ The commands were run by the owner, who passed on what the window said.
 | The stick against its Linux manifest | `test-real.ps1 -Disk 1 -Partition 1 -Manifest .\stick.tsv` | PASS, 7 of 7: 1044 paths on Linux, 1044 on Windows, 0 differences; each file read by `cat`, the largest 1 GiB |
 | Damage | `bcw check '\\.\Harddisk1Partition1'` | no damage found in 1022 files |
 | Copying | `bcw export '\\.\Harddisk1Partition1' DIR` | 1022 files copied, 1 name changed (a colon), 1 symlink left out. The sha256 of all 1022 equals the manifest, compared by a Claude session on that PC |
+| The drive, with WinFsp installed by the owner | `bcw mount '\\.\Harddisk1Partition1' X:`, as administrator | "X: is there now, read-only"; the normal Explorer does not show X:, only C:. Reading from X: not tried yet |
 
 Not shown yet: that the stick is unchanged afterwards.
 
