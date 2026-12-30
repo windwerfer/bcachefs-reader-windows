@@ -786,3 +786,8 @@ Tests of finished work run on GitHub, the long ones too once they are split. The
 
 For all three readers. "Rescue your files first ..." goes from the screen: whoever has such a disk plugs it into Linux anyway. "Part of the disk's index is damaged ..." and the exit code stay, and the README may still explain
 the advice. Holds once it is built (backlog). ", and files may be missing" is said for damaged subvolumes and snapshots too, as `bcw` does since 2026-12-29.
+
+## 2026-12-30 (the owner): the trial with a real disk runs on a USB stick
+
+The first trial of a real disk on the second Windows PC uses a USB stick of the owner's, and everything on it may be erased. The owner erases and writes it with a script on their own Linux computer; no agent writes to it, and `bcw`
+only reads it. The two Linux partitions of that PC's own disk hold no bcachefs and are left alone, reading included.

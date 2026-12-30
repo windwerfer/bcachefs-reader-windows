@@ -27,16 +27,16 @@ The owner's second PC (real Windows, Claude session `dell-windy` by Remote Contr
 ## Exact next step
 **`branches: [main, 'test/**']` in the workflows** ([backlog](docs/agents/backlog.md), 1), once the owner has given a limit for it. The order after it: the *Now* list of the [ROADMAP](ROADMAP.md#now-later-dropped).
 
-**The trial with a real disk goes first as soon as the owner has named a disk** (the owner wants it, 2026-12-30). Ready: `/var/tmp/disk-trial/out/bcachefs-reader-real-kit-629739d.zip`, built, not tried.
-Seen on the second PC that day, by reading only: its one disk holds Windows and two Linux partitions, what is on them was not read; `test-real.ps1` refuses such a disk. WinFsp was not found there, and that
-session has no administrator's rights: the owner starts what needs them. Steps: `list`, `check`, `export`, then `bcw mount` from an administrator's window. By reading the code `mount` takes a disk as well
-as an image; nobody has tried it.
+**The trial with a real disk goes first as soon as the owner has prepared the USB stick** ([decision](docs/agents/decisions.md), 2026-12-30). The owner runs `prepare-stick.sh` on the Linux host, from `/var/tmp/usb-stick`
+(its source, the maker and the test: `../bcachefs-shared/windows-setup/usb-stick`); tried in the Linux VM on virtual disks only: `RESULT: PASS`, the kernel driver read all 1044 paths. No real stick yet.
+Then, on the second PC: the kit `/var/tmp/disk-trial/out/bcachefs-reader-real-kit-629739d.zip` (built, not tried) with `/var/tmp/usb-stick/stick.tsv` as its manifest, partition 1, not encrypted; then `list`, `check`, `export`, and
+`bcw mount` from an administrator's window. WinFsp was not found on that PC, and the session there has no administrator's rights: the owner starts what needs them. By reading the code `mount` takes a disk as well as an image; nobody has
+tried it. The PC's own disk is left alone, `test-real.ps1` refuses it.
 
 ## Open questions to the owner
-1. Which disk for that trial: a USB disk with test data (recommended), or a Linux partition of the second PC (needs a dated exception to AGENTS.md 1.1)? Is it encrypted?
-2. The old plans for rescue: `--ignore-checksums`, a previous version, undelete: now, later or dropped?
-3. Does the drive go on with real disks in the normal Explorer (ROADMAP, *Now*, 4)?
-4. Not urgent: which drive replaces the retired first test drive as the correctness drive?
+1. The old plans for rescue: `--ignore-checksums`, a previous version, undelete: now, later or dropped?
+2. Does the drive go on with real disks in the normal Explorer (ROADMAP, *Now*, 4)?
+3. Not urgent: which drive replaces the retired first test drive as the correctness drive?
 
 ## Uncommitted work
 None. The merged branches and worktrees are cleaned up; old scratch folders under `/var/tmp` remain.

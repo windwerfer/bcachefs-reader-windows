@@ -44,6 +44,7 @@ If the two differ, the newest dated decision wins and this page is the mistake: 
 - Reports to upstream: one at a time, only the owner writes.
 - The nightly canary stays red until the series applies on upstream's newest code. A manager runs `scripts/ci-findings.py` daily.
 - Real devices: only the whitelisted test partitions, only when the owner names them, only through `scripts/realdev.sh`.
+- The trial on the second Windows PC runs on a USB stick that only the owner writes; the Linux partitions of that PC are left alone (2026-12-30).
 
 ## Agents
 - Two roles, one manager at a time. Usage limits, account names and addresses stay out of the repository.
